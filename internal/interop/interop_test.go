@@ -64,3 +64,25 @@ func TestCatalogCSVRoundTripAndReceiptWidths(t *testing.T) {
 		t.Fatalf("58mm receipt missing key fields:\n%s", r58)
 	}
 }
+
+func TestOrdersCSVFormulaInjectionGuard(t *testing.T) {
+	var buf bytes.Buffer
+	err := WriteOrdersCSV(&buf, []domain.Order{
+		{
+			ID:           1,
+			QueueNumber:  "A-001",
+			BusinessDate: "2026-12-14",
+			Lane:         "Lane 1",
+			VehicleTag:   "=CMD|' /C calc'!A0",
+			VoidReason:   "@SUM(1+1)",
+			Status:       domain.StatusVoided,
+		},
+	})
+	if err != nil {
+		t.Fatalf("write orders csv: %v", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "'=CMD") || !strings.Contains(out, "'@SUM") {
+		t.Fatalf("expected neutralized formula prefixes in CSV:\n%s", out)
+	}
+}

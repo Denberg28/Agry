@@ -2,6 +2,21 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.1.0-rc.2] — 2026-12-14 (Test Candidate)
+
+### Changed
+- **Simplified Minimalist UI (AE Reviewer style, Dark Green & Light Green)**: Slim `40px` dark-green titlebar, compact `216px` dark-green left navigation rail, monochrome Dark Green / Light Green + White palette (`tokens.css`), harmonized Night mode, concise quick-add buttons (`+0.5 / +1 / Weigh`, `+1 / +2 / +5`), and top-right non-obstructive toast notifications.
+
+### Added
+- **Order Audit Trail Modal**: New `Audit` button on Pickup Window order history displaying the immutable per-order event timeline (`GET /api/v1/orders/{id}/audit`).
+- **Automated Tag-Triggered GitHub Release Publishing**: Pushing `v*` tags now runs both Linux (`-race`) and native Windows x64 build/smoke-test gates and attaches `agry-v*-windows-amd64.zip` and `SHA256SUMS.txt` directly to the GitHub Release.
+
+### Security
+- **Cross-Origin CSRF Protection**: Blocks cross-origin (`Origin` host mismatch) and `Sec-Fetch-Site: cross-site` mutating requests to `/api/*` (`403 Forbidden`).
+- **LAN PIN Protection for Database Backups**: `GET /api/v1/interop/backup.db` now enforces `X-Agry-Pin` when `AGRY_LAN_PIN` is enabled; UI backup button downloads via authenticated `fetch()` Blob.
+- **Strict Date Validation**: Enforces `YYYY-MM-DD` format on `date` query parameters for `/api/v1/orders`, `/api/v1/reports/daily`, and `/api/v1/interop/orders.csv` (`400 Bad Request` on malformed input), preventing header/filename injection.
+- **CSV Formula Injection Neutralization**: Neutralizes leading spreadsheet formula characters (`=`, `+`, `-`, `@`, tab, CR) on exported text fields for Windows Excel safety.
+
 ## [0.1.0-rc.1] — 2026-12-14 (Test Candidate)
 
 ### Added
@@ -14,4 +29,4 @@ All notable changes to **Agry** are documented in this file. Format follows [Kee
 - **CI/CD & Packaging**: GitHub Actions workflow testing Linux (`-race`) and native `windows-latest` build + `/api/v1/health` smoke test + ZIP/SHA256 packaging.
 
 ### Verification Status
-- Released as **Test Candidate (`0.1.0-rc.1`)** pending real Windows workstation, thermal receipt printer, and USB barcode/scale field validation (see `docs/TESTING.md`).
+- Released as **Test Candidate (`0.1.0-rc.2`)** pending physical Windows workstation, thermal receipt printer, and USB barcode/scale field validation (see `docs/TESTING.md`).

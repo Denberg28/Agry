@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -38,7 +39,8 @@ func NewServer(cfg config.Config, st *store.Store, broker *events.Broker, uiFS f
 	return s
 }
 
-// ServeHTTP applies offline-safe security headers and optional LAN write PIN protection.
+// ServeHTTP applies offline-safe security headers, cross-origin CSRF protection,
+// and optional LAN PIN enforcement on mutations and raw database backups.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// API — Security headers
 	// Strict offline Content-Security-Policy guarantees no accidental external scripts/fonts.
@@ -47,7 +49,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'")
 
-	if s.cfg.LANPin != "" && strings.HasPrefix(r.URL.Path, "/api/") && isMutatingMethod(r.Method) {
+	// API — Cross-origin CSRF guard
+	// Blocks drive-by browser requests from external websites targeting localhost/LAN POS.
+	if strings.HasPrefix(r.URL.Path, "/api/") && isMutatingMethod(r.Method) {
+		if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+			writeError(w, http.StatusForbidden, "cross-site API mutation blocked")
+			return
+		}
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			parsed, err := url.Parse(origin)
+			if err != nil || !strings.EqualFold(parsed.Host, r.Host) {
+				writeError(w, http.StatusForbidden, "cross-origin API mutation blocked")
+				return
+			}
+		}
+	}
+
+	// API — Optional LAN PIN protection
+	// Protects all API mutations and raw SQLite backup downloads when AGRY_LAN_PIN is set.
+	if s.cfg.LANPin != "" && requiresLANPin(r) {
 		pin := strings.TrimSpace(r.Header.Get("X-Agry-Pin"))
 		if subtle.ConstantTimeCompare([]byte(pin), []byte(s.cfg.LANPin)) != 1 {
 			writeError(w, http.StatusUnauthorized, "LAN PIN required (X-Agry-Pin)")
@@ -56,6 +76,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mux.ServeHTTP(w, r)
+}
+
+func requiresLANPin(r *http.Request) bool {
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		return false
+	}
+	return isMutatingMethod(r.Method) || r.URL.Path == "/api/v1/interop/backup.db"
 }
 
 func (s *Server) registerRoutes() {

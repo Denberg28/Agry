@@ -62,4 +62,8 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
   - Live compiled binary E2E (`./dist/agry --no-browser --listen 127.0.0.1:18787`): verified `/`, `/favicon.ico`, `/customer`, `/api/v1/events` SSE (`connected`, `order.created`, `order.updated`), order creation (`A-001`), packing transition, weight recalculation (`2.50 -> 2.75 kg`, `₱496.25`), cash payment (`₱600.00` -> `₱103.75` change), 42-col receipt, and Daily Z-Report (PASS)
   - Headless Chromium UI check (`http://localhost:18787` & `/customer`): verified 0 console errors on load, single-line 58px topbar in Daylight & Night themes, barcode/scale `VEG-TOM*2.5` cart math (`₱472.50`), Z-Report clean rendering, and Customer Queue Display (PASS for UI/GET; interactive browser `POST` blocked `403` by remote browser sandbox proxy, separately verified against the live server above)
 - **2026-12-14 — GitHub Actions CI (`ubuntu-latest` + `windows-latest`)**:
-  - Recorded via workflow run on `feat/agry-v0.1.0-mvp` (native Windows `agry.exe` build, `go test`, live Windows `/api/v1/health` smoke test, and ZIP artifact upload).
+  - Verified native Windows `agry.exe` build, `go test`, live Windows `/api/v1/health` smoke test, and ZIP artifact upload (`#49234123431`, `#49294854100`).
+- **2026-12-14 — `v0.1.0-rc.2` Final Feature & Security Hardening**:
+  - `TestSecurityGuards` (cross-origin `Origin` 403, `Sec-Fetch-Site: cross-site` 403, malformed `date` 400), `TestLANPinProtection` (including `backup.db` 401/200), and `TestOrdersCSVFormulaInjectionGuard` (Excel formula prefix neutralization) — all PASS under `-race`.
+  - Simplified Dark Green / Light Green AE-Reviewer-inspired UI visually verified across all 4 tabs, Night mode, and `/customer`.
+  - Tag-triggered `publish-release` workflow configured to attach verified `windows-latest` ZIP + `SHA256SUMS.txt` directly to GitHub Releases.

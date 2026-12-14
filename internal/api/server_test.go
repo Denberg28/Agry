@@ -206,6 +206,21 @@ func TestLANPinProtection(t *testing.T) {
 	}
 	resp.Body.Close()
 
+	// Raw SQLite backup download also requires LAN PIN when configured.
+	resp, err = http.Get(ts.URL + "/api/v1/interop/backup.db")
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on backup.db without LAN PIN, got %d err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	reqBk, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/interop/backup.db", nil)
+	reqBk.Header.Set("X-Agry-Pin", "4321")
+	resp, err = http.DefaultClient.Do(reqBk)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on backup.db with valid LAN PIN, got %d err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
 	// Mutating request with matching X-Agry-Pin succeeds.
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/products", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -215,4 +230,38 @@ func TestLANPinProtection(t *testing.T) {
 		t.Fatalf("expected 201 with valid LAN PIN, got %d err=%v", resp.StatusCode, err)
 	}
 	resp.Body.Close()
+}
+
+func TestSecurityGuards(t *testing.T) {
+	ts, _ := newTestAPIServer(t, "")
+	body := `{"sku":"TST-SEC","name":"Sec Test","category":"Produce","unit":"kg","price_cents":5000,"weighted":true,"stock_milli":1000,"low_stock_milli":100,"active":true}`
+
+	// Cross-origin Origin header must be blocked with 403.
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/products", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "https://evil.example")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin POST, got %d err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// Sec-Fetch-Site: cross-site must be blocked with 403.
+	req2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/products", strings.NewReader(body))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("Sec-Fetch-Site", "cross-site")
+	resp, err = http.DefaultClient.Do(req2)
+	if err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for Sec-Fetch-Site cross-site POST, got %d err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// Malformed date query parameters (both raw semicolon and encoded) must be rejected with 400.
+	for _, bad := range []string{"2026-12-14%22;evil", "2026-12-14%22%3Bevil", "not-a-date"} {
+		resp, err = http.Get(ts.URL + "/api/v1/interop/orders.csv?date=" + bad)
+		if err != nil || resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 for malformed date query %q, got %d err=%v", bad, resp.StatusCode, err)
+		}
+		resp.Body.Close()
+	}
 }

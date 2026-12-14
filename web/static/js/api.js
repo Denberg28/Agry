@@ -72,7 +72,26 @@ export const api = {
   payOrder: (id, payload) => request(`/api/v1/orders/${id}/pay`, { method: "POST", body: payload }),
   voidOrder: (id, payload) => request(`/api/v1/orders/${id}/void`, { method: "POST", body: payload }),
   getReceipt: (id, width = 42) => request(`/api/v1/orders/${id}/receipt?width=${width}`),
+  listAudit: (id) => request(`/api/v1/orders/${id}/audit`),
   dailyReport: (date) => request(`/api/v1/reports/daily?date=${encodeURIComponent(date)}`),
+
+  downloadBackup: async () => {
+    const headers = new Headers();
+    const pin = getStoredPin();
+    if (pin) headers.set("X-Agry-Pin", pin);
+    const res = await fetch("/api/v1/interop/backup.db", { headers });
+    if (!res.ok) {
+      let msg = `Backup failed (${res.status})`;
+      try {
+        const j = await res.json();
+        if (j && j.error) msg = j.error;
+      } catch (_) {}
+      throw new Error(msg);
+    }
+    const disp = res.headers.get("Content-Disposition") || "";
+    const match = disp.match(/filename="([^"]+)"/);
+    return { blob: await res.blob(), filename: match ? match[1] : "agry-backup.db" };
+  },
 
   importCatalogCSV: (csvText) =>
     request("/api/v1/interop/catalog.csv", {

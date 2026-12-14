@@ -34,10 +34,10 @@ func WriteCatalogCSV(w io.Writer, products []domain.Product) error {
 	}
 	for _, p := range products {
 		row := []string{
-			p.SKU,
-			p.Name,
-			p.Category,
-			p.Unit,
+			safeCSVText(p.SKU),
+			safeCSVText(p.Name),
+			safeCSVText(p.Category),
+			safeCSVText(p.Unit),
 			FormatCentsPlain(p.PriceCents),
 			strconv.FormatBool(p.Weighted),
 			FormatMilliPlain(p.StockMilli),
@@ -177,20 +177,20 @@ func WriteOrdersCSV(w io.Writer, orders []domain.Order) error {
 			o.BusinessDate,
 			o.CreatedAt,
 			o.CompletedAt,
-			o.Lane,
-			o.VehicleTag,
+			safeCSVText(o.Lane),
+			safeCSVText(o.VehicleTag),
 			string(o.Status),
 			string(o.PaymentStatus),
 			o.PaymentMethod,
-			o.PaymentRef,
+			safeCSVText(o.PaymentRef),
 			FormatCentsPlain(o.SubtotalCents),
 			FormatCentsPlain(o.DiscountCents),
 			FormatCentsPlain(o.TaxCents),
 			FormatCentsPlain(o.TotalCents),
 			FormatCentsPlain(o.AmountTenderedCents),
 			FormatCentsPlain(o.ChangeCents),
-			o.VoidReason,
-			strings.Join(parts, "; "),
+			safeCSVText(o.VoidReason),
+			safeCSVText(strings.Join(parts, "; ")),
 		}
 		if err := cw.Write(row); err != nil {
 			return err
@@ -198,6 +198,21 @@ func WriteOrdersCSV(w io.Writer, orders []domain.Order) error {
 	}
 	cw.Flush()
 	return cw.Error()
+}
+
+// Interop — CSV formula injection protection
+// Neutralizes leading spreadsheet trigger characters (=, +, -, @, tab, CR) on text
+// fields so Windows Excel never executes untrusted vehicle notes or void reasons.
+func safeCSVText(s string) string {
+	if s == "" {
+		return s
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	default:
+		return s
+	}
 }
 
 // FormatCentsPlain formats integer minor units as exact 2-decimal text (e.g. "125.50").

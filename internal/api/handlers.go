@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -147,9 +148,18 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 
 // API — Drive-thru order lifecycle handlers
 func (s *Server) handleListOrders(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "malformed query string")
+		return
+	}
+	bizDate, err := parseOptionalDate(q.Get("date"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	filter := store.OrderFilter{
-		BusinessDate: strings.TrimSpace(q.Get("date")),
+		BusinessDate: bizDate,
 		ActiveOnly:   q.Get("active") == "1" || q.Get("active") == "true",
 		Status:       domain.OrderStatus(strings.ToUpper(strings.TrimSpace(q.Get("status")))),
 	}
@@ -350,7 +360,16 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDailyReport(w http.ResponseWriter, r *http.Request) {
-	date := strings.TrimSpace(r.URL.Query().Get("date"))
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "malformed query string")
+		return
+	}
+	date, err := parseOptionalDate(q.Get("date"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	rep, err := s.store.DailyReport(r.Context(), date)
 	if err != nil {
 		writeDomainError(w, err)
@@ -389,7 +408,16 @@ func (s *Server) handleImportCatalogCSV(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleExportOrdersCSV(w http.ResponseWriter, r *http.Request) {
-	date := strings.TrimSpace(r.URL.Query().Get("date"))
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "malformed query string")
+		return
+	}
+	date, err := parseOptionalDate(q.Get("date"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	orders, err := s.store.ListOrders(r.Context(), store.OrderFilter{
 		BusinessDate: date,
 		Limit:        500,
@@ -406,6 +434,20 @@ func (s *Server) handleExportOrdersCSV(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
 	w.WriteHeader(http.StatusOK)
 	_ = interop.WriteOrdersCSV(w, orders)
+}
+
+func parseOptionalDate(raw string) (string, error) {
+	d := strings.TrimSpace(raw)
+	if d == "" {
+		return "", nil
+	}
+	if len(d) != 10 {
+		return "", fmt.Errorf("%w: date must use YYYY-MM-DD format", domain.ErrInvalidInput)
+	}
+	if _, err := time.Parse("2006-01-02", d); err != nil {
+		return "", fmt.Errorf("%w: date must use YYYY-MM-DD format", domain.ErrInvalidInput)
+	}
+	return d, nil
 }
 
 func (s *Server) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {

@@ -3,6 +3,7 @@ name: Agry CI & Windows Package
 on:
   push:
     branches: ["main", "feat/**", "fix/**", "release/**"]
+    tags: ["v*"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
@@ -35,7 +36,9 @@ jobs:
       - name: Cross-compile Windows x64 package
         run: |
           chmod +x scripts/build-windows.sh
-          ./scripts/build-windows.sh
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then VERSION="0.1.0"; fi
+          VERSION="$VERSION" ./scripts/build-windows.sh
 
   verify-windows:
     name: Native Build & Smoke Test (Windows x64)
@@ -48,6 +51,16 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Resolve package version
+        id: meta
+        shell: pwsh
+        run: |
+          $ver = "0.1.0"
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME.StartsWith("v")) {
+            $ver = $env:GITHUB_REF_NAME.Substring(1)
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
       - name: Run go vet and tests on Windows
         run: |
           go vet ./...
@@ -57,9 +70,10 @@ jobs:
         shell: pwsh
         run: |
           $env:CGO_ENABLED = "0"
+          $ver = "${{ steps.meta.outputs.version }}"
           $commit = (git rev-parse --short HEAD)
           New-Item -ItemType Directory -Force -Path dist/agry-windows-amd64 | Out-Null
-          go build -trimpath -ldflags "-s -w -X main.buildVersion=0.1.0 -X main.buildCommit=$commit" -o dist/agry-windows-amd64/agry.exe ./cmd/agry
+          go build -trimpath -ldflags "-s -w -X main.buildVersion=$ver -X main.buildCommit=$commit" -o dist/agry-windows-amd64/agry.exe ./cmd/agry
           Copy-Item scripts/launch-agry.bat, scripts/launch-agry-lan.bat, agry.config.example.json, README.md, LICENSE dist/agry-windows-amd64/
 
       - name: Smoke test native Windows binary and /api/v1/health
@@ -89,14 +103,53 @@ jobs:
       - name: Package Windows artifact with SHA256
         shell: pwsh
         run: |
-          Compress-Archive -Path dist/agry-windows-amd64/* -DestinationPath dist/agry-v0.1.0-windows-amd64.zip -Force
-          $hash = (Get-FileHash dist/agry-v0.1.0-windows-amd64.zip -Algorithm SHA256).Hash
-          "$hash  agry-v0.1.0-windows-amd64.zip" | Out-File -Encoding ascii dist/SHA256SUMS.txt
+          $ver = "${{ steps.meta.outputs.version }}"
+          $zipName = "agry-v$ver-windows-amd64.zip"
+          Compress-Archive -Path dist/agry-windows-amd64/* -DestinationPath "dist/$zipName" -Force
+          $zipHash = (Get-FileHash "dist/$zipName" -Algorithm SHA256).Hash.ToLower()
+          $exeHash = (Get-FileHash "dist/agry-windows-amd64/agry.exe" -Algorithm SHA256).Hash.ToLower()
+          @(
+            "$zipHash  $zipName",
+            "$exeHash  agry.exe"
+          ) | Out-File -Encoding ascii dist/SHA256SUMS.txt
 
       - name: Upload Windows Test Candidate Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: agry-v0.1.0-windows-amd64
+          name: agry-windows-amd64
           path: |
-            dist/agry-v0.1.0-windows-amd64.zip
+            dist/agry-v*-windows-amd64.zip
             dist/SHA256SUMS.txt
+
+  publish-release:
+    name: Publish GitHub Release (Verified Windows Package)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [verify-linux, verify-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download verified Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: agry-windows-amd64
+          path: release-assets
+
+      - name: Publish GitHub Release with Windows ZIP & SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          FLAGS=()
+          TITLE="Agry ${TAG}"
+          if [[ "${TAG}" == *"-"* ]]; then
+            FLAGS+=(--prerelease)
+            TITLE="Agry ${TAG} (Windows Test Candidate)"
+          fi
+          gh release create "${TAG}" \
+            release-assets/* \
+            --title "${TITLE}" \
+            --generate-notes \
+            "${FLAGS[@]}"

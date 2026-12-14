@@ -821,6 +821,7 @@ function renderPickupWindow() {
         el("td", {}, [
           el("div", { class: "pill-row" }, [
             el("button", { class: "btn btn-sm", type: "button", text: "Receipt", onClick: () => openReceiptModal(ord.id) }),
+            el("button", { class: "btn btn-sm", type: "button", text: "Audit", onClick: () => openAuditModal(ord.id, ord.queue_number) }),
             ord.status === "COMPLETED"
               ? el("button", { class: "btn btn-sm btn-danger", type: "button", text: "Void", onClick: () => openReasonModal(ord, "void") })
               : null,
@@ -1004,6 +1005,40 @@ async function openReceiptModal(orderId) {
     );
   } catch (err) {
     toast(`Receipt failed: ${err.message}`, true);
+  }
+}
+
+async function openAuditModal(orderId, queueNumber) {
+  try {
+    const data = await api.listAudit(orderId);
+    const events = data.events || [];
+    const table = events.length
+      ? el("table", { class: "data-table" }, [
+          el("thead", {}, [
+            el("tr", {}, [
+              el("th", { text: "Time (UTC)" }),
+              el("th", { text: "Action" }),
+              el("th", { text: "Actor" }),
+              el("th", { text: "Detail" }),
+            ]),
+          ]),
+          el(
+            "tbody",
+            {},
+            events.map((ev) =>
+              el("tr", {}, [
+                el("td", { class: "num", text: ev.created_at }),
+                el("td", { style: "font-weight: 600;", text: ev.action }),
+                el("td", { text: ev.actor }),
+                el("td", { text: ev.detail }),
+              ])
+            )
+          ),
+        ])
+      : el("p", { style: "margin: 0; color: var(--ui-ink-muted);", text: "No audit entries recorded." });
+    openModal(`Audit Trail — ${queueNumber}`, [el("div", { class: "table-wrap" }, [table])]);
+  } catch (err) {
+    toast(`Audit load failed: ${err.message}`, true);
   }
 }
 
@@ -1324,6 +1359,22 @@ function bindEvents() {
   $("btn-lan-pin").addEventListener("click", openLanPinModal);
   $("btn-add-product").addEventListener("click", () => openProductModal(null));
   $("btn-load-report").addEventListener("click", loadDailyReport);
+  $("btn-download-backup").addEventListener("click", async () => {
+    try {
+      const { blob, filename } = await api.downloadBackup();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast(`Downloaded ${filename}`);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
 
   $("input-import-csv").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
