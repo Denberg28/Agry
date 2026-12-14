@@ -93,7 +93,7 @@ func (s *Server) registerRoutes() {
 		w.Header().Set("Content-Type", "image/svg+xml")
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#1b5e3a"/><text x="16" y="22" font-family="Segoe UI,sans-serif" font-size="18" font-weight="700" text-anchor="middle" fill="#ffffff">A</text></svg>`))
+		_, _ = w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#0b3321"/><text x="16" y="22" font-family="Segoe UI,sans-serif" font-size="18" font-weight="700" text-anchor="middle" fill="#86d4ac">A</text></svg>`))
 	})
 	if s.uiFS != nil {
 		fileServer := http.FileServer(http.FS(s.uiFS))

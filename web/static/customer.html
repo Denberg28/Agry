@@ -8,8 +8,7 @@
   <link rel="stylesheet" href="/css/tokens.css" />
   <link rel="stylesheet" href="/css/app.css" />
   <style>
-    /* UI — Customer Display Screen Overrides
-       Designed for high-distance readability on a second monitor or lane screen. */
+    /* UI — Customer Display Screen (Dark Green & Light Green) */
     .cust-shell {
       min-height: 100vh;
       display: flex;
@@ -18,16 +17,27 @@
     }
     .cust-header {
       padding: var(--space-4) var(--space-6);
-      background: var(--ui-primary);
+      background: var(--green-950);
       color: #ffffff;
+      border-bottom: 2px solid var(--green-300);
       display: flex;
       justify-content: space-between;
       align-items: center;
     }
     .cust-header h1 {
       margin: 0;
-      font-size: 1.75rem;
-      letter-spacing: -0.02em;
+      font-size: 1.55rem;
+      letter-spacing: -0.015em;
+    }
+    .cust-sub {
+      color: var(--green-300);
+      font-size: 0.9rem;
+      font-weight: 500;
+    }
+    .cust-clock {
+      color: var(--green-300);
+      font-size: 1.35rem;
+      font-weight: 700;
     }
     .cust-board {
       flex: 1;
@@ -41,42 +51,45 @@
       border: 1px solid var(--ui-border);
       border-radius: var(--radius-lg);
       padding: var(--space-5);
-      box-shadow: var(--ui-shadow-sm);
+      box-shadow: var(--ui-shadow-xs);
     }
     .cust-col h2 {
       margin: 0 0 var(--space-4) 0;
-      font-size: 1.4rem;
+      font-size: 1.25rem;
+      color: var(--green-900);
       padding-bottom: var(--space-3);
-      border-bottom: 2px solid var(--ui-border);
+      border-bottom: 1px solid var(--ui-border);
     }
     .cust-col.ready h2 {
-      color: var(--ui-primary);
-      border-bottom-color: var(--ui-primary);
+      border-bottom: 2px solid var(--green-700);
     }
     .cust-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
       gap: var(--space-3);
     }
     .cust-ticket {
       padding: var(--space-4);
       border-radius: var(--radius-md);
       background: var(--ui-surface-subtle);
+      border: 1px solid var(--ui-border);
       text-align: center;
     }
     .cust-col.ready .cust-ticket {
-      background: var(--ui-primary-soft);
-      color: var(--ui-primary);
+      background: var(--green-100);
+      border-color: var(--green-300);
+      color: var(--green-900);
     }
     .cust-num {
-      font-size: 2.3rem;
+      font-size: 2.2rem;
       font-weight: 800;
       line-height: 1.05;
       font-variant-numeric: tabular-nums;
+      color: var(--green-900);
     }
     .cust-meta {
       margin-top: 6px;
-      font-size: 0.9rem;
+      font-size: 0.85rem;
       font-weight: 600;
       color: var(--ui-ink-muted);
     }
@@ -90,9 +103,9 @@
     <header class="cust-header">
       <div>
         <h1 id="cust-store-name">Agry Drive-Thru Market</h1>
-        <div id="cust-store-sub" style="opacity: 0.9; font-size: 0.95rem;">Drive-Thru Order Status</div>
+        <div id="cust-store-sub" class="cust-sub">Drive-Thru Order Status</div>
       </div>
-      <div id="cust-clock" class="num" style="font-size: 1.35rem; font-weight: 700;"></div>
+      <div id="cust-clock" class="num cust-clock"></div>
     </header>
 
     <main class="cust-board">

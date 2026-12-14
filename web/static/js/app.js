@@ -144,6 +144,13 @@ function renderHeaderAndBadges() {
   $("badge-packing").textContent = String(packingCount);
   $("badge-window").textContent = String(readyCount);
 
+  if ($("sidebar-active-meta")) {
+    $("sidebar-active-meta").textContent = `${state.activeOrders.length} active`;
+  }
+  if ($("sidebar-catalog-meta")) {
+    $("sidebar-catalog-meta").textContent = `${state.products.length} items`;
+  }
+
   if (state.health && state.health.lan_exposed) {
     $("lan-banner").classList.remove("hidden");
     $("lan-banner-text").textContent = `LAN Multi-Station Active (${state.health.listen_addr})${state.health.lan_pin_required ? " • Write PIN Enabled" : ""}`;
@@ -160,8 +167,18 @@ function renderHeaderAndBadges() {
   }
 }
 
+const VIEW_LABELS = {
+  pos: "Order POS",
+  packing: "Packing & Weighing Queue",
+  window: "Pickup & Cashier Window",
+  catalog: "Catalog, Z-Report & Tools",
+};
+
 function switchView(view) {
   state.view = view;
+  if ($("titlebar-context")) {
+    $("titlebar-context").textContent = VIEW_LABELS[view] || "Order POS";
+  }
   for (const btn of document.querySelectorAll(".nav-tab")) {
     btn.classList.toggle("active", btn.dataset.view === view);
   }
@@ -234,11 +251,11 @@ function renderProductGrid() {
       const actions = p.weighted
         ? [
             el("button", { class: "btn btn-sm", type: "button", text: "+0.5", onClick: () => addToCart(p, 500) }),
-            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "+1 " + p.unit, onClick: () => addToCart(p, 1000) }),
+            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "+1", onClick: () => addToCart(p, 1000) }),
             el("button", { class: "btn btn-sm", type: "button", text: "Weigh", onClick: () => openCustomWeightModal(p) }),
           ]
         : [
-            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "+1 " + p.unit, onClick: () => addToCart(p, 1000) }),
+            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "+1", onClick: () => addToCart(p, 1000) }),
             el("button", { class: "btn btn-sm", type: "button", text: "+2", onClick: () => addToCart(p, 2000) }),
             el("button", { class: "btn btn-sm", type: "button", text: "+5", onClick: () => addToCart(p, 5000) }),
           ];

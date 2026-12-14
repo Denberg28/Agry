@@ -9,256 +9,290 @@
   <link rel="stylesheet" href="/css/app.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark" aria-hidden="true">A</div>
-      <div class="brand-text">
-        <span id="brand-store-name" class="brand-name">Agry POS</span>
-        <span id="brand-store-sub" class="brand-sub">Drive-Thru Agricultural Market</span>
+  <div class="app-shell">
+    <!-- Minimalist Dark-Green Desktop Titlebar (AE Reviewer style) -->
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <div class="titlebar-mark" aria-hidden="true">A</div>
+        <span class="titlebar-title">Agry POS</span>
       </div>
+      <div id="titlebar-context" class="titlebar-center">Order POS</div>
+      <div class="titlebar-tools">
+        <a class="tb-btn" href="/customer" target="_blank" rel="noopener" title="Open Customer Queue Display">Customer Display</a>
+        <button id="btn-lan-pin" class="tb-btn hidden" type="button">LAN PIN</button>
+        <button id="btn-theme-toggle" class="tb-btn" type="button" title="Toggle Light / Night theme">Night</button>
+      </div>
+    </header>
+
+    <div id="lan-banner" class="lan-banner hidden">
+      <span id="lan-banner-text">LAN Multi-Station Mode active</span>
+      <span id="lan-banner-clients" class="num"></span>
     </div>
 
-    <nav class="nav-tabs" aria-label="Station Views">
-      <button id="tab-pos" class="nav-tab active" data-view="pos">Order POS</button>
-      <button id="tab-packing" class="nav-tab" data-view="packing">
-        Packing Queue <span id="badge-packing" class="tab-badge num">0</span>
-      </button>
-      <button id="tab-window" class="nav-tab" data-view="window">
-        Pickup Window <span id="badge-window" class="tab-badge num">0</span>
-      </button>
-      <button id="tab-catalog" class="nav-tab" data-view="catalog">Catalog &amp; Tools</button>
-    </nav>
-
-    <div class="topbar-tools">
-      <a class="btn btn-sm" href="/customer" target="_blank" rel="noopener" title="Open Customer Queue Screen">Customer Display</a>
-      <button id="btn-lan-pin" class="btn btn-sm hidden" type="button">LAN PIN</button>
-      <span id="sync-status" class="status-pill" title="Live multi-station sync status">
-        <span class="status-dot"></span>
-        <span id="sync-status-label">Offline Ready</span>
-      </span>
-      <button id="btn-theme-toggle" class="btn btn-sm" type="button" title="Toggle Daylight / Night Booth theme">Night</button>
-    </div>
-  </header>
-
-  <div id="lan-banner" class="lan-banner hidden">
-    <span id="lan-banner-text">LAN Multi-Station Mode active</span>
-    <span id="lan-banner-clients" class="num"></span>
-  </div>
-
-  <main class="app-main">
-    <!-- Station 1: Order Window POS -->
-    <section id="view-pos" class="pos-layout" aria-label="Order Window POS">
-      <div class="pos-catalog">
-        <div class="pos-toolbar">
-          <div class="scan-box">
-            <input id="pos-search" class="input" type="search" placeholder="Search produce or scan SKU*QTY (e.g. VEG-TOM*2.5) + Enter" autocomplete="off" />
-            <span class="scan-hint">F2 Scan</span>
-          </div>
-          <button id="btn-refresh-pos" class="btn" type="button">Sync</button>
-        </div>
-
-        <div id="pos-categories" class="category-strip" role="tablist" aria-label="Product Categories"></div>
-        <div id="pos-product-grid" class="product-grid"></div>
-      </div>
-
-      <aside class="ticket-rail" aria-label="Current Drive-Thru Ticket">
-        <div class="ticket-header">
-          <div class="ticket-title-row">
-            <h1>Current Ticket</h1>
-            <button id="btn-clear-ticket" class="btn btn-sm btn-ghost" type="button">Clear</button>
-          </div>
-
-          <div id="pos-lane-strip" class="lane-strip" role="radiogroup" aria-label="Drive-Thru Lane"></div>
-
-          <div class="ticket-fields">
-            <input id="ticket-vehicle" class="input" type="text" maxlength="80" placeholder="Vehicle / Plate (e.g. Red Pickup)" />
-            <input id="ticket-notes" class="input" type="text" maxlength="400" placeholder="Packing note (e.g. split bags)" />
+    <div class="workspace">
+      <!-- Dark-Green Minimal Left Navigation Rail -->
+      <aside class="sidebar" aria-label="Primary Navigation">
+        <div class="sidebar-brand">
+          <div class="brand-mark" aria-hidden="true">A</div>
+          <div class="brand-text">
+            <span id="brand-store-name" class="brand-name">Agry Market</span>
+            <span id="brand-store-sub" class="brand-sub">Drive-Thru POS</span>
           </div>
         </div>
 
-        <div id="ticket-items" class="ticket-items"></div>
+        <nav class="nav-tabs" aria-label="Station Views">
+          <button id="tab-pos" class="nav-tab active" data-view="pos">
+            <span>Order POS</span>
+          </button>
+          <button id="tab-packing" class="nav-tab" data-view="packing">
+            <span>Packing Queue</span>
+            <span id="badge-packing" class="tab-badge num">0</span>
+          </button>
+          <button id="tab-window" class="nav-tab" data-view="window">
+            <span>Pickup Window</span>
+            <span id="badge-window" class="tab-badge num">0</span>
+          </button>
+          <button id="tab-catalog" class="nav-tab" data-view="catalog">
+            <span>Catalog &amp; Tools</span>
+          </button>
+        </nav>
 
-        <div class="ticket-footer">
-          <div class="discount-row">
-            <select id="ticket-discount-type" class="select" aria-label="Discount type">
-              <option value="NONE">No Discount</option>
-              <option value="FLAT">Flat Discount</option>
-              <option value="PERCENT">% Discount</option>
-            </select>
-            <input id="ticket-discount-value" class="input num" type="number" step="0.01" min="0" placeholder="0.00" disabled />
+        <div class="sidebar-footer">
+          <div class="sidebar-status-box">
+            <span id="sync-status" class="status-pill" title="Live station sync status">
+              <span class="status-dot"></span>
+              <span id="sync-status-label">Offline Ready</span>
+            </span>
+            <div class="sidebar-meta">
+              <span id="sidebar-active-meta">0 active</span>
+              <span id="sidebar-catalog-meta">0 items</span>
+            </div>
           </div>
-
-          <div class="totals-box">
-            <div class="totals-line"><span>Subtotal</span><span id="sum-subtotal" class="money">₱0.00</span></div>
-            <div class="totals-line"><span>Discount</span><span id="sum-discount" class="money">-₱0.00</span></div>
-            <div class="totals-line"><span>Tax</span><span id="sum-tax" class="money">₱0.00</span></div>
-            <div class="totals-line grand"><span>TOTAL</span><span id="sum-total" class="money">₱0.00</span></div>
-          </div>
-
-          <div class="submit-grid">
-            <button id="btn-send-packing" class="btn btn-info" type="button" title="Shortcut F9">Send to Packing (F9)</button>
-            <button id="btn-pay-send" class="btn btn-primary" type="button" title="Shortcut F10">Pay &amp; Send (F10)</button>
+          <div class="shortcut-hint">
+            <span><kbd>F2</kbd> Scan</span>
+            <span><kbd>F9</kbd> Pack</span>
+            <span><kbd>F10</kbd> Pay</span>
           </div>
         </div>
       </aside>
-    </section>
 
-    <!-- Station 2: Packing & Weighing Bay Queue (KDS) -->
-    <section id="view-packing" class="view-panel hidden" aria-label="Packing and Weighing Queue">
-      <div class="kds-board">
-        <div class="kds-col">
-          <div class="kds-col-head">
-            <h2>1. Queued (New)</h2>
-            <span id="count-queued" class="tab-badge num">0</span>
-          </div>
-          <div id="col-queued" class="kds-list"></div>
-        </div>
+      <!-- Active Station Workspace -->
+      <main class="app-main">
+        <!-- Station 1: Order Window POS -->
+        <section id="view-pos" class="pos-layout" aria-label="Order Window POS">
+          <div class="pos-catalog">
+            <div class="pos-toolbar">
+              <div class="scan-box">
+                <input id="pos-search" class="input" type="search" placeholder="Search produce or scan SKU*QTY (e.g. VEG-TOM*2.5) + Enter" autocomplete="off" />
+                <span class="scan-hint">F2</span>
+              </div>
+              <button id="btn-refresh-pos" class="btn btn-sm" type="button">Sync</button>
+            </div>
 
-        <div class="kds-col">
-          <div class="kds-col-head">
-            <h2>2. Packing &amp; Weighing</h2>
-            <span id="count-packing" class="tab-badge num">0</span>
+            <div id="pos-categories" class="category-strip" role="tablist" aria-label="Product Categories"></div>
+            <div id="pos-product-grid" class="product-grid"></div>
           </div>
-          <div id="col-packing" class="kds-list"></div>
-        </div>
 
-        <div class="kds-col">
-          <div class="kds-col-head">
-            <h2>3. Ready at Window</h2>
-            <span id="count-ready" class="tab-badge num">0</span>
-          </div>
-          <div id="col-ready" class="kds-list"></div>
-        </div>
-      </div>
-    </section>
+          <aside class="ticket-rail" aria-label="Current Drive-Thru Ticket">
+            <div class="ticket-header">
+              <div class="ticket-title-row">
+                <h1>Current Ticket</h1>
+                <button id="btn-clear-ticket" class="btn btn-sm btn-ghost" type="button">Clear</button>
+              </div>
 
-    <!-- Station 3: Pickup & Cashier Window -->
-    <section id="view-window" class="view-panel hidden" aria-label="Pickup and Cashier Window">
-      <div class="section-header">
-        <h2>Ready &amp; Approaching Vehicles</h2>
-        <button id="btn-refresh-window" class="btn btn-sm" type="button">Refresh Queue</button>
-      </div>
-      <div id="window-ready-grid" class="window-grid"></div>
+              <div id="pos-lane-strip" class="lane-strip" role="radiogroup" aria-label="Drive-Thru Lane"></div>
 
-      <div class="card">
-        <div class="section-header">
-          <h2>Today's Completed &amp; Voided Orders</h2>
-          <div class="pill-row">
-            <a id="link-export-orders-today" class="btn btn-sm" href="/api/v1/interop/orders.csv">Export Orders CSV</a>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Queue</th>
-                <th>Lane / Vehicle</th>
-                <th>Status</th>
-                <th>Payment</th>
-                <th>Total</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody id="window-history-body"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
+              <div class="ticket-fields">
+                <input id="ticket-vehicle" class="input" type="text" maxlength="80" placeholder="Vehicle / Plate" />
+                <input id="ticket-notes" class="input" type="text" maxlength="400" placeholder="Packing note" />
+              </div>
+            </div>
 
-    <!-- Station 4: Catalog, Z-Report & Inter-System Tools -->
-    <section id="view-catalog" class="view-panel hidden" aria-label="Catalog, Reports and System Tools">
-      <div class="card">
-        <div class="section-header">
-          <h2>Daily Shift Z-Report</h2>
-          <div class="pill-row">
-            <input id="report-date" class="input" type="date" style="width: 165px; min-height: 34px;" />
-            <button id="btn-load-report" class="btn btn-sm" type="button">Load Report</button>
-            <a id="link-export-report-csv" class="btn btn-sm btn-primary" href="/api/v1/interop/orders.csv">Export Date CSV</a>
-          </div>
-        </div>
-        <div id="report-kpis" class="kpi-row"></div>
-        <div id="report-breakdown" class="table-wrap"></div>
-      </div>
+            <div id="ticket-items" class="ticket-items"></div>
 
-      <div class="card">
-        <div class="section-header">
-          <h2>Agricultural Product Catalog</h2>
-          <div class="pill-row">
-            <button id="btn-add-product" class="btn btn-sm btn-primary" type="button">+ Add Product</button>
-            <a class="btn btn-sm" href="/api/v1/interop/catalog.csv">Export Catalog CSV</a>
-            <label class="btn btn-sm" for="input-import-csv">Import Catalog CSV</label>
-            <input id="input-import-csv" type="file" accept=".csv,text/csv" class="hidden" />
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>SKU</th>
-                <th>Product</th>
-                <th>Category</th>
-                <th>Unit</th>
-                <th>Price</th>
-                <th>Stock</th>
-                <th>Active</th>
-                <th>Edit</th>
-              </tr>
-            </thead>
-            <tbody id="catalog-table-body"></tbody>
-          </table>
-        </div>
-      </div>
+            <div class="ticket-footer">
+              <div class="discount-row">
+                <select id="ticket-discount-type" class="select" aria-label="Discount type">
+                  <option value="NONE">No Discount</option>
+                  <option value="FLAT">Flat Discount</option>
+                  <option value="PERCENT">% Discount</option>
+                </select>
+                <input id="ticket-discount-value" class="input num" type="number" step="0.01" min="0" placeholder="0.00" disabled />
+              </div>
 
-      <div class="card">
-        <div class="section-header">
-          <h2>Store Settings &amp; Local Offline Backup</h2>
-          <a class="btn btn-sm btn-info" href="/api/v1/interop/backup.db">Download SQLite Backup (.db)</a>
-        </div>
-        <form id="settings-form" class="form-grid">
-          <div>
-            <label class="label" for="set-store-name">Store Name</label>
-            <input id="set-store-name" class="input" type="text" required />
+              <div class="totals-box">
+                <div class="totals-line"><span>Subtotal</span><span id="sum-subtotal" class="money">₱0.00</span></div>
+                <div class="totals-line"><span>Discount</span><span id="sum-discount" class="money">-₱0.00</span></div>
+                <div class="totals-line"><span>Tax</span><span id="sum-tax" class="money">₱0.00</span></div>
+                <div class="totals-line grand"><span>TOTAL</span><span id="sum-total" class="money">₱0.00</span></div>
+              </div>
+
+              <div class="submit-grid">
+                <button id="btn-send-packing" class="btn btn-info" type="button" title="Shortcut F9">Send to Packing (F9)</button>
+                <button id="btn-pay-send" class="btn btn-primary" type="button" title="Shortcut F10">Pay &amp; Send (F10)</button>
+              </div>
+            </div>
+          </aside>
+        </section>
+
+        <!-- Station 2: Packing & Weighing Bay Queue (KDS) -->
+        <section id="view-packing" class="view-panel hidden" aria-label="Packing and Weighing Queue">
+          <div class="kds-board">
+            <div class="kds-col">
+              <div class="kds-col-head">
+                <h2>1. Queued</h2>
+                <span id="count-queued" class="tab-badge num">0</span>
+              </div>
+              <div id="col-queued" class="kds-list"></div>
+            </div>
+
+            <div class="kds-col">
+              <div class="kds-col-head">
+                <h2>2. Packing &amp; Weighing</h2>
+                <span id="count-packing" class="tab-badge num">0</span>
+              </div>
+              <div id="col-packing" class="kds-list"></div>
+            </div>
+
+            <div class="kds-col">
+              <div class="kds-col-head">
+                <h2>3. Ready at Window</h2>
+                <span id="count-ready" class="tab-badge num">0</span>
+              </div>
+              <div id="col-ready" class="kds-list"></div>
+            </div>
           </div>
-          <div>
-            <label class="label" for="set-store-address">Address / Hub Line</label>
-            <input id="set-store-address" class="input" type="text" />
+        </section>
+
+        <!-- Station 3: Pickup & Cashier Window -->
+        <section id="view-window" class="view-panel hidden" aria-label="Pickup and Cashier Window">
+          <div class="section-header">
+            <h2>Ready &amp; Approaching Vehicles</h2>
+            <button id="btn-refresh-window" class="btn btn-sm" type="button">Refresh Queue</button>
           </div>
-          <div>
-            <label class="label" for="set-currency-code">Currency Code</label>
-            <input id="set-currency-code" class="input" type="text" maxlength="6" />
+          <div id="window-ready-grid" class="window-grid"></div>
+
+          <div class="card">
+            <div class="section-header">
+              <h2>Today's Completed &amp; Voided Orders</h2>
+              <div class="pill-row">
+                <a id="link-export-orders-today" class="btn btn-sm" href="/api/v1/interop/orders.csv">Export Orders CSV</a>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Queue</th>
+                    <th>Lane / Vehicle</th>
+                    <th>Status</th>
+                    <th>Payment</th>
+                    <th>Total</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="window-history-body"></tbody>
+              </table>
+            </div>
           </div>
-          <div>
-            <label class="label" for="set-currency-symbol">Currency Symbol</label>
-            <input id="set-currency-symbol" class="input" type="text" maxlength="4" />
+        </section>
+
+        <!-- Station 4: Catalog, Z-Report & Inter-System Tools -->
+        <section id="view-catalog" class="view-panel hidden" aria-label="Catalog, Reports and System Tools">
+          <div class="card">
+            <div class="section-header">
+              <h2>Daily Shift Z-Report</h2>
+              <div class="pill-row">
+                <input id="report-date" class="input" type="date" style="width: 155px; min-height: 30px;" />
+                <button id="btn-load-report" class="btn btn-sm" type="button">Load Report</button>
+                <a id="link-export-report-csv" class="btn btn-sm btn-primary" href="/api/v1/interop/orders.csv">Export Date CSV</a>
+              </div>
+            </div>
+            <div id="report-kpis" class="kpi-row"></div>
+            <div id="report-breakdown" class="table-wrap"></div>
           </div>
-          <div>
-            <label class="label" for="set-tax-pct">Tax Rate (%)</label>
-            <input id="set-tax-pct" class="input num" type="number" step="0.01" min="0" max="50" />
+
+          <div class="card">
+            <div class="section-header">
+              <h2>Agricultural Product Catalog</h2>
+              <div class="pill-row">
+                <button id="btn-add-product" class="btn btn-sm btn-primary" type="button">+ Add Product</button>
+                <a class="btn btn-sm" href="/api/v1/interop/catalog.csv">Export Catalog CSV</a>
+                <label class="btn btn-sm" for="input-import-csv">Import Catalog CSV</label>
+                <input id="input-import-csv" type="file" accept=".csv,text/csv" class="hidden" />
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>SKU</th>
+                    <th>Product</th>
+                    <th>Category</th>
+                    <th>Unit</th>
+                    <th>Price</th>
+                    <th>Stock</th>
+                    <th>Active</th>
+                    <th>Edit</th>
+                  </tr>
+                </thead>
+                <tbody id="catalog-table-body"></tbody>
+              </table>
+            </div>
           </div>
-          <div>
-            <label class="label" for="set-sla-warn">SLA Warning (sec)</label>
-            <input id="set-sla-warn" class="input num" type="number" min="30" />
+
+          <div class="card">
+            <div class="section-header">
+              <h2>Store Settings &amp; Local Offline Backup</h2>
+              <a class="btn btn-sm btn-info" href="/api/v1/interop/backup.db">Download SQLite Backup (.db)</a>
+            </div>
+            <form id="settings-form" class="form-grid">
+              <div>
+                <label class="label" for="set-store-name">Store Name</label>
+                <input id="set-store-name" class="input" type="text" required />
+              </div>
+              <div>
+                <label class="label" for="set-store-address">Address / Hub Line</label>
+                <input id="set-store-address" class="input" type="text" />
+              </div>
+              <div>
+                <label class="label" for="set-currency-code">Currency Code</label>
+                <input id="set-currency-code" class="input" type="text" maxlength="6" />
+              </div>
+              <div>
+                <label class="label" for="set-currency-symbol">Currency Symbol</label>
+                <input id="set-currency-symbol" class="input" type="text" maxlength="4" />
+              </div>
+              <div>
+                <label class="label" for="set-tax-pct">Tax Rate (%)</label>
+                <input id="set-tax-pct" class="input num" type="number" step="0.01" min="0" max="50" />
+              </div>
+              <div>
+                <label class="label" for="set-sla-warn">SLA Warning (sec)</label>
+                <input id="set-sla-warn" class="input num" type="number" min="30" />
+              </div>
+              <div>
+                <label class="label" for="set-sla-crit">SLA Critical (sec)</label>
+                <input id="set-sla-crit" class="input num" type="number" min="60" />
+              </div>
+              <div>
+                <label class="label" for="set-lanes">Drive-Thru Lanes (comma-separated)</label>
+                <input id="set-lanes" class="input" type="text" />
+              </div>
+              <div style="grid-column: 1 / -1;">
+                <label class="label" for="set-footer">Receipt Footer</label>
+                <input id="set-footer" class="input" type="text" />
+              </div>
+              <div style="grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 12px;">
+                <span id="health-summary" style="font-size: 12px; color: var(--ui-ink-muted);"></span>
+                <button class="btn btn-primary" type="submit">Save Settings</button>
+              </div>
+            </form>
           </div>
-          <div>
-            <label class="label" for="set-sla-crit">SLA Critical (sec)</label>
-            <input id="set-sla-crit" class="input num" type="number" min="60" />
-          </div>
-          <div>
-            <label class="label" for="set-lanes">Drive-Thru Lanes (comma-separated)</label>
-            <input id="set-lanes" class="input" type="text" />
-          </div>
-          <div style="grid-column: 1 / -1;">
-            <label class="label" for="set-footer">Receipt Footer</label>
-            <input id="set-footer" class="input" type="text" />
-          </div>
-          <div style="grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 12px;">
-            <span id="health-summary" style="font-size: 12px; color: var(--ui-ink-muted);"></span>
-            <button class="btn btn-primary" type="submit">Save Settings</button>
-          </div>
-        </form>
-      </div>
-    </section>
-  </main>
+        </section>
+      </main>
+    </div>
+  </div>
 
   <!-- Reusable Modal Container -->
   <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
