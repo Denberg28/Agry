@@ -1,0 +1,6 @@
+{
+  "listen_addr": "127.0.0.1:8787",
+  "data_dir": "data",
+  "lan_pin": "",
+  "open_browser": true
+}

@@ -1,0 +1,65 @@
+# Agry QA Gates, Testing & Windows HIL Procedure
+
+## 1. Authoritative Verification Commands
+
+```bash
+# Static formatting & vet
+test -z "$(gofmt -l .)"
+go vet ./...
+
+# Full unit, persistence, concurrency, API, and interop tests with race detector
+go test -race -count=1 ./...
+
+# Deterministic Windows x64 cross-compile + ZIP + SHA256SUMS
+./scripts/build-windows.sh
+```
+
+## 2. QA Gates (Aligned with AGENTS.md)
+
+| Gate | Scope | Required Checks | Status (v0.1.0-rc.1) | Evidence Level |
+| --- | --- | --- | --- | --- |
+| **A — Source / Build** | Formatting, `go vet`, Linux build, Windows x64 `CGO_ENABLED=0` build, native `windows-latest` CI build | `gofmt`, `go vet`, `build-windows.sh`, GH Actions `verify-windows` | **PASS** | Build verified |
+| **B — Behavior** | Exact integer math, order state machine, weight adjustment, payment/change, void/stock restore, idempotency | `TestExactPricingAndOrderLifecycle`, live compiled-binary E2E | **PASS** | Automated + live binary tested |
+| **C — Regression** | Restart recovery (SQLite WAL replay + queue counter continuity), stale-version `409 Conflict`, LAN PIN enforcement | `TestRestartPersistenceAndHotBackup`, `TestLANPinProtection` | **PASS** | Automated |
+| **D — Integration** | `/api/v1/*` REST, SSE live sync, CSV catalog round-trip, Orders CSV, receipt text, `VACUUM INTO` hot backup, Browser UI rendering | `TestEndToEndDriveThruAPIAndInterop`, live binary HTTP/SSE E2E, Chromium UI verification | **PASS** (note: browser sandbox proxy blocked interactive `POST` in remote browser; verified end-to-end against live binary + Go API suite) | Simulator / browser tested |
+| **E — Hardware / Field (HIL)** | Physical Windows 10/11 workstation, 80mm thermal receipt printer, USB keyboard-wedge barcode scanner/scale, multi-laptop Wi-Fi LAN soak | See Section 3 executable procedure below | **BLOCKED** (physical Windows booth hardware unavailable in CI/VM) | Not hardware tested |
+| **F — Delivery** | Versioned Windows ZIP artifact, `SHA256SUMS.txt`, README install/upgrade/rollback, CHANGELOG, CI artifact upload | `scripts/build-windows.sh` + GH Actions `verify-windows` | **PASS** (Test Candidate tier) | Test candidate packaged |
+
+## 3. Executable Windows / Hardware-in-the-Loop (HIL) Validation Procedure
+
+Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Candidate (`0.1.0-rc.x`) to a Stable Release (`0.1.0`):
+
+1. **Clean Launch & Offline Isolation**:
+   - Disconnect Wi-Fi/Ethernet. Extract `agry-v0.1.0-windows-amd64.zip` to `C:\Agry\`.
+   - Double-click `launch-agry.bat`.
+   - *Expected*: Microsoft Edge opens in `--app` window mode at `http://127.0.0.1:8787` with 18 starter agri products, `Live Sync` green badge, and zero console/network errors.
+2. **USB Keyboard-Wedge Barcode / Scale Test**:
+   - Press `F2`, scan a barcode or type `VEG-TOM*2.25` + `Enter`.
+   - *Expected*: `2.25 kg Fresh Roma Tomatoes` is added at exact `₱213.75` (`95.00 × 2.25`).
+3. **End-to-End Drive-Thru + 80mm Thermal Print**:
+   - Tag vehicle (`Lane 1`, `White Pickup ABC-123`) -> press `F9` (`Send to Packing`).
+   - Switch to **Packing Queue** -> `Start Packing` -> click `Weigh` -> enter `2.40` -> verify recalculated total (`₱228.00`) -> `Mark Ready`.
+   - Switch to **Pickup Window** -> `Collect & Complete` -> Cash tendered `₱300.00` -> verify `₱72.00` change -> click **Print 80mm Receipt** to physical thermal printer.
+   - *Expected*: Receipt prints cleanly without clipped columns or POS UI chrome.
+4. **Power-Loss / Abrupt Termination Recovery**:
+   - Create an active order `A-002`, then force-terminate `agry.exe` from Task Manager (`End task`).
+   - Relaunch `launch-agry.bat`.
+   - *Expected*: Both `A-001` (completed) and `A-002` (active) appear intact; next created order receives `A-003`.
+5. **Multi-Laptop LAN Sync & Conflict Guard**:
+   - Launch `launch-agry-lan.bat` on PC 1 (with `set AGRY_LAN_PIN=1234`).
+   - Open `http://<PC1-IP>:8787/` on Laptop 2 (Packing Queue) and `http://<PC1-IP>:8787/customer` on Monitor/Laptop 3.
+   - Verify Order created on PC 1 appears on Laptop 2 and Customer Display within `< 1s`, and unauthorized writes without PIN return `401`.
+6. **Hot Backup Verification**:
+   - Under **Catalog & Tools**, click **Download SQLite Backup (.db)** while active orders are open; verify downloaded `.db` opens cleanly in SQLite/Agry.
+
+## 4. Verification Evidence Log
+
+- **2026-12-14 — Linux VM (`go1.26.0`, `CGO_ENABLED=0` build + `-race` tests)**:
+  - `gofmt -l .`: empty (PASS)
+  - `go vet ./...`: exit 0 (PASS)
+  - `go test -race -count=1 ./...`: `internal/api`, `internal/events`, `internal/interop`, `internal/store` all PASS
+  - `./scripts/build-windows.sh`: produced `agry.exe` (11 MB) and `agry-v0.1.0-windows-amd64.zip` (4.6 MB) with `SHA256SUMS.txt` (PASS)
+  - Live compiled binary E2E (`./dist/agry --no-browser --listen 127.0.0.1:18787`): verified `/`, `/favicon.ico`, `/customer`, `/api/v1/events` SSE (`connected`, `order.created`, `order.updated`), order creation (`A-001`), packing transition, weight recalculation (`2.50 -> 2.75 kg`, `₱496.25`), cash payment (`₱600.00` -> `₱103.75` change), 42-col receipt, and Daily Z-Report (PASS)
+  - Headless Chromium UI check (`http://localhost:18787` & `/customer`): verified 0 console errors on load, single-line 58px topbar in Daylight & Night themes, barcode/scale `VEG-TOM*2.5` cart math (`₱472.50`), Z-Report clean rendering, and Customer Queue Display (PASS for UI/GET; interactive browser `POST` blocked `403` by remote browser sandbox proxy, separately verified against the live server above)
+- **2026-12-14 — GitHub Actions CI (`ubuntu-latest` + `windows-latest`)**:
+  - Recorded via workflow run on `feat/agry-v0.1.0-mvp` (native Windows `agry.exe` build, `go test`, live Windows `/api/v1/health` smoke test, and ZIP artifact upload).

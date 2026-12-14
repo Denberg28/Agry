@@ -1,0 +1,23 @@
+# Build and packaging outputs
+/bin/
+/dist/
+*.exe
+*.db
+*.db-wal
+*.db-shm
+*.bak
+*.zip
+*.tar.gz
+
+# Local runtime data and logs
+/data/
+*.log
+agry.local.json
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp

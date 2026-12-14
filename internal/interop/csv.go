@@ -1,0 +1,257 @@
+package interop
+
+import (
+	"encoding/csv"
+	"fmt"
+	"io"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/Denberg28/Agry/internal/domain"
+)
+
+// Interop — Catalog CSV columns
+// Stable RFC 4180 schema for spreadsheet/ERP synchronization (Excel, LibreOffice).
+var CatalogCSVHeader = []string{
+	"sku",
+	"name",
+	"category",
+	"unit",
+	"price",
+	"weighted",
+	"stock",
+	"low_stock",
+	"active",
+}
+
+// WriteCatalogCSV serializes agricultural products using human-readable decimal
+// prices (e.g. 95.00) and quantities (e.g. 80.000).
+func WriteCatalogCSV(w io.Writer, products []domain.Product) error {
+	cw := csv.NewWriter(w)
+	if err := cw.Write(CatalogCSVHeader); err != nil {
+		return err
+	}
+	for _, p := range products {
+		row := []string{
+			p.SKU,
+			p.Name,
+			p.Category,
+			p.Unit,
+			FormatCentsPlain(p.PriceCents),
+			strconv.FormatBool(p.Weighted),
+			FormatMilliPlain(p.StockMilli),
+			FormatMilliPlain(p.LowStockMilli),
+			strconv.FormatBool(p.Active),
+		}
+		if err := cw.Write(row); err != nil {
+			return err
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// ParseCatalogCSV reads a CSV catalog stream into validated domain.Product rows.
+func ParseCatalogCSV(r io.Reader) ([]domain.Product, error) {
+	cr := csv.NewReader(r)
+	cr.TrimLeadingSpace = true
+
+	header, err := cr.Read()
+	if err != nil {
+		return nil, fmt.Errorf("%w: cannot read CSV header: %v", domain.ErrInvalidInput, err)
+	}
+	colIdx := make(map[string]int, len(header))
+	for i, h := range header {
+		key := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(h, "\ufeff")))
+		colIdx[key] = i
+	}
+	for _, req := range []string{"sku", "name", "price"} {
+		if _, ok := colIdx[req]; !ok {
+			return nil, fmt.Errorf("%w: missing required CSV column %q", domain.ErrInvalidInput, req)
+		}
+	}
+
+	get := func(rec []string, name string) string {
+		idx, ok := colIdx[name]
+		if !ok || idx >= len(rec) {
+			return ""
+		}
+		return strings.TrimSpace(rec[idx])
+	}
+
+	products := make([]domain.Product, 0, 32)
+	rowNum := 1
+	for {
+		rec, err := cr.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: CSV row %d: %v", domain.ErrInvalidInput, rowNum+1, err)
+		}
+		rowNum++
+
+		sku := get(rec, "sku")
+		name := get(rec, "name")
+		if sku == "" && name == "" {
+			continue
+		}
+
+		priceCents, err := ParseDecimalCents(get(rec, "price"))
+		if err != nil {
+			return nil, fmt.Errorf("%w: row %d price: %v", domain.ErrInvalidInput, rowNum, err)
+		}
+
+		weighted := parseBoolDefault(get(rec, "weighted"), false)
+		active := parseBoolDefault(get(rec, "active"), true)
+
+		stockMilli := int64(0)
+		if raw := get(rec, "stock"); raw != "" {
+			stockMilli, err = ParseDecimalMilli(raw)
+			if err != nil {
+				return nil, fmt.Errorf("%w: row %d stock: %v", domain.ErrInvalidInput, rowNum, err)
+			}
+		}
+
+		lowStockMilli := int64(5000)
+		if raw := get(rec, "low_stock"); raw != "" {
+			lowStockMilli, err = ParseDecimalMilli(raw)
+			if err != nil {
+				return nil, fmt.Errorf("%w: row %d low_stock: %v", domain.ErrInvalidInput, rowNum, err)
+			}
+		}
+
+		products = append(products, domain.Product{
+			SKU:           sku,
+			Name:          name,
+			Category:      get(rec, "category"),
+			Unit:          get(rec, "unit"),
+			PriceCents:    priceCents,
+			Weighted:      weighted,
+			StockMilli:    stockMilli,
+			LowStockMilli: lowStockMilli,
+			Active:        active,
+		})
+	}
+	return products, nil
+}
+
+// Interop — Daily Orders CSV export
+// Produces one row per order with itemized summary for accounting spreadsheets.
+func WriteOrdersCSV(w io.Writer, orders []domain.Order) error {
+	cw := csv.NewWriter(w)
+	header := []string{
+		"order_id",
+		"queue_number",
+		"business_date",
+		"created_at",
+		"completed_at",
+		"lane",
+		"vehicle_tag",
+		"status",
+		"payment_status",
+		"payment_method",
+		"payment_ref",
+		"subtotal",
+		"discount",
+		"tax",
+		"total",
+		"tendered",
+		"change",
+		"void_reason",
+		"items_summary",
+	}
+	if err := cw.Write(header); err != nil {
+		return err
+	}
+
+	for _, o := range orders {
+		parts := make([]string, 0, len(o.Items))
+		for _, it := range o.Items {
+			parts = append(parts, fmt.Sprintf("%s %s %s", FormatMilliTrim(it.QtyMilli), it.Unit, it.ProductName))
+		}
+		row := []string{
+			strconv.FormatInt(o.ID, 10),
+			o.QueueNumber,
+			o.BusinessDate,
+			o.CreatedAt,
+			o.CompletedAt,
+			o.Lane,
+			o.VehicleTag,
+			string(o.Status),
+			string(o.PaymentStatus),
+			o.PaymentMethod,
+			o.PaymentRef,
+			FormatCentsPlain(o.SubtotalCents),
+			FormatCentsPlain(o.DiscountCents),
+			FormatCentsPlain(o.TaxCents),
+			FormatCentsPlain(o.TotalCents),
+			FormatCentsPlain(o.AmountTenderedCents),
+			FormatCentsPlain(o.ChangeCents),
+			o.VoidReason,
+			strings.Join(parts, "; "),
+		}
+		if err := cw.Write(row); err != nil {
+			return err
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// FormatCentsPlain formats integer minor units as exact 2-decimal text (e.g. "125.50").
+func FormatCentsPlain(cents int64) string {
+	sign := ""
+	if cents < 0 {
+		sign = "-"
+		cents = -cents
+	}
+	return fmt.Sprintf("%s%d.%02d", sign, cents/100, cents%100)
+}
+
+// FormatMilliPlain formats milli-units with 3 decimal places (e.g. "2.250").
+func FormatMilliPlain(milli int64) string {
+	sign := ""
+	if milli < 0 {
+		sign = "-"
+		milli = -milli
+	}
+	return fmt.Sprintf("%s%d.%03d", sign, milli/1000, milli%1000)
+}
+
+// FormatMilliTrim trims trailing zeroes for clean receipts and CSV summaries ("2.25", "1").
+func FormatMilliTrim(milli int64) string {
+	s := FormatMilliPlain(milli)
+	s = strings.TrimRight(s, "0")
+	return strings.TrimRight(s, ".")
+}
+
+// ParseDecimalCents converts a decimal string like "145.50" into exact integer cents.
+func ParseDecimalCents(raw string) (int64, error) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, fmt.Errorf("invalid currency number %q", raw)
+	}
+	return int64(math.Round(f * 100)), nil
+}
+
+// ParseDecimalMilli converts a decimal string like "2.25" into exact milli-units.
+func ParseDecimalMilli(raw string) (int64, error) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, fmt.Errorf("invalid quantity number %q", raw)
+	}
+	return int64(math.Round(f * 1000)), nil
+}
+
+func parseBoolDefault(raw string, def bool) bool {
+	if raw == "" {
+		return def
+	}
+	b, err := strconv.ParseBool(strings.ToLower(raw))
+	if err != nil {
+		return def
+	}
+	return b
+}

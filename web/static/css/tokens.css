@@ -1,0 +1,112 @@
+/* ==========================================================================
+   Agry Design Tokens — Authoritative UI Theme, Spacing & Typography
+   All color, spacing, type scale, and layout variables live here.
+   ========================================================================== */
+
+/* UI — Theme colors (Daylight Booth default)
+   Optimized for high contrast and low glare on budget Windows laptops in sunlit
+   drive-thru booths. Verify >= 4.5:1 text contrast after any color edit. */
+:root {
+  --ui-bg: #f5f3ee;
+  --ui-surface: #ffffff;
+  --ui-surface-subtle: #ede9e0;
+  --ui-surface-hover: #f7f4ec;
+  --ui-border: #dcd6c9;
+  --ui-border-strong: #c5bdad;
+
+  --ui-ink: #1a221d;
+  --ui-ink-muted: #546158;
+  --ui-ink-inverse: #ffffff;
+
+  --ui-primary: #1b5e3a;
+  --ui-primary-hover: #14492c;
+  --ui-primary-soft: #e5f3eb;
+
+  --ui-info: #0f5c6e;
+  --ui-info-soft: #e4f2f6;
+
+  --ui-warn: #b45309;
+  --ui-warn-soft: #fef3c7;
+
+  --ui-danger: #b91c1c;
+  --ui-danger-hover: #991b1b;
+  --ui-danger-soft: #fee2e2;
+
+  --ui-shadow-sm: 0 1px 2px rgba(20, 30, 24, 0.06);
+  --ui-shadow-md: 0 6px 20px rgba(20, 30, 24, 0.10);
+}
+
+/* UI — Theme colors (Night Booth dark mode)
+   Toggled via [data-theme="dark"] on <html> for dusk/night drive-thru shifts. */
+:root[data-theme="dark"] {
+  --ui-bg: #111613;
+  --ui-surface: #1a221d;
+  --ui-surface-subtle: #232d27;
+  --ui-surface-hover: #29352e;
+  --ui-border: #303d35;
+  --ui-border-strong: #46574c;
+
+  --ui-ink: #edf2ee;
+  --ui-ink-muted: #9eb0a5;
+  --ui-ink-inverse: #0e1411;
+
+  --ui-primary: #34a867;
+  --ui-primary-hover: #42bd78;
+  --ui-primary-soft: rgba(52, 168, 103, 0.18);
+
+  --ui-info: #38a3b8;
+  --ui-info-soft: rgba(56, 163, 184, 0.18);
+
+  --ui-warn: #f59e0b;
+  --ui-warn-soft: rgba(245, 158, 11, 0.18);
+
+  --ui-danger: #ef4444;
+  --ui-danger-hover: #f87171;
+  --ui-danger-soft: rgba(239, 68, 68, 0.18);
+
+  --ui-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --ui-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.50);
+}
+
+/* UI — Typography (size, weight, offline Windows font stack)
+   Uses native Windows Segoe UI with tabular numerals for prices, weights, and timers. */
+:root {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", "Courier New", monospace;
+
+  --text-xs: 0.75rem;    /* 12px */
+  --text-sm: 0.875rem;   /* 14px */
+  --text-base: 0.95rem;  /* 15.2px */
+  --text-lg: 1.125rem;   /* 18px */
+  --text-xl: 1.375rem;   /* 22px */
+  --text-2xl: 1.875rem;  /* 30px */
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+}
+
+/* UI — Spacing (padding inside containers; margin/gap outside elements)
+   Adjust --space-* to tighten or loosen POS density across all screens. */
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+}
+
+/* UI — Layout dimensions and tactile hit targets
+   Keep --hit-min >= 40px so touchscreens and hurried mouse clicks stay reliable. */
+:root {
+  --topbar-height: 58px;
+  --ticket-rail-width: 410px;
+  --hit-min: 40px;
+}

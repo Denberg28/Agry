@@ -1,0 +1,102 @@
+name: Agry CI & Windows Package
+
+on:
+  push:
+    branches: ["main", "feat/**", "fix/**", "release/**"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-linux:
+    name: Verify & Cross-Compile (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check Go formatting
+        run: |
+          test -z "$(gofmt -l .)" || (echo "Unformatted files:" && gofmt -l . && exit 1)
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run unit and integration tests with race detector
+        run: go test -race -count=1 ./...
+
+      - name: Cross-compile Windows x64 package
+        run: |
+          chmod +x scripts/build-windows.sh
+          ./scripts/build-windows.sh
+
+  verify-windows:
+    name: Native Build & Smoke Test (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run go vet and tests on Windows
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Build native agry.exe
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = "0"
+          $commit = (git rev-parse --short HEAD)
+          New-Item -ItemType Directory -Force -Path dist/agry-windows-amd64 | Out-Null
+          go build -trimpath -ldflags "-s -w -X main.buildVersion=0.1.0 -X main.buildCommit=$commit" -o dist/agry-windows-amd64/agry.exe ./cmd/agry
+          Copy-Item scripts/launch-agry.bat, scripts/launch-agry-lan.bat, agry.config.example.json, README.md, LICENSE dist/agry-windows-amd64/
+
+      - name: Smoke test native Windows binary and /api/v1/health
+        shell: pwsh
+        run: |
+          ./dist/agry-windows-amd64/agry.exe --version
+          $tempDb = Join-Path $env:TEMP "agry-smoke.db"
+          $proc = Start-Process -FilePath "./dist/agry-windows-amd64/agry.exe" -ArgumentList "--no-browser", "--listen", "127.0.0.1:18787", "--db", $tempDb -PassThru
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 20; $i++) {
+              Start-Sleep -Milliseconds 300
+              try {
+                $resp = Invoke-RestMethod -Uri "http://127.0.0.1:18787/api/v1/health" -TimeoutSec 2
+                if ($resp.status -eq "ok") {
+                  $ok = $true
+                  break
+                }
+              } catch {}
+            }
+            if (-not $ok) { throw "Windows smoke test failed to reach /api/v1/health" }
+            Write-Host "Windows native smoke test PASSED (WAL=$($resp.db.journal_mode), products=$($resp.db.product_count))"
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+      - name: Package Windows artifact with SHA256
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/agry-windows-amd64/* -DestinationPath dist/agry-v0.1.0-windows-amd64.zip -Force
+          $hash = (Get-FileHash dist/agry-v0.1.0-windows-amd64.zip -Algorithm SHA256).Hash
+          "$hash  agry-v0.1.0-windows-amd64.zip" | Out-File -Encoding ascii dist/SHA256SUMS.txt
+
+      - name: Upload Windows Test Candidate Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agry-v0.1.0-windows-amd64
+          path: |
+            dist/agry-v0.1.0-windows-amd64.zip
+            dist/SHA256SUMS.txt

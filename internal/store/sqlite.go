@@ -1,0 +1,343 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const currentSchemaVersion = 1
+
+// Store owns all SQLite reads, writes, schema migrations, and hot backups.
+type Store struct {
+	db     *sql.DB
+	dbPath string
+	nowFn  func() time.Time
+}
+
+// HealthInfo summarizes local offline database durability and operational counts.
+type HealthInfo struct {
+	DBPath           string `json:"db_path"`
+	JournalMode      string `json:"journal_mode"`
+	SchemaVersion    int    `json:"schema_version"`
+	ProductCount     int    `json:"product_count"`
+	ActiveOrderCount int    `json:"active_order_count"`
+}
+
+// Store — SQLite durability pragmas
+// WAL + synchronous=FULL + foreign_keys=ON protect committed drive-thru tickets
+// across sudden power loss on Windows PCs/laptops. Do not relax synchronous mode
+// without explicit durability testing.
+func Open(dbPath string) (*Store, error) {
+	if strings.TrimSpace(dbPath) == "" {
+		return nil, errors.New("database path is empty")
+	}
+
+	if dbPath != ":memory:" && !strings.HasPrefix(dbPath, "file:") {
+		dir := filepath.Dir(dbPath)
+		if dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return nil, fmt.Errorf("create data directory %q: %w", dir, err)
+			}
+		}
+	}
+
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite %q: %w", dbPath, err)
+	}
+
+	// Single pooled connection serializes writers cleanly inside the process,
+	// preventing spurious SQLITE_BUSY errors under LAN multi-station bursts.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+
+	s := &Store{
+		db:     db,
+		dbPath: dbPath,
+		nowFn:  time.Now,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := s.configurePragmas(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := s.migrate(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := s.seedDefaultCatalogIfEmpty(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	return s, nil
+}
+
+func (s *Store) configurePragmas(ctx context.Context) error {
+	pragmas := []string{
+		"PRAGMA foreign_keys = ON;",
+		"PRAGMA busy_timeout = 5000;",
+		"PRAGMA journal_mode = WAL;",
+		"PRAGMA synchronous = FULL;",
+		"PRAGMA temp_store = MEMORY;",
+	}
+	for _, p := range pragmas {
+		if _, err := s.db.ExecContext(ctx, p); err != nil {
+			return fmt.Errorf("apply %q: %w", p, err)
+		}
+	}
+	return nil
+}
+
+// Close checkpoints the WAL log and closes the SQLite handle cleanly.
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE);")
+	return s.db.Close()
+}
+
+// Health verifies DB responsiveness and returns key durability indicators.
+func (s *Store) Health(ctx context.Context) (HealthInfo, error) {
+	var info HealthInfo
+	info.DBPath = s.dbPath
+	if err := s.db.QueryRowContext(ctx, "PRAGMA journal_mode;").Scan(&info.JournalMode); err != nil {
+		return info, err
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations;").Scan(&info.SchemaVersion); err != nil {
+		return info, err
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM products WHERE active = 1;").Scan(&info.ProductCount); err != nil {
+		return info, err
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM orders WHERE status IN ('QUEUED', 'PACKING', 'READY');").Scan(&info.ActiveOrderCount); err != nil {
+		return info, err
+	}
+	return info, nil
+}
+
+// BackupTo writes a consistent standalone SQLite snapshot using VACUUM INTO
+// without interrupting active drive-thru stations.
+func (s *Store) BackupTo(ctx context.Context, destPath string) error {
+	clean := filepath.Clean(destPath)
+	if err := os.Remove(clean); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("clear backup destination: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", clean); err != nil {
+		return fmt.Errorf("sqlite vacuum backup: %w", err)
+	}
+	return nil
+}
+
+// Store — Versioned schema migrations
+// Add new migrations sequentially; never mutate an already-released version.
+func (s *Store) migrate(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version INTEGER PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		);
+	`); err != nil {
+		return fmt.Errorf("create schema_migrations: %w", err)
+	}
+
+	var existing int
+	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations;").Scan(&existing); err != nil {
+		return err
+	}
+	if existing >= currentSchemaVersion {
+		return nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if existing < 1 {
+		ddl := []string{
+			`CREATE TABLE IF NOT EXISTS products (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				sku TEXT NOT NULL UNIQUE,
+				name TEXT NOT NULL,
+				category TEXT NOT NULL,
+				unit TEXT NOT NULL,
+				price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+				weighted INTEGER NOT NULL DEFAULT 0,
+				stock_milli INTEGER NOT NULL DEFAULT 0,
+				low_stock_milli INTEGER NOT NULL DEFAULT 5000,
+				active INTEGER NOT NULL DEFAULT 1,
+				updated_at TEXT NOT NULL
+			);`,
+			`CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);`,
+			`CREATE TABLE IF NOT EXISTS daily_counters (
+				business_date TEXT PRIMARY KEY,
+				last_seq INTEGER NOT NULL DEFAULT 0
+			);`,
+			`CREATE TABLE IF NOT EXISTS orders (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				queue_number TEXT NOT NULL,
+				business_date TEXT NOT NULL,
+				client_request_id TEXT UNIQUE,
+				lane TEXT NOT NULL,
+				vehicle_tag TEXT NOT NULL DEFAULT '',
+				notes TEXT NOT NULL DEFAULT '',
+				status TEXT NOT NULL,
+				payment_status TEXT NOT NULL,
+				payment_method TEXT NOT NULL DEFAULT '',
+				payment_ref TEXT NOT NULL DEFAULT '',
+				subtotal_cents INTEGER NOT NULL DEFAULT 0,
+				discount_type TEXT NOT NULL DEFAULT 'NONE',
+				discount_value INTEGER NOT NULL DEFAULT 0,
+				discount_cents INTEGER NOT NULL DEFAULT 0,
+				tax_rate_bps INTEGER NOT NULL DEFAULT 0,
+				tax_cents INTEGER NOT NULL DEFAULT 0,
+				total_cents INTEGER NOT NULL DEFAULT 0,
+				amount_tendered_cents INTEGER NOT NULL DEFAULT 0,
+				change_cents INTEGER NOT NULL DEFAULT 0,
+				void_reason TEXT NOT NULL DEFAULT '',
+				version INTEGER NOT NULL DEFAULT 1,
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL,
+				packing_at TEXT NOT NULL DEFAULT '',
+				ready_at TEXT NOT NULL DEFAULT '',
+				completed_at TEXT NOT NULL DEFAULT ''
+			);`,
+			`CREATE INDEX IF NOT EXISTS idx_orders_date_status ON orders(business_date, status);`,
+			`CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);`,
+			`CREATE TABLE IF NOT EXISTS order_items (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+				product_id INTEGER NOT NULL REFERENCES products(id),
+				sku TEXT NOT NULL,
+				product_name TEXT NOT NULL,
+				unit TEXT NOT NULL,
+				weighted INTEGER NOT NULL DEFAULT 0,
+				unit_price_cents INTEGER NOT NULL,
+				qty_milli INTEGER NOT NULL CHECK (qty_milli > 0),
+				line_total_cents INTEGER NOT NULL,
+				notes TEXT NOT NULL DEFAULT ''
+			);`,
+			`CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);`,
+			`CREATE TABLE IF NOT EXISTS audit_events (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+				action TEXT NOT NULL,
+				actor TEXT NOT NULL DEFAULT 'station',
+				detail TEXT NOT NULL DEFAULT '',
+				created_at TEXT NOT NULL
+			);`,
+			`CREATE INDEX IF NOT EXISTS idx_audit_events_order_id ON audit_events(order_id);`,
+			`CREATE TABLE IF NOT EXISTS settings (
+				key TEXT PRIMARY KEY,
+				value TEXT NOT NULL
+			);`,
+		}
+		for _, stmt := range ddl {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migration v1 failed: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?);", s.nowUTC()); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
+}
+
+// Store — Default starter agricultural catalog
+// Seeded once on a brand-new database so operators can test drive-thru flows immediately.
+// Edit or replace via the Catalog tab or CSV import.
+func (s *Store) seedDefaultCatalogIfEmpty(ctx context.Context) error {
+	var count int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM products;").Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+
+	now := s.nowUTC()
+	starter := []struct {
+		sku, name, category, unit string
+		priceCents                int64
+		weighted                  int
+		stockMilli, lowStockMilli int64
+	}{
+		{"VEG-TOM", "Fresh Roma Tomatoes", "Vegetables", "kg", 9500, 1, 80000, 10000},
+		{"VEG-ONI", "Red Shallot Onions", "Vegetables", "kg", 14000, 1, 60000, 10000},
+		{"VEG-GAR", "Native White Garlic", "Vegetables", "kg", 18000, 1, 40000, 8000},
+		{"VEG-CAB", "Highland Cabbage", "Vegetables", "kg", 8500, 1, 50000, 8000},
+		{"VEG-SQU", "Sweet Squash (Kalabasa)", "Vegetables", "kg", 6500, 1, 70000, 10000},
+		{"VEG-CRN", "Sweet Yellow Corn (3 pcs)", "Vegetables", "bundle", 7500, 0, 50000, 10000},
+		{"FRT-MNG", "Ripe Carabao Mangoes", "Fruits", "kg", 16500, 1, 45000, 8000},
+		{"FRT-BAN", "Lakatan Bananas", "Fruits", "kg", 9000, 1, 65000, 10000},
+		{"FRT-CAL", "Fresh Calamansi", "Fruits", "kg", 11000, 1, 35000, 5000},
+		{"FRT-PAP", "Solo Sweet Papaya", "Fruits", "kg", 7000, 1, 40000, 8000},
+		{"GRN-RCE", "Dinorado White Rice", "Rice & Grains", "kg", 6200, 1, 250000, 30000},
+		{"GRN-S25", "Dinorado Rice (25kg Sack)", "Rice & Grains", "sack", 148000, 0, 30000, 5000},
+		{"PLR-EGG", "Farm Fresh Eggs (30s Tray)", "Poultry & Eggs", "tray", 23500, 0, 40000, 8000},
+		{"PLR-CHK", "Dressed Farm Chicken", "Poultry & Eggs", "kg", 21500, 1, 55000, 10000},
+		{"ROT-KAM", "Orange Sweet Potato", "Root Crops", "kg", 7500, 1, 60000, 10000},
+		{"ROT-POT", "Benguet Potatoes", "Root Crops", "kg", 12500, 1, 50000, 10000},
+		{"BND-SIN", "Sinigang Veggie Pack", "Bundles", "pack", 12000, 0, 35000, 6000},
+		{"BND-FAM", "Family Harvest Basket", "Bundles", "bundle", 49500, 0, 20000, 4000},
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO products (sku, name, category, unit, price_cents, weighted, stock_milli, low_stock_milli, active, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?);
+	`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, item := range starter {
+		if _, err := stmt.ExecContext(
+			ctx, item.sku, item.name, item.category, item.unit,
+			item.priceCents, item.weighted, item.stockMilli, item.lowStockMilli, now,
+		); err != nil {
+			return fmt.Errorf("seed product %s: %w", item.sku, err)
+		}
+	}
+
+	return tx.Commit()
+}
+
+func (s *Store) nowUTC() string {
+	return s.nowFn().UTC().Format(time.RFC3339)
+}
+
+func (s *Store) businessDate() string {
+	return s.nowFn().Format("2006-01-02")
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

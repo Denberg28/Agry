@@ -1,0 +1,107 @@
+# Agry Architecture & MVP Specification
+
+Version: `0.1.0` | Target Platform: Windows 10/11 (x64 PC / Laptop) | Mode: Local Offline + Optional LAN Multi-Station
+
+## 1. Problem Statement & MVP Scope
+
+Agry is a fast-food-style drive-thru ordering and Point-of-Sale (POS) platform tailored for agricultural products (fresh produce sold by exact weight, grains/sacks, poultry/egg trays, bundles). It is designed to run reliably on budget Windows PCs and laptops with zero internet connection and zero paid runtime dependencies.
+
+### In-Scope (MVP v0.1.0)
+1. **Order Window POS (`/`)**: Fast category/search catalog, keyboard-wedge barcode & scale entry (`SKU` or `SKU*WEIGHT`), fractional weight & integer quantity support, drive-thru lane & vehicle tagging, flat/percentage discounts, configurable tax, idempotent order submission (`Send to Packing` or `Pay & Send`), exact cash change & multi-tender recording.
+2. **Packing & Weighing Bay Queue (KDS)**: Real-time drive-thru board (`QUEUED` -> `PACKING` -> `READY`), elapsed SLA timers (normal / warning / critical), **live actual-weight adjustment** during packing with automatic total recalculation.
+3. **Pickup & Cashier Window**: Ready-queue view, payment collection at window for unpaid drive-thru tickets, order completion, auditable void/cancellation with mandatory reason, and 80mm/58mm printable + plain-text receipt generation.
+4. **Customer Queue Display (`/customer`)**: Dedicated high-visibility "Preparing" / "Ready for Pickup" screen suitable for a secondary monitor or spare LAN laptop.
+5. **Catalog, Reports & Inter-System Operation**:
+   - Local offline SQLite database (WAL mode, ACID transactions, schema migrations, audit trail).
+   - Multi-station LAN sync via versioned `/api/v1/*` REST + Server-Sent Events (`/api/v1/events`).
+   - RFC 4180 CSV & JSON catalog import/export and daily order/Z-report export.
+   - Safe online SQLite backup (`VACUUM INTO`) and plain-text ESC/POS-friendly receipts.
+
+### Non-Goals (Out of Scope for v0.1.0)
+- Cloud sync, online payment gateway processing, or SaaS accounts.
+- Direct proprietary USB/COM serial drivers for specific scale or fiscal printer models (interoperates via standard keyboard-wedge input, Windows print dialog, and plain-text/CSV/JSON exports).
+- Multi-branch inventory replication or user/role Active Directory authentication (optional shared LAN write PIN is provided instead).
+
+## 2. Drive-Thru User Flows
+
+```
+[Vehicle arrives at Lane 1 / Lane 2]
+        │
+        ▼
+(1) Order POS: Scan/tap agri items, set estimated weight/qty, tag vehicle/lane
+        ├─► [Send to Packing (F9)]  ──► Order created (QUEUED, UNPAID)
+        └─► [Pay & Send (F10)]      ──► Order created (QUEUED, PAID)
+        │
+        ▼
+(2) Packing Bay (KDS): Tap "Start Packing" (PACKING)
+        │   Weigh actual produce (e.g. 2.00 kg ordered -> 2.15 kg weighed)
+        │   Adjust line weight -> Totals recalculate atomically
+        └─► Tap "Mark Ready" (READY) ──► Appears on Pickup Window & Customer Display
+        │
+        ▼
+(3) Pickup Window: Verify bags & vehicle tag
+        ├─► If UNPAID: Collect cash/e-wallet/card/voucher, calculate change -> PAID
+        └─► Tap "Complete Handoff" (COMPLETED) -> Print/Export 80mm receipt
+```
+
+## 3. Core Data & State Machine Rules
+
+### Exact Units
+- **Money**: `int64` minor units (`cents` / centavos). Example: `₱145.50` is stored as `14550`.
+- **Quantity / Weight**: `int64` milli-units (`qty_milli`). Example: `1 pc` = `1000`, `2.25 kg` = `2250`.
+- **Line Total Formula**: `round_half_up((unit_price_cents * qty_milli) / 1000)`.
+- **Order Total Formula**: `subtotal_cents - discount_cents + tax_cents`, clamped `>= 0`.
+
+### Order Lifecycle (`internal/domain/state.go`)
+| From | Allowed Transitions | Notes |
+| --- | --- | --- |
+| `QUEUED` | `PACKING`, `READY`, `COMPLETED`, `CANCELLED` | `COMPLETED` allowed for grab-and-go walk-ups if paid |
+| `PACKING` | `QUEUED`, `READY`, `CANCELLED` | `QUEUED` recall supported if needed |
+| `READY` | `PACKING`, `COMPLETED`, `CANCELLED` | `COMPLETED` requires `payment_status == PAID` |
+| `COMPLETED` | `VOIDED` | Requires mandatory void reason; restores stock |
+| `CANCELLED` | *(terminal)* | Stock restored atomically on cancellation |
+| `VOIDED` | *(terminal)* | Preserved in audit trail and Z-report |
+
+### Optimistic Concurrency & Idempotency
+- **Idempotency**: `POST /api/v1/orders` accepts `client_request_id`. Duplicate requests return the existing order (`200 OK`) instead of double-charging or duplicating queue numbers.
+- **Version check**: Mutations on existing orders require or check `version`. Stale concurrent edits across LAN stations fail safely with `409 Conflict` and prompt a refresh.
+
+## 4. Interfaces & Inter-System Operation
+
+- **HTTP JSON API (`/api/v1`)**:
+  - `GET /api/v1/health` — DB status, WAL mode, schema version, LAN mode, active SSE clients.
+  - `GET /api/v1/products`, `POST /api/v1/products`, `PUT /api/v1/products/{id}`
+  - `GET /api/v1/orders`, `POST /api/v1/orders`, `GET /api/v1/orders/{id}`
+  - `POST /api/v1/orders/{id}/status` — Transition state (with version check).
+  - `POST /api/v1/orders/{id}/items/{itemId}/weight` — Packing-bay actual weight update.
+  - `POST /api/v1/orders/{id}/pay` — Record payment & compute change.
+  - `POST /api/v1/orders/{id}/void` — Void completed order with reason.
+  - `GET /api/v1/orders/{id}/receipt?format=text|json` — 80mm/58mm receipt output.
+  - `GET /api/v1/reports/daily?date=YYYY-MM-DD` — Shift/daily Z-report summary.
+  - `GET/PUT /api/v1/settings` — Store configuration.
+  - `GET /api/v1/interop/catalog.csv`, `POST /api/v1/interop/catalog.csv` — CSV catalog export/import.
+  - `GET /api/v1/interop/orders.csv?date=YYYY-MM-DD` — Daily orders CSV export.
+  - `GET /api/v1/interop/backup.db` — Safe hot SQLite snapshot via `VACUUM INTO`.
+  - `GET /api/v1/events` — Server-Sent Events stream (`order.created`, `order.updated`, `product.updated`, `settings.updated`).
+- **Keyboard-Wedge Input**: Order POS search/scan box parses `SKU` (`TOM-01` -> +1.000) and `SKU*QTY` (`TOM-01*2.5` -> +2.500) directly from USB barcode scanners or keyboard-wedge digital scales.
+
+## 5. Failure, Recovery & Safety Behavior
+
+1. **Power loss / abrupt crash**: SQLite `journal_mode=WAL` + `synchronous=FULL` guarantees committed orders survive sudden power loss. On restart, SQLite replays the WAL automatically and resumes the daily queue counter (`A-001`, `A-002`, ...) from the highest recorded number for that date.
+2. **Double-click / LAN retry storm**: `client_request_id` uniqueness prevents duplicate tickets and double stock deduction.
+3. **Multi-station race**: `orders.version` prevents two laptops from silently overwriting weight or payment state (`409 Conflict`).
+4. **Slow or disconnected SSE client**: Broker drops messages only for stalled subscribers (bounded per-client channel) without blocking HTTP writes or SQLite transactions; UI auto-reconnects SSE with exponential backoff and syncs full state on reconnect.
+5. **Unintended LAN exposure**: Defaults strictly to `127.0.0.1:8787`. Enabling `--listen 0.0.0.0:8787` displays a visible LAN banner and supports `AGRY_LAN_PIN` (`X-Agry-Pin` header) for write protection.
+
+## 6. Measurable Acceptance Criteria
+
+| ID | Criterion | Verification Method |
+| --- | --- | --- |
+| AC-1 | Single-binary Windows x64 executable builds with `CGO_ENABLED=0` and zero runtime deps. | `GOOS=windows GOARCH=amd64 go build` + `windows-latest` CI smoke test |
+| AC-2 | Complete drive-thru flow (`Order -> Pack -> Adjust Weight -> Ready -> Pay -> Complete -> Receipt`) works offline with exact integer totals. | Go integration tests + live browser E2E test |
+| AC-3 | Duplicate order submission with identical `client_request_id` creates exactly one order and deducts stock once. | `store_test.go` + `server_test.go` |
+| AC-4 | Concurrent order mutation with stale `version` returns `409 Conflict` without corrupting data. | `store_test.go` + `server_test.go` |
+| AC-5 | Restarting against existing SQLite file preserves orders, products, settings, and daily queue sequence without duplication. | Persistence restart test in `store_test.go` |
+| AC-6 | Catalog CSV round-trip export/import, Orders CSV export, plain-text receipt, and hot `VACUUM INTO` `.db` backup all produce valid parseable artifacts. | `server_test.go` + interop unit tests |
+| AC-7 | Real-time SSE broadcasts reach connected Packing/Window/Customer stations within <500 ms locally and do not block writes when a client stalls. | `events` + `server_test.go` + browser E2E |
+| AC-8 | Zero external network requests from the Web UI (100% offline-capable). | Static inspection + browser verification |

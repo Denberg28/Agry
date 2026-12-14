@@ -1,0 +1,218 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Denberg28/Agry/internal/config"
+	"github.com/Denberg28/Agry/internal/domain"
+	"github.com/Denberg28/Agry/internal/events"
+	"github.com/Denberg28/Agry/internal/store"
+)
+
+func newTestAPIServer(t *testing.T, lanPin string) (*httptest.Server, *store.Store) {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "api_test.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	cfg := config.Config{
+		ListenAddr: "127.0.0.1:0",
+		DBPath:     dbPath,
+		LANPin:     lanPin,
+	}
+	broker := events.NewBroker()
+	srv := NewServer(cfg, st, broker, nil)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	return ts, st
+}
+
+func TestEndToEndDriveThruAPIAndInterop(t *testing.T) {
+	ts, _ := newTestAPIServer(t, "")
+
+	// 1. Health endpoint confirms WAL durability and starter products.
+	resp, err := http.Get(ts.URL + "/api/v1/health")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("health failed: status=%v err=%v", resp, err)
+	}
+	var health map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&health)
+	resp.Body.Close()
+	if health["status"] != "ok" {
+		t.Fatalf("unexpected health: %+v", health)
+	}
+
+	// 2. Fetch catalog and find a weighted produce item.
+	resp, err = http.Get(ts.URL + "/api/v1/products")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("list products failed: %v", err)
+	}
+	var prodResp struct {
+		Products []domain.Product `json:"products"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&prodResp)
+	resp.Body.Close()
+	if len(prodResp.Products) == 0 {
+		t.Fatalf("expected seeded products")
+	}
+	item := prodResp.Products[0]
+
+	// 3. Create order with idempotency key; replay must return HTTP 200 and same ID.
+	payload, _ := json.Marshal(domain.CreateOrderInput{
+		ClientRequestID: "api-req-01",
+		Lane:            "Lane 1",
+		VehicleTag:      "Silver SUV XYZ-789",
+		Items:           []domain.CreateOrderItemSpec{{ProductID: item.ID, QtyMilli: 1500}},
+	})
+	resp, err = http.Post(ts.URL+"/api/v1/orders", "application/json", bytes.NewReader(payload))
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create order failed: status=%d err=%v", resp.StatusCode, err)
+	}
+	var ord domain.Order
+	_ = json.NewDecoder(resp.Body).Decode(&ord)
+	resp.Body.Close()
+
+	resp2, err := http.Post(ts.URL+"/api/v1/orders", "application/json", bytes.NewReader(payload))
+	if err != nil || resp2.StatusCode != http.StatusOK {
+		t.Fatalf("idempotent replay expected 200, got %d err=%v", resp2.StatusCode, err)
+	}
+	var ordReplay domain.Order
+	_ = json.NewDecoder(resp2.Body).Decode(&ordReplay)
+	resp2.Body.Close()
+	if ordReplay.ID != ord.ID {
+		t.Fatalf("idempotent replay returned different order ID: %d vs %d", ordReplay.ID, ord.ID)
+	}
+
+	// 4. Transition to PACKING, adjust actual weighed produce, mark READY, pay & complete.
+	postJSON := func(path string, body any, wantStatus int) domain.Order {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		r, err := http.Post(ts.URL+path, "application/json", bytes.NewReader(b))
+		if err != nil {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+		defer r.Body.Close()
+		if r.StatusCode != wantStatus {
+			t.Fatalf("POST %s: want %d got %d", path, wantStatus, r.StatusCode)
+		}
+		var out domain.Order
+		_ = json.NewDecoder(r.Body).Decode(&out)
+		return out
+	}
+
+	ord = postJSON("/api/v1/orders/1/status", map[string]any{
+		"status": "PACKING", "expected_version": ord.Version,
+	}, http.StatusOK)
+
+	// Stale version conflict returns 409.
+	postJSON("/api/v1/orders/1/status", map[string]any{
+		"status": "READY", "expected_version": ord.Version - 1,
+	}, http.StatusConflict)
+
+	ord = postJSON("/api/v1/orders/1/items/1/weight", map[string]any{
+		"qty_milli": 2000, "expected_version": ord.Version,
+	}, http.StatusOK)
+
+	ord = postJSON("/api/v1/orders/1/status", map[string]any{
+		"status": "READY", "expected_version": ord.Version,
+	}, http.StatusOK)
+
+	ord = postJSON("/api/v1/orders/1/pay", map[string]any{
+		"expected_version":      ord.Version,
+		"payment_method":        "CASH",
+		"amount_tendered_cents": ord.TotalCents + 5000,
+		"complete_after_pay":    true,
+	}, http.StatusOK)
+	if ord.Status != domain.StatusCompleted || ord.ChangeCents != 5000 {
+		t.Fatalf("unexpected completed order: %+v", ord)
+	}
+
+	// 5. Thermal receipt endpoint returns formatted plain text.
+	recResp, err := http.Get(ts.URL + "/api/v1/orders/1/receipt?format=text&width=42")
+	if err != nil || recResp.StatusCode != http.StatusOK {
+		t.Fatalf("receipt failed: %v", err)
+	}
+	var recBuf bytes.Buffer
+	_, _ = recBuf.ReadFrom(recResp.Body)
+	recResp.Body.Close()
+	if !strings.Contains(recBuf.String(), "Silver SUV XYZ-789") || !strings.Contains(recBuf.String(), "TOTAL") {
+		t.Fatalf("receipt missing expected lines:\n%s", recBuf.String())
+	}
+
+	// 6. Catalog CSV export -> import round-trip.
+	csvResp, err := http.Get(ts.URL + "/api/v1/interop/catalog.csv")
+	if err != nil || csvResp.StatusCode != http.StatusOK {
+		t.Fatalf("catalog csv export failed: %v", err)
+	}
+	var csvBuf bytes.Buffer
+	_, _ = csvBuf.ReadFrom(csvResp.Body)
+	csvResp.Body.Close()
+	csvData := csvBuf.String() + "HERB-BAS,Fresh Sweet Basil,Vegetables,bundle,45.00,false,25.000,5.000,true\n"
+
+	impResp, err := http.Post(ts.URL+"/api/v1/interop/catalog.csv", "text/csv", strings.NewReader(csvData))
+	if err != nil || impResp.StatusCode != http.StatusOK {
+		t.Fatalf("catalog csv import failed: status=%v err=%v", impResp, err)
+	}
+	impResp.Body.Close()
+
+	// 7. Orders CSV export & hot SQLite backup download.
+	ordCSV, err := http.Get(ts.URL + "/api/v1/interop/orders.csv")
+	if err != nil || ordCSV.StatusCode != http.StatusOK {
+		t.Fatalf("orders csv failed: %v", err)
+	}
+	var ordCSVBuf bytes.Buffer
+	_, _ = ordCSVBuf.ReadFrom(ordCSV.Body)
+	ordCSV.Body.Close()
+	if !strings.Contains(ordCSVBuf.String(), "A-001") {
+		t.Fatalf("orders CSV missing queue number A-001")
+	}
+
+	bkResp, err := http.Get(ts.URL + "/api/v1/interop/backup.db")
+	if err != nil || bkResp.StatusCode != http.StatusOK {
+		t.Fatalf("backup download failed: %v", err)
+	}
+	var bkBuf bytes.Buffer
+	_, _ = bkBuf.ReadFrom(bkResp.Body)
+	bkResp.Body.Close()
+	if !strings.HasPrefix(bkBuf.String(), "SQLite format 3") {
+		t.Fatalf("backup download is not a valid SQLite 3 database header")
+	}
+}
+
+func TestLANPinProtection(t *testing.T) {
+	ts, _ := newTestAPIServer(t, "4321")
+
+	// Read endpoints remain accessible for displays.
+	resp, err := http.Get(ts.URL + "/api/v1/products")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET products should work without PIN: %v", err)
+	}
+	resp.Body.Close()
+
+	// Mutating request without PIN is rejected with 401.
+	body := `{"sku":"TST-PIN","name":"Test Ginger","category":"Root Crops","unit":"kg","price_cents":12000,"weighted":true,"stock_milli":10000,"low_stock_milli":2000,"active":true}`
+	resp, err = http.Post(ts.URL+"/api/v1/products", "application/json", strings.NewReader(body))
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without LAN PIN, got %d err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// Mutating request with matching X-Agry-Pin succeeds.
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/products", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Agry-Pin", "4321")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 with valid LAN PIN, got %d err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+}

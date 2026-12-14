@@ -1,0 +1,129 @@
+// API — Local / LAN HTTP client & resilient SSE live-sync connector
+
+const PIN_STORAGE_KEY = "agry_lan_pin";
+
+export function getStoredPin() {
+  return sessionStorage.getItem(PIN_STORAGE_KEY) || "";
+}
+
+export function setStoredPin(pin) {
+  if (pin) sessionStorage.setItem(PIN_STORAGE_KEY, pin);
+  else sessionStorage.removeItem(PIN_STORAGE_KEY);
+}
+
+export function makeIdempotencyKey() {
+  if (window.crypto && typeof window.crypto.randomUUID === "function") {
+    return "pos-" + window.crypto.randomUUID();
+  }
+  return `pos-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+async function request(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  const pin = getStoredPin();
+  if (pin) {
+    headers.set("X-Agry-Pin", pin);
+  }
+  if (options.body && typeof options.body === "object" && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+    options = { ...options, body: JSON.stringify(options.body) };
+  }
+
+  const res = await fetch(path, { ...options, headers });
+  const contentType = res.headers.get("Content-Type") || "";
+  let data = null;
+  if (contentType.includes("application/json")) {
+    data = await res.json();
+  } else {
+    data = await res.text();
+  }
+
+  if (!res.ok) {
+    const msg = (data && data.error) ? data.error : `Request failed (${res.status})`;
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+export const api = {
+  health: () => request("/api/v1/health"),
+  getSettings: () => request("/api/v1/settings"),
+  updateSettings: (payload) => request("/api/v1/settings", { method: "PUT", body: payload }),
+
+  listProducts: (includeInactive = false) =>
+    request(`/api/v1/products?include_inactive=${includeInactive ? "1" : "0"}`),
+  createProduct: (payload) => request("/api/v1/products", { method: "POST", body: payload }),
+  updateProduct: (id, payload) => request(`/api/v1/products/${id}`, { method: "PUT", body: payload }),
+
+  listOrders: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.active) qs.set("active", "1");
+    if (params.date) qs.set("date", params.date);
+    if (params.status) qs.set("status", params.status);
+    if (params.limit) qs.set("limit", String(params.limit));
+    return request(`/api/v1/orders?${qs.toString()}`);
+  },
+  createOrder: (payload) => request("/api/v1/orders", { method: "POST", body: payload }),
+  transitionOrder: (id, payload) => request(`/api/v1/orders/${id}/status`, { method: "POST", body: payload }),
+  updateWeight: (orderId, itemId, payload) =>
+    request(`/api/v1/orders/${orderId}/items/${itemId}/weight`, { method: "POST", body: payload }),
+  payOrder: (id, payload) => request(`/api/v1/orders/${id}/pay`, { method: "POST", body: payload }),
+  voidOrder: (id, payload) => request(`/api/v1/orders/${id}/void`, { method: "POST", body: payload }),
+  getReceipt: (id, width = 42) => request(`/api/v1/orders/${id}/receipt?width=${width}`),
+  dailyReport: (date) => request(`/api/v1/reports/daily?date=${encodeURIComponent(date)}`),
+
+  importCatalogCSV: (csvText) =>
+    request("/api/v1/interop/catalog.csv", {
+      method: "POST",
+      headers: { "Content-Type": "text/csv" },
+      body: csvText,
+    }),
+};
+
+// Connection — SSE live sync with bounded reconnect backoff
+export function connectEvents({ onEvent, onStatus }) {
+  let source = null;
+  let retryDelay = 1000;
+  let stopped = false;
+
+  function open() {
+    if (stopped) return;
+    source = new EventSource("/api/v1/events");
+
+    source.onopen = () => {
+      retryDelay = 1000;
+      onStatus(true);
+    };
+    source.addEventListener("connected", () => {
+      retryDelay = 1000;
+      onStatus(true);
+    });
+    for (const evtName of ["order.created", "order.updated", "product.updated", "settings.updated"]) {
+      source.addEventListener(evtName, (e) => {
+        onStatus(true);
+        let parsed = {};
+        try { parsed = JSON.parse(e.data); } catch (_) {}
+        onEvent(evtName, parsed);
+      });
+    }
+    source.onerror = () => {
+      onStatus(false);
+      if (source) {
+        source.close();
+        source = null;
+      }
+      if (!stopped) {
+        setTimeout(open, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 10000);
+      }
+    };
+  }
+
+  open();
+  return () => {
+    stopped = true;
+    if (source) source.close();
+  };
+}

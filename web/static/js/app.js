@@ -1,0 +1,1395 @@
+import { api, connectEvents, getStoredPin, makeIdempotencyKey, setStoredPin } from "./api.js";
+import {
+  computeLineTotalCents,
+  computeTicketTotals,
+  el,
+  elapsedSeconds,
+  formatDuration,
+  formatMilli,
+  formatMoney,
+  parseDecimalToCents,
+  parseDecimalToMilli,
+  todayLocalISO,
+} from "./format.js";
+
+// ==========================================================================
+// State — Single owner of client POS state
+// ==========================================================================
+const state = {
+  view: "pos",
+  health: null,
+  settings: {
+    store_name: "Agry Drive-Thru Market",
+    store_address: "Local Farm-to-Car Agri Hub",
+    currency_code: "PHP",
+    currency_symbol: "₱",
+    tax_rate_bps: 0,
+    sla_warn_sec: 180,
+    sla_crit_sec: 360,
+    receipt_footer: "",
+    lanes: ["Lane 1", "Lane 2", "Walk-up"],
+  },
+  products: [],
+  allProducts: [],
+  activeOrders: [],
+  todayOrders: [],
+  report: null,
+  selectedCategory: "All",
+  searchQuery: "",
+
+  // Draft ticket being built on the Order POS screen
+  draft: {
+    requestKey: makeIdempotencyKey(),
+    lane: "Lane 1",
+    vehicleTag: "",
+    notes: "",
+    discountType: "NONE",
+    discountValue: 0, // cents for FLAT, bps for PERCENT
+    items: [], // { product_id, sku, name, unit, weighted, price_cents, qty_milli, notes }
+  },
+  submitting: false,
+};
+
+const $ = (id) => document.getElementById(id);
+
+// ==========================================================================
+// UI — Notifications, Theme & Modals
+// ==========================================================================
+function toast(message, isError = false) {
+  const stack = $("toast-stack");
+  const node = el("div", { class: `toast ${isError ? "error" : ""}`, text: message });
+  stack.appendChild(node);
+  setTimeout(() => node.remove(), isError ? 4500 : 2800);
+}
+
+function initTheme() {
+  const saved = localStorage.getItem("agry_theme") || "light";
+  applyTheme(saved);
+  $("btn-theme-toggle").addEventListener("click", () => {
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    localStorage.setItem("agry_theme", next);
+    applyTheme(next);
+  });
+}
+
+function applyTheme(theme) {
+  if (theme === "dark") {
+    document.documentElement.setAttribute("data-theme", "dark");
+    $("btn-theme-toggle").textContent = "Daylight";
+  } else {
+    document.documentElement.removeAttribute("data-theme");
+    $("btn-theme-toggle").textContent = "Night";
+  }
+}
+
+function openModal(title, bodyNodes, actionNodes = []) {
+  const panel = $("modal-panel");
+  const children = [
+    el("div", { class: "modal-head" }, [
+      el("h3", { text: title }),
+      el("button", { class: "btn btn-sm btn-ghost", type: "button", text: "Close", onClick: closeModal }),
+    ]),
+    ...bodyNodes.filter(Boolean),
+  ];
+  if (actionNodes.length) {
+    children.push(el("div", { class: "modal-actions" }, actionNodes));
+  }
+  panel.replaceChildren(...children);
+  $("modal-backdrop").classList.remove("hidden");
+}
+
+function closeModal() {
+  $("modal-backdrop").classList.add("hidden");
+  $("modal-panel").replaceChildren();
+}
+
+// ==========================================================================
+// Sync — Load backend data & refresh active station views
+// ==========================================================================
+async function syncAll() {
+  try {
+    const today = todayLocalISO();
+    const [health, settings, prodRes, activeRes, todayRes] = await Promise.all([
+      api.health(),
+      api.getSettings(),
+      api.listProducts(true),
+      api.listOrders({ active: true }),
+      api.listOrders({ date: today, limit: 100 }),
+    ]);
+
+    state.health = health;
+    state.settings = settings;
+    state.allProducts = prodRes.products || [];
+    state.products = state.allProducts.filter((p) => p.active);
+    state.activeOrders = activeRes.orders || [];
+    state.todayOrders = todayRes.orders || [];
+
+    if (!state.settings.lanes.includes(state.draft.lane) && state.settings.lanes.length > 0) {
+      state.draft.lane = state.settings.lanes[0];
+    }
+
+    renderHeaderAndBadges();
+    renderCurrentView();
+  } catch (err) {
+    toast(`Sync failed: ${err.message}`, true);
+  }
+}
+
+function renderHeaderAndBadges() {
+  $("brand-store-name").textContent = state.settings.store_name || "Agry POS";
+  $("brand-store-sub").textContent = state.settings.store_address || "Drive-Thru Agricultural Market";
+
+  const packingCount = state.activeOrders.filter((o) => o.status === "QUEUED" || o.status === "PACKING").length;
+  const readyCount = state.activeOrders.filter((o) => o.status === "READY").length;
+  $("badge-packing").textContent = String(packingCount);
+  $("badge-window").textContent = String(readyCount);
+
+  if (state.health && state.health.lan_exposed) {
+    $("lan-banner").classList.remove("hidden");
+    $("lan-banner-text").textContent = `LAN Multi-Station Active (${state.health.listen_addr})${state.health.lan_pin_required ? " • Write PIN Enabled" : ""}`;
+    $("lan-banner-clients").textContent = `Live screens: ${state.health.sse_clients}`;
+  } else {
+    $("lan-banner").classList.add("hidden");
+  }
+
+  if (state.health && state.health.lan_pin_required) {
+    $("btn-lan-pin").classList.remove("hidden");
+    $("btn-lan-pin").textContent = getStoredPin() ? "LAN PIN ✓" : "Set LAN PIN";
+  } else {
+    $("btn-lan-pin").classList.add("hidden");
+  }
+}
+
+function switchView(view) {
+  state.view = view;
+  for (const btn of document.querySelectorAll(".nav-tab")) {
+    btn.classList.toggle("active", btn.dataset.view === view);
+  }
+  for (const id of ["pos", "packing", "window", "catalog"]) {
+    $(`view-${id}`).classList.toggle("hidden", id !== view);
+  }
+  renderCurrentView();
+  if (view === "catalog") {
+    loadDailyReport();
+  }
+}
+
+function renderCurrentView() {
+  if (state.view === "pos") {
+    renderCategories();
+    renderProductGrid();
+    renderLaneStrip();
+    renderTicket();
+  } else if (state.view === "packing") {
+    renderPackingBoard();
+  } else if (state.view === "window") {
+    renderPickupWindow();
+  } else if (state.view === "catalog") {
+    renderCatalogTable();
+    renderSettingsForm();
+  }
+}
+
+// ==========================================================================
+// Station 1: Order Window POS
+// ==========================================================================
+function renderCategories() {
+  const cats = ["All", ...new Set(state.products.map((p) => p.category))];
+  const container = $("pos-categories");
+  container.replaceChildren(
+    ...cats.map((cat) =>
+      el("button", {
+        type: "button",
+        class: `cat-pill ${state.selectedCategory === cat ? "active" : ""}`,
+        text: cat,
+        onClick: () => {
+          state.selectedCategory = cat;
+          renderCategories();
+          renderProductGrid();
+        },
+      })
+    )
+  );
+}
+
+function renderProductGrid() {
+  const grid = $("pos-product-grid");
+  const q = state.searchQuery.trim().toLowerCase();
+  const sym = state.settings.currency_symbol;
+
+  const filtered = state.products.filter((p) => {
+    if (state.selectedCategory !== "All" && p.category !== state.selectedCategory) return false;
+    if (!q) return true;
+    return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q) || p.category.toLowerCase().includes(q);
+  });
+
+  if (!filtered.length) {
+    grid.replaceChildren(el("div", { class: "empty-ticket", text: "No agricultural products match your filter." }));
+    return;
+  }
+
+  grid.replaceChildren(
+    ...filtered.map((p) => {
+      const stockClass = p.stock_milli <= 0 ? "out" : p.stock_milli <= p.low_stock_milli ? "low" : "";
+      const actions = p.weighted
+        ? [
+            el("button", { class: "btn btn-sm", type: "button", text: "+0.5", onClick: () => addToCart(p, 500) }),
+            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "+1 " + p.unit, onClick: () => addToCart(p, 1000) }),
+            el("button", { class: "btn btn-sm", type: "button", text: "Weigh", onClick: () => openCustomWeightModal(p) }),
+          ]
+        : [
+            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "+1 " + p.unit, onClick: () => addToCart(p, 1000) }),
+            el("button", { class: "btn btn-sm", type: "button", text: "+2", onClick: () => addToCart(p, 2000) }),
+            el("button", { class: "btn btn-sm", type: "button", text: "+5", onClick: () => addToCart(p, 5000) }),
+          ];
+
+      return el("article", { class: "product-card", "data-sku": p.sku }, [
+        el("div", { class: "product-meta" }, [
+          el("span", { class: "sku-tag", text: p.sku }),
+          el("span", { class: `stock-pill num ${stockClass}`, text: `${formatMilli(p.stock_milli)} ${p.unit}` }),
+        ]),
+        el("div", { class: "product-name", text: p.name }),
+        el("div", { class: "product-price money" }, [
+          formatMoney(p.price_cents, sym) + " ",
+          el("span", { text: `/ ${p.unit}` }),
+        ]),
+        el("div", { class: "product-actions" }, actions),
+      ]);
+    })
+  );
+}
+
+// Keyboard-wedge barcode/scale input: supports "VEG-TOM" or "VEG-TOM*2.5"
+function handleScanEnter(rawInput) {
+  const raw = rawInput.trim();
+  if (!raw) return;
+  const parts = raw.split("*");
+  const sku = parts[0].trim().toUpperCase();
+  const qtyMilli = parts.length > 1 ? parseDecimalToMilli(parts[1]) : 1000;
+  if (qtyMilli <= 0) {
+    toast("Invalid scanned weight/quantity", true);
+    return;
+  }
+  const prod = state.products.find((p) => p.sku.toUpperCase() === sku);
+  if (!prod) {
+    toast(`SKU "${sku}" not found in active catalog`, true);
+    return;
+  }
+  addToCart(prod, qtyMilli);
+  $("pos-search").value = "";
+  state.searchQuery = "";
+  renderProductGrid();
+  toast(`Added ${formatMilli(qtyMilli)} ${prod.unit} ${prod.name}`);
+}
+
+function addToCart(product, qtyMilli) {
+  const existing = state.draft.items.find((it) => it.product_id === product.id);
+  if (existing) {
+    existing.qty_milli += qtyMilli;
+  } else {
+    state.draft.items.push({
+      product_id: product.id,
+      sku: product.sku,
+      name: product.name,
+      unit: product.unit,
+      weighted: product.weighted,
+      price_cents: product.price_cents,
+      qty_milli: qtyMilli,
+      notes: "",
+    });
+  }
+  renderTicket();
+}
+
+function renderLaneStrip() {
+  const strip = $("pos-lane-strip");
+  const lanes = state.settings.lanes || ["Lane 1", "Lane 2", "Walk-up"];
+  strip.replaceChildren(
+    ...lanes.map((lane) =>
+      el("button", {
+        type: "button",
+        class: `lane-btn ${state.draft.lane === lane ? "active" : ""}`,
+        text: lane,
+        onClick: () => {
+          state.draft.lane = lane;
+          renderLaneStrip();
+        },
+      })
+    )
+  );
+}
+
+function renderTicket() {
+  const list = $("ticket-items");
+  const sym = state.settings.currency_symbol;
+
+  if (!state.draft.items.length) {
+    list.replaceChildren(
+      el("div", { class: "empty-ticket", text: "Tap produce cards or scan SKU*QTY (F2) to start a drive-thru ticket." })
+    );
+  } else {
+    list.replaceChildren(
+      ...state.draft.items.map((it, idx) => {
+        const lineTotal = computeLineTotalCents(it.price_cents, it.qty_milli);
+        const step = it.weighted ? 250 : 1000;
+        const qtyInput = el("input", {
+          class: "qty-input num",
+          type: "number",
+          step: it.weighted ? "0.05" : "1",
+          min: it.weighted ? "0.05" : "1",
+          value: formatMilli(it.qty_milli),
+          "aria-label": `Quantity for ${it.name}`,
+          onChange: (e) => {
+            const parsed = parseDecimalToMilli(e.target.value);
+            if (parsed > 0) {
+              it.qty_milli = parsed;
+              renderTicket();
+            }
+          },
+        });
+
+        return el("div", { class: "cart-row" }, [
+          el("div", { class: "cart-row-top" }, [
+            el("div", {}, [
+              el("div", { class: "cart-item-title", text: it.name }),
+              el("div", { class: "cart-item-sub money", text: `${formatMoney(it.price_cents, sym)} / ${it.unit}` }),
+            ]),
+            el("div", { class: "money", style: "font-weight: 700;", text: formatMoney(lineTotal, sym) }),
+          ]),
+          el("div", { class: "cart-row-controls" }, [
+            el("div", { class: "qty-stepper" }, [
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "−",
+                onClick: () => {
+                  it.qty_milli -= step;
+                  if (it.qty_milli <= 0) state.draft.items.splice(idx, 1);
+                  renderTicket();
+                },
+              }),
+              qtyInput,
+              el("span", { style: "font-size: 12px; color: var(--ui-ink-muted);", text: it.unit }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "+",
+                onClick: () => {
+                  it.qty_milli += step;
+                  renderTicket();
+                },
+              }),
+            ]),
+            el("button", {
+              class: "btn btn-sm btn-ghost",
+              type: "button",
+              text: "Remove",
+              onClick: () => {
+                state.draft.items.splice(idx, 1);
+                renderTicket();
+              },
+            }),
+          ]),
+        ]);
+      })
+    );
+  }
+
+  const totals = computeTicketTotals(
+    state.draft.items,
+    state.draft.discountType,
+    state.draft.discountValue,
+    state.settings.tax_rate_bps
+  );
+  $("sum-subtotal").textContent = formatMoney(totals.subtotal, sym);
+  $("sum-discount").textContent = `-${formatMoney(totals.discount, sym)}`;
+  $("sum-tax").textContent = formatMoney(totals.tax, sym);
+  $("sum-total").textContent = formatMoney(totals.total, sym);
+
+  const disabled = state.draft.items.length === 0 || state.submitting;
+  $("btn-send-packing").disabled = disabled;
+  $("btn-pay-send").disabled = disabled;
+}
+
+function resetDraft() {
+  state.draft.requestKey = makeIdempotencyKey();
+  state.draft.vehicleTag = "";
+  state.draft.notes = "";
+  state.draft.discountType = "NONE";
+  state.draft.discountValue = 0;
+  state.draft.items = [];
+  $("ticket-vehicle").value = "";
+  $("ticket-notes").value = "";
+  $("ticket-discount-type").value = "NONE";
+  $("ticket-discount-value").value = "";
+  $("ticket-discount-value").disabled = true;
+  renderTicket();
+}
+
+async function submitDraftOrder(paymentOptions = null) {
+  if (!state.draft.items.length || state.submitting) return;
+  state.submitting = true;
+  renderTicket();
+  try {
+    const payload = {
+      client_request_id: state.draft.requestKey,
+      lane: state.draft.lane,
+      vehicle_tag: state.draft.vehicleTag.trim(),
+      notes: state.draft.notes.trim(),
+      discount_type: state.draft.discountType,
+      discount_value: state.draft.discountValue,
+      actor: "order-window",
+      items: state.draft.items.map((it) => ({
+        product_id: it.product_id,
+        qty_milli: it.qty_milli,
+        notes: it.notes || "",
+      })),
+    };
+    if (paymentOptions) {
+      payload.pay_now = true;
+      payload.payment_method = paymentOptions.method;
+      payload.payment_ref = paymentOptions.ref;
+      payload.amount_tendered_cents = paymentOptions.tenderedCents;
+      payload.complete_immediately = paymentOptions.completeImmediately;
+    }
+
+    const created = await api.createOrder(payload);
+    closeModal();
+    resetDraft();
+    toast(`Order ${created.queue_number} sent (${created.status} • ${created.payment_status})`);
+    await syncAll();
+    if (paymentOptions && paymentOptions.showReceipt) {
+      openReceiptModal(created.id);
+    }
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    state.submitting = false;
+    renderTicket();
+  }
+}
+
+function openCustomWeightModal(product) {
+  const input = el("input", {
+    id: "modal-weight-input",
+    class: "input num",
+    type: "number",
+    step: "0.05",
+    min: "0.05",
+    value: "1.00",
+    style: "font-size: 1.25rem; font-weight: 700;",
+  });
+  const presets = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5];
+  const chips = el(
+    "div",
+    { class: "quick-chips" },
+    presets.map((val) =>
+      el("button", {
+        class: "btn btn-sm",
+        type: "button",
+        text: `${val} ${product.unit}`,
+        onClick: () => { input.value = String(val); },
+      })
+    )
+  );
+
+  openModal(
+    `Weigh ${product.name}`,
+    [
+      el("div", {}, [
+        el("label", { class: "label", text: `Weight / Quantity (${product.unit})` }),
+        input,
+      ]),
+      chips,
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Add to Ticket",
+        onClick: () => {
+          const milli = parseDecimalToMilli(input.value);
+          if (milli <= 0) {
+            toast("Enter a weight greater than 0", true);
+            return;
+          }
+          addToCart(product, milli);
+          closeModal();
+        },
+      }),
+    ]
+  );
+  input.focus();
+  input.select();
+}
+
+// ==========================================================================
+// Station 2: Packing & Weighing Bay Queue (KDS)
+// ==========================================================================
+function renderPackingBoard() {
+  const queued = state.activeOrders.filter((o) => o.status === "QUEUED");
+  const packing = state.activeOrders.filter((o) => o.status === "PACKING");
+  const ready = state.activeOrders.filter((o) => o.status === "READY");
+
+  $("count-queued").textContent = String(queued.length);
+  $("count-packing").textContent = String(packing.length);
+  $("count-ready").textContent = String(ready.length);
+
+  renderKDSColumn($("col-queued"), queued, "QUEUED");
+  renderKDSColumn($("col-packing"), packing, "PACKING");
+  renderKDSColumn($("col-ready"), ready, "READY");
+}
+
+function renderKDSColumn(container, orders, stage) {
+  if (!orders.length) {
+    container.replaceChildren(el("div", { class: "empty-ticket", text: `No ${stage.toLowerCase()} orders.` }));
+    return;
+  }
+  const sym = state.settings.currency_symbol;
+
+  container.replaceChildren(
+    ...orders.map((ord) => {
+      const secs = elapsedSeconds(ord.created_at);
+      const timerClass = secs >= state.settings.sla_crit_sec ? "crit" : secs >= state.settings.sla_warn_sec ? "warn" : "";
+
+      const itemRows = (ord.items || []).map((it) =>
+        el("li", {}, [
+          el("span", {}, [
+            el("strong", { class: "num", text: `${formatMilli(it.qty_milli)} ${it.unit} ` }),
+            it.product_name,
+          ]),
+          stage !== "READY"
+            ? el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Weigh",
+                title: "Adjust actual weighed produce quantity",
+                onClick: () => openAdjustItemWeightModal(ord, it),
+              })
+            : el("span", { class: "money", text: formatMoney(it.line_total_cents, sym) }),
+        ])
+      );
+
+      const actionBtns = [];
+      if (stage === "QUEUED") {
+        actionBtns.push(
+          el("button", {
+            class: "btn btn-info",
+            type: "button",
+            text: "Start Packing",
+            onClick: () => transitionOrder(ord, "PACKING"),
+          })
+        );
+      } else if (stage === "PACKING") {
+        actionBtns.push(
+          el("button", {
+            class: "btn btn-primary",
+            type: "button",
+            text: "Mark Ready",
+            onClick: () => transitionOrder(ord, "READY"),
+          }),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Recall",
+            onClick: () => transitionOrder(ord, "QUEUED"),
+          })
+        );
+      } else if (stage === "READY") {
+        actionBtns.push(
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Back to Packing",
+            onClick: () => transitionOrder(ord, "PACKING"),
+          }),
+          el("button", {
+            class: "btn btn-sm btn-primary",
+            type: "button",
+            text: "Open Window",
+            onClick: () => switchView("window"),
+          })
+        );
+      }
+
+      return el("article", { class: "order-card", "data-order-id": ord.id }, [
+        el("div", { class: "order-card-head" }, [
+          el("div", {}, [
+            el("div", { class: "queue-code num", text: ord.queue_number }),
+            el("div", { class: "pill-row", style: "margin-top: 4px;" }, [
+              el("span", { class: "badge badge-lane", text: ord.lane }),
+              el("span", {
+                class: `badge ${ord.payment_status === "PAID" ? "badge-paid" : "badge-unpaid"}`,
+                text: `${ord.payment_status} • ${formatMoney(ord.total_cents, sym)}`,
+              }),
+            ]),
+          ]),
+          el("span", { class: `timer-badge timer ${timerClass}`, "data-created": ord.created_at, text: formatDuration(secs) }),
+        ]),
+        ord.vehicle_tag ? el("div", { class: "order-vehicle", text: ord.vehicle_tag }) : null,
+        ord.notes ? el("div", { class: "order-note", text: `Note: ${ord.notes}` }) : null,
+        el("ul", { class: "order-item-list" }, itemRows),
+        el("div", { class: "order-card-actions" }, actionBtns),
+      ]);
+    })
+  );
+}
+
+async function transitionOrder(ord, status, reason = "") {
+  try {
+    await api.transitionOrder(ord.id, {
+      status,
+      expected_version: ord.version,
+      actor: state.view === "packing" ? "packing-bay" : "pickup-window",
+      reason,
+    });
+    toast(`${ord.queue_number} -> ${status}`);
+    await syncAll();
+  } catch (err) {
+    toast(err.message, true);
+    if (err.status === 409) await syncAll();
+  }
+}
+
+function openAdjustItemWeightModal(ord, item) {
+  const input = el("input", {
+    class: "input num",
+    type: "number",
+    step: "0.01",
+    min: "0.01",
+    value: formatMilli(item.qty_milli),
+    style: "font-size: 1.25rem; font-weight: 700;",
+  });
+
+  openModal(
+    `Actual Scale Weight — ${ord.queue_number}`,
+    [
+      el("div", { text: `${item.product_name} (${formatMoney(item.unit_price_cents, state.settings.currency_symbol)} / ${item.unit})` }),
+      el("div", {}, [
+        el("label", { class: "label", text: `Weighed quantity (${item.unit})` }),
+        input,
+      ]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Save Weight & Recalculate",
+        onClick: async () => {
+          const milli = parseDecimalToMilli(input.value);
+          if (milli <= 0) {
+            toast("Enter a valid weight > 0", true);
+            return;
+          }
+          try {
+            const updated = await api.updateWeight(ord.id, item.id, {
+              qty_milli: milli,
+              expected_version: ord.version,
+              actor: "packing-bay",
+            });
+            closeModal();
+            toast(`${ord.queue_number} updated to ${formatMilli(milli)} ${item.unit} (${formatMoney(updated.total_cents, state.settings.currency_symbol)})`);
+            await syncAll();
+          } catch (err) {
+            toast(err.message, true);
+            if (err.status === 409) await syncAll();
+          }
+        },
+      }),
+    ]
+  );
+  input.focus();
+  input.select();
+}
+
+// ==========================================================================
+// Station 3: Pickup & Cashier Window
+// ==========================================================================
+function renderPickupWindow() {
+  const readyGrid = $("window-ready-grid");
+  const sym = state.settings.currency_symbol;
+  const sorted = [...state.activeOrders].sort((a, b) => {
+    const rank = { READY: 0, PACKING: 1, QUEUED: 2 };
+    return (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || a.id - b.id;
+  });
+
+  if (!sorted.length) {
+    readyGrid.replaceChildren(el("div", { class: "card", text: "No active drive-thru orders waiting for pickup." }));
+  } else {
+    readyGrid.replaceChildren(
+      ...sorted.map((ord) => {
+        const actions = [];
+        if (ord.payment_status !== "PAID") {
+          actions.push(
+            el("button", {
+              class: "btn btn-primary",
+              type: "button",
+              text: ord.status === "READY" ? "Collect & Complete" : "Collect Payment",
+              onClick: () => openPaymentModal({ mode: "existing", order: ord }),
+            })
+          );
+        } else if (ord.status === "READY") {
+          actions.push(
+            el("button", {
+              class: "btn btn-primary",
+              type: "button",
+              text: "Complete Handoff",
+              onClick: () => transitionOrder(ord, "COMPLETED"),
+            })
+          );
+        }
+        actions.push(
+          el("button", { class: "btn btn-sm", type: "button", text: "Receipt", onClick: () => openReceiptModal(ord.id) }),
+          el("button", { class: "btn btn-sm btn-ghost", type: "button", text: "Cancel", onClick: () => openReasonModal(ord, "cancel") })
+        );
+
+        return el("article", { class: "order-card" }, [
+          el("div", { class: "order-card-head" }, [
+            el("div", {}, [
+              el("div", { class: "queue-code num", text: `${ord.queue_number} — ${ord.status}` }),
+              el("div", { class: "pill-row", style: "margin-top: 4px;" }, [
+                el("span", { class: "badge badge-lane", text: ord.lane }),
+                el("span", {
+                  class: `badge ${ord.payment_status === "PAID" ? "badge-paid" : "badge-unpaid"}`,
+                  text: ord.payment_status,
+                }),
+              ]),
+            ]),
+            el("div", { class: "money", style: "font-size: 1.25rem; font-weight: 800;", text: formatMoney(ord.total_cents, sym) }),
+          ]),
+          ord.vehicle_tag ? el("div", { class: "order-vehicle", text: ord.vehicle_tag }) : null,
+          el(
+            "ul",
+            { class: "order-item-list" },
+            (ord.items || []).map((it) =>
+              el("li", {}, [
+                el("span", { text: `${formatMilli(it.qty_milli)} ${it.unit} ${it.product_name}` }),
+                el("span", { class: "money", text: formatMoney(it.line_total_cents, sym) }),
+              ])
+            )
+          ),
+          el("div", { class: "order-card-actions" }, actions),
+        ]);
+      })
+    );
+  }
+
+  // History table (Completed / Voided / Cancelled today)
+  const historyBody = $("window-history-body");
+  const finished = state.todayOrders.filter((o) => o.status === "COMPLETED" || o.status === "VOIDED" || o.status === "CANCELLED");
+  $("link-export-orders-today").href = `/api/v1/interop/orders.csv?date=${todayLocalISO()}`;
+
+  if (!finished.length) {
+    historyBody.replaceChildren(
+      el("tr", {}, [el("td", { colspan: "6", style: "color: var(--ui-ink-muted);", text: "No completed orders yet today." })])
+    );
+    return;
+  }
+
+  historyBody.replaceChildren(
+    ...finished.map((ord) =>
+      el("tr", {}, [
+        el("td", { class: "num", style: "font-weight: 700;", text: ord.queue_number }),
+        el("td", { text: ord.vehicle_tag ? `${ord.lane} • ${ord.vehicle_tag}` : ord.lane }),
+        el("td", {}, [
+          el("span", {
+            class: `badge ${ord.status === "COMPLETED" ? "badge-paid" : "badge-void"}`,
+            text: ord.status,
+          }),
+        ]),
+        el("td", { text: ord.payment_method || ord.payment_status }),
+        el("td", { class: "money", text: formatMoney(ord.total_cents, sym) }),
+        el("td", {}, [
+          el("div", { class: "pill-row" }, [
+            el("button", { class: "btn btn-sm", type: "button", text: "Receipt", onClick: () => openReceiptModal(ord.id) }),
+            ord.status === "COMPLETED"
+              ? el("button", { class: "btn btn-sm btn-danger", type: "button", text: "Void", onClick: () => openReasonModal(ord, "void") })
+              : null,
+          ]),
+        ]),
+      ])
+    )
+  );
+}
+
+// ==========================================================================
+// Payment, Receipt, Void/Cancel & PIN Modals
+// ==========================================================================
+function openPaymentModal({ mode, order = null }) {
+  const sym = state.settings.currency_symbol;
+  const totalCents =
+    mode === "existing"
+      ? order.total_cents
+      : computeTicketTotals(state.draft.items, state.draft.discountType, state.draft.discountValue, state.settings.tax_rate_bps).total;
+
+  let method = "CASH";
+  const methodSelect = el("select", { id: "pay-method", class: "select" }, [
+    el("option", { value: "CASH", text: "Cash" }),
+    el("option", { value: "EWALLET", text: "E-Wallet (GCash / Maya)" }),
+    el("option", { value: "CARD", text: "Card / Tap" }),
+    el("option", { value: "VOUCHER", text: "Agri Voucher / Credit" }),
+  ]);
+  const tenderedInput = el("input", {
+    id: "pay-tendered",
+    class: "input num",
+    type: "number",
+    step: "0.01",
+    min: "0",
+    value: (totalCents / 100).toFixed(2),
+    style: "font-size: 1.25rem; font-weight: 700;",
+  });
+  const refInput = el("input", {
+    id: "pay-ref",
+    class: "input",
+    type: "text",
+    placeholder: "Reference # (optional for cash)",
+  });
+  const completeCheck = el("input", {
+    id: "pay-complete-check",
+    type: "checkbox",
+    checked: mode === "existing" ? order.status === "READY" : false,
+  });
+  const changeReadout = el("div", {
+    class: "money",
+    style: "font-size: 1.35rem; font-weight: 800; color: var(--ui-primary);",
+    text: `Change: ${formatMoney(0, sym)}`,
+  });
+
+  function updateChange() {
+    const tendered = parseDecimalToCents(tenderedInput.value);
+    const diff = tendered - totalCents;
+    if (diff < 0) {
+      changeReadout.style.color = "var(--ui-danger)";
+      changeReadout.textContent = `Short by ${formatMoney(-diff, sym)}`;
+    } else {
+      changeReadout.style.color = "var(--ui-primary)";
+      changeReadout.textContent = `Change: ${formatMoney(diff, sym)}`;
+    }
+  }
+
+  methodSelect.addEventListener("change", () => {
+    method = methodSelect.value;
+    if (method !== "CASH") {
+      tenderedInput.value = (totalCents / 100).toFixed(2);
+    }
+    updateChange();
+  });
+  tenderedInput.addEventListener("input", updateChange);
+
+  const quickBills = [
+    { label: "Exact", val: totalCents },
+    { label: "+50", add: 5000 },
+    { label: "+100", add: 10000 },
+    { label: "+500", add: 50000 },
+    { label: "+1000", add: 100000 },
+  ];
+  const billRow = el(
+    "div",
+    { class: "quick-chips" },
+    quickBills.map((b) =>
+      el("button", {
+        class: "btn btn-sm",
+        type: "button",
+        text: b.label,
+        onClick: () => {
+          const cur = b.val !== undefined ? b.val : parseDecimalToCents(tenderedInput.value) + b.add;
+          tenderedInput.value = (cur / 100).toFixed(2);
+          updateChange();
+        },
+      })
+    )
+  );
+
+  const title = mode === "existing" ? `Collect Payment — ${order.queue_number}` : "Pay & Send Drive-Thru Order";
+  openModal(
+    title,
+    [
+      el("div", { class: "kpi-box" }, [
+        el("div", { class: "kpi-label", text: "Amount Due" }),
+        el("div", { class: "kpi-value money", text: formatMoney(totalCents, sym) }),
+      ]),
+      el("div", {}, [el("label", { class: "label", text: "Payment Method" }), methodSelect]),
+      el("div", {}, [el("label", { class: "label", text: "Amount Tendered" }), tenderedInput]),
+      billRow,
+      changeReadout,
+      el("div", {}, [el("label", { class: "label", text: "Payment Reference" }), refInput]),
+      el("label", { style: "display: flex; align-items: center; gap: 8px; font-size: 14px;" }, [
+        completeCheck,
+        mode === "existing" ? "Mark order COMPLETED immediately" : "Grab-and-go (skip packing queue & complete now)",
+      ]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        id: "btn-confirm-payment",
+        class: "btn btn-primary",
+        type: "button",
+        text: "Confirm Payment",
+        onClick: async () => {
+          const tenderedCents = parseDecimalToCents(tenderedInput.value);
+          if (tenderedCents < totalCents) {
+            toast("Amount tendered is less than order total", true);
+            return;
+          }
+          if (mode === "draft") {
+            await submitDraftOrder({
+              method: methodSelect.value,
+              ref: refInput.value.trim(),
+              tenderedCents,
+              completeImmediately: completeCheck.checked,
+              showReceipt: completeCheck.checked,
+            });
+          } else {
+            try {
+              const updated = await api.payOrder(order.id, {
+                expected_version: order.version,
+                payment_method: methodSelect.value,
+                payment_ref: refInput.value.trim(),
+                amount_tendered_cents: tenderedCents,
+                complete_after_pay: completeCheck.checked,
+                actor: "pickup-window",
+              });
+              closeModal();
+              toast(`${updated.queue_number} paid (${formatMoney(updated.change_cents, sym)} change)`);
+              await syncAll();
+              openReceiptModal(updated.id);
+            } catch (err) {
+              toast(err.message, true);
+              if (err.status === 409) await syncAll();
+            }
+          }
+        },
+      }),
+    ]
+  );
+  tenderedInput.focus();
+  tenderedInput.select();
+}
+
+async function openReceiptModal(orderId) {
+  try {
+    const data = await api.getReceipt(orderId, 42);
+    const pre = el("pre", { id: "receipt-print-area", class: "receipt-pre", text: data.text });
+    openModal(
+      `Receipt — ${data.order.queue_number}`,
+      [pre],
+      [
+        el("a", {
+          class: "btn",
+          href: `/api/v1/orders/${orderId}/receipt?format=text&width=42`,
+          download: `receipt-${data.order.queue_number}.txt`,
+          text: "Download .TXT",
+        }),
+        el("button", { class: "btn btn-primary", type: "button", text: "Print 80mm Receipt", onClick: () => window.print() }),
+      ]
+    );
+  } catch (err) {
+    toast(`Receipt failed: ${err.message}`, true);
+  }
+}
+
+function openReasonModal(ord, action) {
+  const input = el("input", {
+    class: "input",
+    type: "text",
+    maxlength: "240",
+    placeholder: action === "void" ? "Required reason (e.g. customer return, wrong entry)" : "Optional cancellation reason",
+  });
+  openModal(
+    action === "void" ? `Void Order ${ord.queue_number}` : `Cancel Order ${ord.queue_number}`,
+    [
+      el("p", {
+        style: "margin: 0; font-size: 14px; color: var(--ui-ink-muted);",
+        text: "Stock quantities will be restored automatically and recorded in the order audit log.",
+      }),
+      el("div", {}, [el("label", { class: "label", text: "Reason" }), input]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Back", onClick: closeModal }),
+      el("button", {
+        class: "btn btn-danger",
+        type: "button",
+        text: action === "void" ? "Confirm Void" : "Confirm Cancel",
+        onClick: async () => {
+          const reason = input.value.trim();
+          if (action === "void") {
+            if (!reason) {
+              toast("A reason is required to void a completed order", true);
+              return;
+            }
+            try {
+              await api.voidOrder(ord.id, { expected_version: ord.version, reason, actor: "pickup-window" });
+              closeModal();
+              toast(`Order ${ord.queue_number} voided`);
+              await syncAll();
+            } catch (err) {
+              toast(err.message, true);
+            }
+          } else {
+            closeModal();
+            await transitionOrder(ord, "CANCELLED", reason);
+          }
+        },
+      }),
+    ]
+  );
+  input.focus();
+}
+
+function openLanPinModal() {
+  const input = el("input", {
+    class: "input",
+    type: "password",
+    value: getStoredPin(),
+    placeholder: "Enter station LAN write PIN",
+  });
+  openModal(
+    "LAN Station Write PIN",
+    [
+      el("p", {
+        style: "margin: 0; font-size: 14px; color: var(--ui-ink-muted);",
+        text: "Stored only in this browser session (sessionStorage) and sent as X-Agry-Pin.",
+      }),
+      input,
+    ],
+    [
+      el("button", {
+        class: "btn",
+        type: "button",
+        text: "Clear PIN",
+        onClick: () => {
+          setStoredPin("");
+          closeModal();
+          renderHeaderAndBadges();
+          toast("LAN PIN cleared");
+        },
+      }),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Save PIN",
+        onClick: () => {
+          setStoredPin(input.value.trim());
+          closeModal();
+          renderHeaderAndBadges();
+          toast("LAN PIN saved for this session");
+        },
+      }),
+    ]
+  );
+  input.focus();
+}
+
+// ==========================================================================
+// Station 4: Catalog, Z-Report & Settings
+// ==========================================================================
+async function loadDailyReport() {
+  const dateInput = $("report-date");
+  if (!dateInput.value) dateInput.value = todayLocalISO();
+  const date = dateInput.value;
+  $("link-export-report-csv").href = `/api/v1/interop/orders.csv?date=${encodeURIComponent(date)}`;
+
+  try {
+    const rep = await api.dailyReport(date);
+    state.report = rep;
+    const sym = state.settings.currency_symbol;
+
+    $("report-kpis").replaceChildren(
+      kpiCard("Completed Orders", String(rep.completed_orders)),
+      kpiCard("Active Queue", String(rep.active_orders)),
+      kpiCard("Net Sales", formatMoney(rep.net_sales_cents, sym)),
+      kpiCard("Discounts", formatMoney(rep.discounts_cents, sym)),
+      kpiCard("Voided Sales", `${rep.voided_orders} (${formatMoney(rep.voided_sales_cents, sym)})`)
+    );
+
+    const methods = Object.entries(rep.by_payment_method || {});
+    const breakdown = $("report-breakdown");
+    const breakdownNodes = [
+      methods.length
+        ? el("p", {
+            style: "margin: 0 0 12px 0; font-size: 14px;",
+            text: "By Tender: " + methods.map(([k, v]) => `${k}: ${formatMoney(v, sym)}`).join("  •  "),
+          })
+        : el("p", { style: "margin: 0 0 12px 0; color: var(--ui-ink-muted); font-size: 14px;", text: "No settled payments recorded for this date." }),
+    ];
+    if (rep.top_products && rep.top_products.length) {
+      breakdownNodes.push(
+        el("table", { class: "data-table" }, [
+          el("thead", {}, [
+            el("tr", {}, [
+              el("th", { text: "SKU" }),
+              el("th", { text: "Product" }),
+              el("th", { text: "Qty / Weight Sold" }),
+              el("th", { text: "Revenue" }),
+            ]),
+          ]),
+          el(
+            "tbody",
+            {},
+            rep.top_products.map((p) =>
+              el("tr", {}, [
+                el("td", { class: "sku-tag", text: p.sku }),
+                el("td", { text: p.product_name }),
+                el("td", { class: "num", text: `${formatMilli(p.qty_milli)} ${p.unit}` }),
+                el("td", { class: "money", text: formatMoney(p.revenue_cents, sym) }),
+              ])
+            )
+          ),
+        ])
+      );
+    }
+    breakdown.replaceChildren(...breakdownNodes);
+  } catch (err) {
+    toast(`Report failed: ${err.message}`, true);
+  }
+}
+
+function kpiCard(label, value) {
+  return el("div", { class: "kpi-box" }, [
+    el("div", { class: "kpi-label", text: label }),
+    el("div", { class: "kpi-value money", text: value }),
+  ]);
+}
+
+function renderCatalogTable() {
+  const tbody = $("catalog-table-body");
+  const sym = state.settings.currency_symbol;
+  tbody.replaceChildren(
+    ...state.allProducts.map((p) =>
+      el("tr", {}, [
+        el("td", { class: "sku-tag", text: p.sku }),
+        el("td", { text: p.name }),
+        el("td", { text: p.category }),
+        el("td", { text: `${p.unit}${p.weighted ? " (scale)" : ""}` }),
+        el("td", { class: "money", text: formatMoney(p.price_cents, sym) }),
+        el("td", { class: "num", text: `${formatMilli(p.stock_milli)} ${p.unit}` }),
+        el("td", { text: p.active ? "Active" : "Hidden" }),
+        el("td", {}, [
+          el("button", { class: "btn btn-sm", type: "button", text: "Edit", onClick: () => openProductModal(p) }),
+        ]),
+      ])
+    )
+  );
+}
+
+function openProductModal(existing = null) {
+  const f = {
+    sku: el("input", { class: "input", value: existing?.sku || "", placeholder: "e.g. VEG-CAR" }),
+    name: el("input", { class: "input", value: existing?.name || "", placeholder: "e.g. Fresh Carrots" }),
+    category: el("input", { class: "input", value: existing?.category || "Vegetables" }),
+    unit: el("input", { class: "input", value: existing?.unit || "kg" }),
+    price: el("input", { class: "input num", type: "number", step: "0.01", min: "0", value: existing ? (existing.price_cents / 100).toFixed(2) : "0.00" }),
+    stock: el("input", { class: "input num", type: "number", step: "0.1", value: existing ? formatMilli(existing.stock_milli) : "50" }),
+    low: el("input", { class: "input num", type: "number", step: "0.1", min: "0", value: existing ? formatMilli(existing.low_stock_milli) : "5" }),
+    weighted: el("input", { type: "checkbox", checked: existing ? existing.weighted : true }),
+    active: el("input", { type: "checkbox", checked: existing ? existing.active : true }),
+  };
+
+  openModal(
+    existing ? `Edit Product — ${existing.sku}` : "Add Agricultural Product",
+    [
+      el("div", { class: "form-grid" }, [
+        el("div", {}, [el("label", { class: "label", text: "SKU / Barcode" }), f.sku]),
+        el("div", {}, [el("label", { class: "label", text: "Product Name" }), f.name]),
+        el("div", {}, [el("label", { class: "label", text: "Category" }), f.category]),
+        el("div", {}, [el("label", { class: "label", text: "Unit (kg, sack, tray, bundle, pc)" }), f.unit]),
+        el("div", {}, [el("label", { class: "label", text: `Price per unit (${state.settings.currency_symbol})` }), f.price]),
+        el("div", {}, [el("label", { class: "label", text: "Stock on hand" }), f.stock]),
+        el("div", {}, [el("label", { class: "label", text: "Low-stock alert threshold" }), f.low]),
+      ]),
+      el("div", { class: "pill-row" }, [
+        el("label", { style: "display: inline-flex; align-items: center; gap: 6px; font-size: 14px;" }, [f.weighted, "Weighted produce (allow decimals)"]),
+        el("label", { style: "display: inline-flex; align-items: center; gap: 6px; font-size: 14px;" }, [f.active, "Active on POS"]),
+      ]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: existing ? "Save Changes" : "Create Product",
+        onClick: async () => {
+          const payload = {
+            sku: f.sku.value.trim(),
+            name: f.name.value.trim(),
+            category: f.category.value.trim(),
+            unit: f.unit.value.trim(),
+            price_cents: parseDecimalToCents(f.price.value),
+            weighted: f.weighted.checked,
+            stock_milli: Math.round((Number(f.stock.value) || 0) * 1000),
+            low_stock_milli: Math.max(0, Math.round((Number(f.low.value) || 0) * 1000)),
+            active: f.active.checked,
+          };
+          try {
+            if (existing) await api.updateProduct(existing.id, payload);
+            else await api.createProduct(payload);
+            closeModal();
+            toast(`Saved ${payload.name}`);
+            await syncAll();
+          } catch (err) {
+            toast(err.message, true);
+          }
+        },
+      }),
+    ]
+  );
+}
+
+function renderSettingsForm() {
+  const s = state.settings;
+  $("set-store-name").value = s.store_name || "";
+  $("set-store-address").value = s.store_address || "";
+  $("set-currency-code").value = s.currency_code || "PHP";
+  $("set-currency-symbol").value = s.currency_symbol || "₱";
+  $("set-tax-pct").value = ((s.tax_rate_bps || 0) / 100).toFixed(2);
+  $("set-sla-warn").value = String(s.sla_warn_sec || 180);
+  $("set-sla-crit").value = String(s.sla_crit_sec || 360);
+  $("set-lanes").value = (s.lanes || []).join(", ");
+  $("set-footer").value = s.receipt_footer || "";
+
+  if (state.health && state.health.db) {
+    const db = state.health.db;
+    $("health-summary").textContent =
+      `Agry v${state.health.version} • SQLite ${db.journal_mode.toUpperCase()} (schema v${db.schema_version}) • DB: ${db.db_path}`;
+  }
+}
+
+// ==========================================================================
+// Bootstrap & Event Bindings
+// ==========================================================================
+function bindEvents() {
+  for (const tab of document.querySelectorAll(".nav-tab")) {
+    tab.addEventListener("click", () => switchView(tab.dataset.view));
+  }
+
+  $("pos-search").addEventListener("input", (e) => {
+    state.searchQuery = e.target.value;
+    renderProductGrid();
+  });
+  $("pos-search").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      handleScanEnter(e.target.value);
+    }
+  });
+
+  $("ticket-vehicle").addEventListener("input", (e) => { state.draft.vehicleTag = e.target.value; });
+  $("ticket-notes").addEventListener("input", (e) => { state.draft.notes = e.target.value; });
+
+  $("ticket-discount-type").addEventListener("change", (e) => {
+    state.draft.discountType = e.target.value;
+    const valInput = $("ticket-discount-value");
+    valInput.disabled = e.target.value === "NONE";
+    if (e.target.value === "NONE") {
+      valInput.value = "";
+      state.draft.discountValue = 0;
+    }
+    renderTicket();
+  });
+
+  $("ticket-discount-value").addEventListener("input", (e) => {
+    if (state.draft.discountType === "FLAT") {
+      state.draft.discountValue = parseDecimalToCents(e.target.value);
+    } else if (state.draft.discountType === "PERCENT") {
+      const pct = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+      state.draft.discountValue = Math.round(pct * 100); // basis points
+    }
+    renderTicket();
+  });
+
+  $("btn-clear-ticket").addEventListener("click", resetDraft);
+  $("btn-refresh-pos").addEventListener("click", syncAll);
+  $("btn-refresh-window").addEventListener("click", syncAll);
+  $("btn-send-packing").addEventListener("click", () => submitDraftOrder(null));
+  $("btn-pay-send").addEventListener("click", () => openPaymentModal({ mode: "draft" }));
+  $("btn-lan-pin").addEventListener("click", openLanPinModal);
+  $("btn-add-product").addEventListener("click", () => openProductModal(null));
+  $("btn-load-report").addEventListener("click", loadDailyReport);
+
+  $("input-import-csv").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = await api.importCatalogCSV(text);
+      toast(`Imported/updated ${res.imported} products from CSV`);
+      await syncAll();
+    } catch (err) {
+      toast(`CSV import failed: ${err.message}`, true);
+    } finally {
+      e.target.value = "";
+    }
+  });
+
+  $("settings-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      store_name: $("set-store-name").value.trim(),
+      store_address: $("set-store-address").value.trim(),
+      currency_code: $("set-currency-code").value.trim(),
+      currency_symbol: $("set-currency-symbol").value.trim(),
+      tax_rate_bps: Math.round((Number($("set-tax-pct").value) || 0) * 100),
+      sla_warn_sec: Math.trunc(Number($("set-sla-warn").value) || 180),
+      sla_crit_sec: Math.trunc(Number($("set-sla-crit").value) || 360),
+      lanes: $("set-lanes").value.split(",").map((s) => s.trim()).filter(Boolean),
+      receipt_footer: $("set-footer").value.trim(),
+    };
+    try {
+      await api.updateSettings(payload);
+      toast("Store settings saved");
+      await syncAll();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
+  $("modal-backdrop").addEventListener("click", (e) => {
+    if (e.target === $("modal-backdrop")) closeModal();
+  });
+
+  // POS — Keyboard shortcuts for rapid drive-thru booth operation
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("modal-backdrop").classList.contains("hidden")) {
+      closeModal();
+      return;
+    }
+    if (state.view !== "pos" || !$("modal-backdrop").classList.contains("hidden")) return;
+    if (e.key === "F2") {
+      e.preventDefault();
+      $("pos-search").focus();
+      $("pos-search").select();
+    } else if (e.key === "F9" && state.draft.items.length > 0) {
+      e.preventDefault();
+      submitDraftOrder(null);
+    } else if (e.key === "F10" && state.draft.items.length > 0) {
+      e.preventDefault();
+      openPaymentModal({ mode: "draft" });
+    }
+  });
+}
+
+// Live 1-second tick for KDS SLA elapsed badges without re-rendering full cards
+setInterval(() => {
+  if (state.view !== "packing") return;
+  for (const badge of document.querySelectorAll(".timer-badge[data-created]")) {
+    const secs = elapsedSeconds(badge.dataset.created);
+    badge.textContent = formatDuration(secs);
+    badge.classList.toggle("crit", secs >= state.settings.sla_crit_sec);
+    badge.classList.toggle("warn", secs >= state.settings.sla_warn_sec && secs < state.settings.sla_crit_sec);
+  }
+}, 1000);
+
+initTheme();
+bindEvents();
+syncAll();
+
+connectEvents({
+  onEvent: () => syncAll(),
+  onStatus: (online) => {
+    const pill = $("sync-status");
+    pill.classList.toggle("offline", !online);
+    $("sync-status-label").textContent = online ? "Live Sync" : "Reconnecting...";
+  },
+});
