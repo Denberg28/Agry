@@ -348,15 +348,18 @@ function renderProductGrid() {
             el("button", { class: "btn btn-sm", type: "button", text: "+5", onClick: () => addToCart(p, 5000) }),
           ];
 
-      return el("article", { class: "product-card", "data-sku": p.sku }, [
-        el("div", { class: "product-meta" }, [
-          el("span", { class: "sku-tag", text: p.sku }),
+      return el("div", { class: "product-row", "data-sku": p.sku }, [
+        el("span", { class: "sku-tag", text: p.sku }),
+        el("div", { class: "product-title-cell" }, [
+          el("span", { class: "product-name", text: p.name, title: p.name }),
+          el("span", { class: "product-cat-sub", text: p.category }),
+        ]),
+        el("div", { class: "product-stock-cell" }, [
           el("span", { class: `stock-pill num ${stockClass}`, text: `${formatMilli(p.stock_milli)} ${p.unit}` }),
         ]),
-        el("div", { class: "product-name", text: p.name }),
         el("div", { class: "product-price money" }, [
-          formatMoney(p.price_cents, sym) + " ",
-          el("span", { text: `/ ${p.unit}` }),
+          formatMoney(p.price_cents, sym),
+          el("span", { text: `/${p.unit}` }),
         ]),
         el("div", { class: "product-actions" }, actions),
       ]);
@@ -427,10 +430,14 @@ function renderLaneStrip() {
 function renderTicket() {
   const list = $("ticket-items");
   const sym = state.settings.currency_symbol;
+  if ($("ticket-item-count")) {
+    const n = state.draft.items.length;
+    $("ticket-item-count").textContent = `${n} item${n === 1 ? "" : "s"}`;
+  }
 
   if (!state.draft.items.length) {
     list.replaceChildren(
-      el("div", { class: "empty-ticket", text: "Tap produce cards or scan SKU*QTY (F2) to start a drive-thru ticket." })
+      el("div", { class: "empty-ticket", text: "Add produce rows or scan SKU*QTY (F2) to start a drive-thru ticket." })
     );
   } else {
     list.replaceChildren(
@@ -454,47 +461,44 @@ function renderTicket() {
         });
 
         return el("div", { class: "cart-row" }, [
-          el("div", { class: "cart-row-top" }, [
-            el("div", {}, [
-              el("div", { class: "cart-item-title", text: it.name }),
-              el("div", { class: "cart-item-sub money", text: `${formatMoney(it.price_cents, sym)} / ${it.unit}` }),
-            ]),
-            el("div", { class: "money", style: "font-weight: 700;", text: formatMoney(lineTotal, sym) }),
+          el("div", { class: "cart-item-info" }, [
+            el("div", { class: "cart-item-title", text: it.name, title: it.name }),
+            el("div", { class: "cart-item-sub money", text: `${formatMoney(it.price_cents, sym)}/${it.unit}` }),
           ]),
-          el("div", { class: "cart-row-controls" }, [
-            el("div", { class: "qty-stepper" }, [
-              el("button", {
-                class: "btn btn-sm",
-                type: "button",
-                text: "−",
-                onClick: () => {
-                  it.qty_milli -= step;
-                  if (it.qty_milli <= 0) state.draft.items.splice(idx, 1);
-                  renderTicket();
-                },
-              }),
-              qtyInput,
-              el("span", { style: "font-size: 12px; color: var(--ui-ink-muted);", text: it.unit }),
-              el("button", {
-                class: "btn btn-sm",
-                type: "button",
-                text: "+",
-                onClick: () => {
-                  it.qty_milli += step;
-                  renderTicket();
-                },
-              }),
-            ]),
+          el("div", { class: "qty-stepper" }, [
             el("button", {
-              class: "btn btn-sm btn-ghost",
+              class: "btn btn-sm qty-step-btn",
               type: "button",
-              text: "Remove",
+              text: "−",
               onClick: () => {
-                state.draft.items.splice(idx, 1);
+                it.qty_milli -= step;
+                if (it.qty_milli <= 0) state.draft.items.splice(idx, 1);
+                renderTicket();
+              },
+            }),
+            qtyInput,
+            el("button", {
+              class: "btn btn-sm qty-step-btn",
+              type: "button",
+              text: "+",
+              onClick: () => {
+                it.qty_milli += step;
                 renderTicket();
               },
             }),
           ]),
+          el("div", { class: "cart-line-total money", text: formatMoney(lineTotal, sym) }),
+          el("button", {
+            class: "btn btn-sm btn-ghost cart-remove-btn",
+            type: "button",
+            title: `Remove ${it.name}`,
+            "aria-label": `Remove ${it.name}`,
+            text: "×",
+            onClick: () => {
+              state.draft.items.splice(idx, 1);
+              renderTicket();
+            },
+          }),
         ]);
       })
     );

@@ -2,6 +2,12 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.2.0-rc.2] — 2026-12-15 (Test Candidate — Compact Row-Based POS Layout)
+
+### Changed
+- **Compact Row-Based Central Catalog**: Replaced square product grid pads in Order POS with a hairline-divided horizontal ledger (`SKU`, `Product`, `Stock`, `Price`, `Quick Add`) plus a single-row scrollable category strip, displaying ~14–16 agricultural products above the fold on 1280×720 Windows laptops.
+- **Compact Row-Based Upper-Right Ticket Pane**: Replaced padded lane tiles and stacked boxes with inline horizontal form rows (`Lane`, `Vehicle`, `Note`) and single-line cart item rows (`Item` | `− [qty] +` | `Total` | `×`) with live item counter.
+
 ## [0.2.0-rc.1] — 2026-12-15 (Test Candidate — Onsite Windows + Android Preorder)
 
 ### Added

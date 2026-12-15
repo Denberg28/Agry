@@ -473,14 +473,16 @@ kbd {
   padding: var(--space-5);
 }
 
-/* UI — Order POS two-column layout */
+/* UI — Order POS two-column compact row layout
+   Central catalog uses hairline-divided rows instead of square pads; upper-right
+   ticket pane uses horizontal label+control rows for maximum compact density. */
 .pos-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--ticket-rail-width);
-  gap: var(--space-4);
+  gap: var(--space-3);
   flex: 1 1 auto;
   min-height: 0;
-  padding: var(--space-4);
+  padding: var(--space-3);
   overflow: hidden;
 }
 
@@ -488,7 +490,7 @@ kbd {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 
 .pos-toolbar {
@@ -519,19 +521,28 @@ kbd {
 
 .category-strip {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+
+.category-strip::-webkit-scrollbar {
+  display: none;
 }
 
 .cat-pill {
-  min-height: 30px;
-  padding: 4px 12px;
+  min-height: 27px;
+  padding: 3px 11px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--ui-border);
   background: var(--ui-surface);
   color: var(--ui-ink-secondary);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
@@ -546,53 +557,109 @@ kbd {
   color: var(--ui-ink-inverse);
 }
 
-.product-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
-  gap: 10px;
-  overflow-y: auto;
-  padding-right: 4px;
-  padding-bottom: var(--space-4);
-}
-
-.product-card {
+/* UI — Central Pane: Compact Row-Based Product Ledger */
+.product-list-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   background: var(--ui-surface);
   border: 1px solid var(--ui-border);
   border-radius: var(--radius-md);
-  padding: 12px;
+  box-shadow: var(--ui-shadow-xs);
+  overflow: hidden;
+}
+
+.product-list-head,
+.product-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) 76px 104px 136px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px;
+}
+
+.product-list-head {
+  height: 30px;
+  background: var(--ui-surface-subtle);
+  border-bottom: 1px solid var(--ui-border);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ui-ink-muted);
+  flex-shrink: 0;
+}
+
+.product-grid {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  scrollbar-width: thin;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 7px;
-  box-shadow: var(--ui-shadow-xs);
-  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
-.product-card:hover {
-  border-color: var(--green-400);
-  box-shadow: var(--ui-shadow-sm);
+.product-row {
+  min-height: 39px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--ui-border);
+  transition: background-color 100ms ease;
 }
 
-.product-meta {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--ui-ink-muted);
+.product-row:last-child {
+  border-bottom: 0;
+}
+
+.product-row:hover {
+  background: var(--ui-bg);
 }
 
 .sku-tag {
   font-family: var(--font-mono);
+  font-size: 11.5px;
   font-weight: 600;
+  color: var(--ui-ink-muted);
+  white-space: nowrap;
+}
+
+.product-title-cell {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.product-name {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--ui-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.product-cat-sub {
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.product-stock-cell {
+  text-align: right;
 }
 
 .stock-pill {
+  display: inline-block;
   padding: 1px 7px;
   border-radius: var(--radius-pill);
   background: var(--ui-surface-subtle);
   color: var(--ui-ink-secondary);
+  font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .stock-pill.low {
@@ -605,43 +672,37 @@ kbd {
   color: var(--ui-danger);
 }
 
-.product-name {
-  font-weight: 600;
-  font-size: 13.5px;
-  line-height: 1.25;
-  color: var(--ui-ink);
-}
-
 .product-price {
-  font-size: 16px;
+  text-align: right;
+  font-size: 13.5px;
   font-weight: 700;
   color: var(--ui-primary);
+  white-space: nowrap;
 }
 
 .product-price span {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   color: var(--ui-ink-muted);
 }
 
 .product-actions {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
-  margin-top: 2px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
 }
 
 .product-actions .btn-sm {
-  padding: 3px 5px;
+  min-height: 26px;
+  padding: 2px 7px;
   font-size: 11.5px;
-  min-height: 29px;
 }
 
-/* UI — Order Ticket Sidebar */
+/* UI — Upper-Right Ticket Rail (Compact Row-Based Header & Single-Line Cart Rows) */
 .ticket-rail {
   background: var(--ui-surface);
   border: 1px solid var(--ui-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   box-shadow: var(--ui-shadow-xs);
   display: flex;
   flex-direction: column;
@@ -650,68 +711,82 @@ kbd {
 }
 
 .ticket-header {
-  padding: 12px 14px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--ui-border);
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 6px;
 }
 
 .ticket-title-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
 }
 
 .ticket-title-row h1,
 .ticket-title-row h2 {
   margin: 0;
-  font-size: 15.5px;
+  font-size: 14.5px;
   font-weight: 700;
   color: var(--ui-ink);
 }
 
-.lane-strip {
+.ticket-form-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.ticket-row-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ui-ink-muted);
+  white-space: nowrap;
+}
+
+.lane-strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--ui-surface-subtle);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-sm);
+  padding: 2px;
 }
 
 .lane-btn {
-  min-height: 30px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--ui-border);
-  background: var(--ui-surface-subtle);
+  flex: 1 1 0;
+  min-height: 24px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 0;
+  background: transparent;
   color: var(--ui-ink-secondary);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .lane-btn.active {
   background: var(--ui-primary);
-  border-color: var(--ui-primary);
   color: var(--ui-ink-inverse);
 }
 
-.ticket-fields {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-
-.ticket-fields .input {
-  min-height: 32px;
-  padding: 5px 9px;
+.ticket-row-input {
+  min-height: 28px;
+  padding: 3px 8px;
   font-size: 12.5px;
 }
 
 .ticket-items {
   flex: 1 1 auto;
   overflow-y: auto;
-  padding: 10px 14px;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 7px;
 }
 
 .empty-ticket {
@@ -719,68 +794,92 @@ kbd {
   text-align: center;
   color: var(--ui-ink-muted);
   padding: var(--space-6) var(--space-4);
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .cart-row {
-  border: 1px solid var(--ui-border);
-  border-radius: var(--radius-sm);
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 68px 24px;
+  align-items: center;
   gap: 6px;
+  padding: 6px 10px 6px 12px;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.cart-row:hover {
   background: var(--ui-bg);
 }
 
-.cart-row-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: var(--space-2);
+.cart-item-info {
+  min-width: 0;
+  line-height: 1.2;
 }
 
 .cart-item-title {
   font-weight: 600;
-  font-size: 13px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cart-item-sub {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--ui-ink-muted);
-}
-
-.cart-row-controls {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  white-space: nowrap;
 }
 
 .qty-stepper {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+}
+
+.qty-step-btn {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
 }
 
 .qty-input {
-  width: 64px;
-  min-height: 28px;
-  padding: 2px 6px;
+  width: 46px;
+  min-height: 24px;
+  padding: 1px 3px;
   text-align: center;
   border-radius: 4px;
   border: 1px solid var(--ui-border-strong);
   background: var(--ui-surface);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
+}
+
+.cart-line-total {
+  text-align: right;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ui-ink);
+  white-space: nowrap;
+}
+
+.cart-remove-btn {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
 }
 
 .ticket-footer {
   border-top: 1px solid var(--ui-border);
-  padding: 12px 14px;
+  padding: 10px 12px;
   background: var(--ui-surface-subtle);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
 .discount-row {

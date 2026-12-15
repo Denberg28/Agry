@@ -83,7 +83,7 @@
 
       <!-- Active Station Workspace -->
       <main class="app-main">
-        <!-- Station 1: Order Window POS -->
+        <!-- Station 1: Order Window POS (Compact Row-Based Layout) -->
         <section id="view-pos" class="pos-layout" aria-label="Order Window POS">
           <div class="pos-catalog">
             <div class="pos-toolbar">
@@ -95,21 +95,42 @@
             </div>
 
             <div id="pos-categories" class="category-strip" role="tablist" aria-label="Product Categories"></div>
-            <div id="pos-product-grid" class="product-grid"></div>
+
+            <div class="product-list-shell">
+              <div class="product-list-head" aria-hidden="true">
+                <span>SKU</span>
+                <span>Product</span>
+                <span style="text-align: right;">Stock</span>
+                <span style="text-align: right;">Price</span>
+                <span style="text-align: right;">Quick Add</span>
+              </div>
+              <div id="pos-product-grid" class="product-grid"></div>
+            </div>
           </div>
 
           <aside class="ticket-rail" aria-label="Current Drive-Thru Ticket">
             <div class="ticket-header">
               <div class="ticket-title-row">
-                <h1>Current Ticket</h1>
+                <div class="pill-row">
+                  <h1>Current Ticket</h1>
+                  <span id="ticket-item-count" class="badge badge-lane num">0 items</span>
+                </div>
                 <button id="btn-clear-ticket" class="btn btn-sm btn-ghost" type="button">Clear</button>
               </div>
 
-              <div id="pos-lane-strip" class="lane-strip" role="radiogroup" aria-label="Drive-Thru Lane"></div>
+              <div class="ticket-form-row">
+                <span class="ticket-row-label">Lane</span>
+                <div id="pos-lane-strip" class="lane-strip" role="radiogroup" aria-label="Drive-Thru Lane"></div>
+              </div>
 
-              <div class="ticket-fields">
-                <input id="ticket-vehicle" class="input" type="text" maxlength="80" placeholder="Vehicle / Plate" />
-                <input id="ticket-notes" class="input" type="text" maxlength="400" placeholder="Packing note" />
+              <div class="ticket-form-row">
+                <label class="ticket-row-label" for="ticket-vehicle">Vehicle</label>
+                <input id="ticket-vehicle" class="input ticket-row-input" type="text" maxlength="80" placeholder="Plate / Color (e.g. Red Pickup)" />
+              </div>
+
+              <div class="ticket-form-row">
+                <label class="ticket-row-label" for="ticket-notes">Note</label>
+                <input id="ticket-notes" class="input ticket-row-input" type="text" maxlength="400" placeholder="Packing note (e.g. split bags)" />
               </div>
             </div>
 

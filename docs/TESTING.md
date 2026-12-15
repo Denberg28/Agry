@@ -71,3 +71,6 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
   - `go vet ./...` & `go test -race -count=1 ./...` — all 10 tests PASS (including `TestAndroidPreorderFlowSecurityAndQR`: LAN PIN isolation, tracker token 403/200, offline SVG QR, per-IP `429` burst rate limiting; and `TestPreorderDeclineRestoresStockAndKillSwitch`: stock restore on decline & `preorders_enabled` kill switch).
   - Browser visual & functional check (`http://localhost:18789` `#tab-preorders` & `/preorder`): zero console errors, verified offline QR rendering, incoming `AG-2856` Android preorder card, mobile produce cards, sticky bottom basket bar (`₱330.00`), and checkout sheet.
   - Physical Windows + physical Android phone Wi-Fi HIL test remains **BLOCKED** pending on-site execution (Test Candidate tier).
+- **2026-12-15 — `v0.2.0-rc.2` Compact Row-Based Order POS Layout**:
+  - `gofmt`, `go vet ./...`, and `go test -race -count=1 ./...` — all 10 tests PASS.
+  - Visual browser check (`http://localhost:18790`, `1280×712`): zero console errors; verified single-row category strip, sticky ledger headers, ~14 compact product rows above the fold, inline `Lane` / `Vehicle` / `Note` rows, and single-line cart rows (`₱557.00`).
