@@ -74,3 +74,8 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
 - **2026-12-15 — `v0.2.0-rc.2` Compact Row-Based Order POS Layout**:
   - `gofmt`, `go vet ./...`, and `go test -race -count=1 ./...` — all 10 tests PASS.
   - Visual browser check (`http://localhost:18790`, `1280×712`): zero console errors; verified single-row category strip, sticky ledger headers, ~14 compact product rows above the fold, inline `Lane` / `Vehicle` / `Note` rows, and single-line cart rows (`₱557.00`).
+- **2026-12-15 (`v0.2.0-rc.3`, Admin Product Management):**
+  - `gofmt`, `go vet ./...`, `go test -race -count=1 ./...` — PASS (including `TestAdminProductManagementLifecycle` and `TestAdminLoginRateLimit`).
+  - Live compiled binary HTTP E2E (`http://127.0.0.1:18791`): PASS (`locked -> 401 on POST /api/v1/products -> login(admin/admin) -> add -> edit text/price -> hard delete -> logout`).
+  - Browser visual check (`http://localhost:18791`, `1280×720`): PASS for titlebar `Admin` button, Catalog `Read-Only` admin bar, hidden `+ Add Product` when locked, `Unlock` row controls, and `Admin Sign-In — Product Management` modal (zero JS exceptions; remote browser sandbox proxy blocked loopback POST with 403 as noted in prior sandbox runs, backend verified directly via Go `-race` tests and live binary HTTP E2E).
+  - Windows cross-compile `VERSION=0.2.0-rc.3 ./scripts/build-windows.sh` — PASS (`dist/agry-v0.2.0-rc.3-windows-amd64.zip`). Physical Windows PC, thermal printer, and Android LAN device HIL checks remain **BLOCKED** pending field hardware (Test Candidate status retained).

@@ -20,6 +20,7 @@ var (
 	ErrPreordersDisabled = errors.New("customer preorders are currently disabled")
 	ErrOutOfStock        = errors.New("item is currently out of stock")
 	ErrForbiddenToken    = errors.New("invalid or missing order tracker token")
+	ErrUnauthorized      = errors.New("admin authentication required")
 )
 
 // POS — Input bounds

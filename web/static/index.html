@@ -20,6 +20,7 @@
       <div class="titlebar-tools">
         <a class="tb-btn" href="/preorder" target="_blank" rel="noopener" title="Open Android Customer Preorder Storefront">Android Preorder</a>
         <a class="tb-btn" href="/customer" target="_blank" rel="noopener" title="Open Customer Queue Display">Customer Display</a>
+        <button id="btn-admin-auth" class="tb-btn" type="button" title="Admin sign-in for product catalog edits">Admin</button>
         <button id="btn-lan-pin" class="tb-btn hidden" type="button">LAN PIN</button>
         <button id="btn-theme-toggle" class="tb-btn" type="button" title="Toggle Light / Night theme">Night</button>
       </div>
@@ -274,10 +275,11 @@
               <div class="pill-row">
                 <button id="btn-add-product" class="btn btn-sm btn-primary" type="button">+ Add Product</button>
                 <a class="btn btn-sm" href="/api/v1/interop/catalog.csv">Export Catalog CSV</a>
-                <label class="btn btn-sm" for="input-import-csv">Import Catalog CSV</label>
+                <label id="label-import-csv" class="btn btn-sm" for="input-import-csv">Import Catalog CSV</label>
                 <input id="input-import-csv" type="file" accept=".csv,text/csv" class="hidden" />
               </div>
             </div>
+            <div id="admin-status-bar" class="admin-bar"></div>
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
@@ -288,8 +290,8 @@
                     <th>Unit</th>
                     <th>Price</th>
                     <th>Stock</th>
-                    <th>Active</th>
-                    <th>Edit</th>
+                    <th>Status</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody id="catalog-table-body"></tbody>

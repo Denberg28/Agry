@@ -113,6 +113,9 @@ func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
 	var in domain.Product
 	if err := decodeJSON(w, r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid product JSON: "+err.Error())
@@ -128,6 +131,9 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
 	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeDomainError(w, err)
@@ -146,6 +152,24 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	s.broker.Publish("product.updated", updated.ID)
 	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	res, err := s.store.DeleteProduct(r.Context(), id)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	s.broker.Publish("product.updated", id)
+	writeJSON(w, http.StatusOK, res)
 }
 
 // API — Drive-thru order lifecycle handlers
@@ -394,6 +418,9 @@ func (s *Server) handleExportCatalogCSV(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleImportCatalogCSV(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, config.MaxRequestBodyBytes)
 	products, err := interop.ParseCatalogCSV(r.Body)
 	if err != nil {

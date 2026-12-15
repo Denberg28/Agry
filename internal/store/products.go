@@ -116,6 +116,70 @@ func (s *Store) UpdateProduct(ctx context.Context, p domain.Product) (domain.Pro
 	return p, nil
 }
 
+// DeleteProductResult reports whether a product was hard-deleted or safely archived.
+type DeleteProductResult struct {
+	ProductID int64  `json:"product_id"`
+	Deleted   bool   `json:"deleted"`
+	Archived  bool   `json:"archived"`
+	Message   string `json:"message"`
+}
+
+// DeleteProduct removes a product safely while preserving historical order receipts.
+// Products never referenced by order_items are hard-deleted; products referenced by
+// past orders are archived (active = 0) so POS & Preorder hide them without breaking FK integrity.
+func (s *Store) DeleteProduct(ctx context.Context, id int64) (DeleteProductResult, error) {
+	if id <= 0 {
+		return DeleteProductResult{}, fmt.Errorf("%w: invalid product id", domain.ErrInvalidInput)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return DeleteProductResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var sku, name string
+	if err := tx.QueryRowContext(ctx, "SELECT sku, name FROM products WHERE id = ?;", id).Scan(&sku, &name); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return DeleteProductResult{}, domain.ErrNotFound
+		}
+		return DeleteProductResult{}, err
+	}
+
+	var refCount int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM order_items WHERE product_id = ?;", id).Scan(&refCount); err != nil {
+		return DeleteProductResult{}, err
+	}
+
+	if refCount == 0 {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM products WHERE id = ?;", id); err != nil {
+			return DeleteProductResult{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return DeleteProductResult{}, err
+		}
+		return DeleteProductResult{
+			ProductID: id,
+			Deleted:   true,
+			Archived:  false,
+			Message:   fmt.Sprintf("Removed %s (%s) from catalog.", name, sku),
+		}, nil
+	}
+
+	if _, err := tx.ExecContext(ctx, "UPDATE products SET active = 0, updated_at = ? WHERE id = ?;", s.nowUTC(), id); err != nil {
+		return DeleteProductResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return DeleteProductResult{}, err
+	}
+	return DeleteProductResult{
+		ProductID: id,
+		Deleted:   false,
+		Archived:  true,
+		Message:   fmt.Sprintf("Archived %s (%s): hidden from POS & Preorder while preserving %d past order line(s).", name, sku, refCount),
+	}, nil
+}
+
 // UpsertProductsBulk atomically inserts or updates products matched by SKU.
 // Used by CSV/JSON catalog interop import so external spreadsheets sync cleanly.
 func (s *Store) UpsertProductsBulk(ctx context.Context, products []domain.Product) (int, error) {

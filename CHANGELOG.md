@@ -2,6 +2,16 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.2.0-rc.3] — 2026-12-15 (Test Candidate — Admin Product Management)
+
+### Added
+- **Admin Account Authentication (`admin` / `admin`)**: Local SQLite-persisted admin credentials hashed with pure-Go PBKDF2-HMAC-SHA256 (default username `admin`, default password `admin`, changeable in-app), backed by in-memory 8-hour session tokens (`HttpOnly; SameSite=Strict` cookie + `X-Agry-Admin-Token` header) and per-IP login rate limiting (`10 attempts/min` -> `429`).
+- **Admin-Protected Product Catalog Management (Add, Edit Text, Quick Edit Price, Safe Remove)**:
+  - Titlebar `Admin` / `Admin ✓` indicator and Catalog lock/unlock bar (`Admin Login`, `Change Password`, `Lock Admin`, `Show Archived` toggle).
+  - `+ Add Product`, 1-click **`Price`** quick-edit modal, full **`Edit`** modal (SKU, Product Name/text, Category, Unit, Price, Stock, Low-stock, Weighted, Active), and **`Remove`** confirmation (`DELETE /api/v1/products/{id}`).
+  - **Foreign-Key-Safe Product Removal**: Unused products are hard-deleted permanently; products referenced by historical order receipts are safely archived (`active = 0`) so POS & Android `/preorder` hide them while keeping Z-Reports and past receipts intact.
+- **Admin Guard on Catalog Writes**: `POST /api/v1/products`, `PUT /api/v1/products/{id}`, `DELETE /api/v1/products/{id}`, `POST /api/v1/interop/catalog.csv`, and `POST /api/v1/admin/password` require an authenticated admin session (`401` otherwise), while cashier Order POS, Packing, Pickup, and Android Preorder flows stay fast without admin login.
+
 ## [0.2.0-rc.2] — 2026-12-15 (Test Candidate — Compact Row-Based POS Layout)
 
 ### Changed

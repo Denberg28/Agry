@@ -48,6 +48,11 @@ Designed for budget Windows 10/11 PCs and laptops: **single standalone executabl
 - `F10` — Open Pay & Send modal
 - `Esc` — Close active modal
 
+### Admin Product Management
+- Adding products, editing product text/names/categories, quick-editing unit prices, removing/archiving products, and importing CSV catalogs are protected by the local Admin account (**Catalog & Tools** -> **Admin Login**, or the **Admin** button in the top titlebar).
+- **Default local credentials**: username `admin`, password `admin` (change anytime via **Change Password** while signed in).
+- Removing an unused product deletes it permanently; removing a product referenced by past orders safely archives it (`active = 0`) so POS and Android `/preorder` hide it without breaking historical receipts or Z-Reports.
+
 ---
 
 ## CLI Options & Configuration

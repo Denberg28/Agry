@@ -148,7 +148,7 @@ func TestEndToEndDriveThruAPIAndInterop(t *testing.T) {
 		t.Fatalf("receipt missing expected lines:\n%s", recBuf.String())
 	}
 
-	// 6. Catalog CSV export -> import round-trip.
+	// 6. Catalog CSV export -> admin-authenticated import round-trip.
 	csvResp, err := http.Get(ts.URL + "/api/v1/interop/catalog.csv")
 	if err != nil || csvResp.StatusCode != http.StatusOK {
 		t.Fatalf("catalog csv export failed: %v", err)
@@ -158,7 +158,18 @@ func TestEndToEndDriveThruAPIAndInterop(t *testing.T) {
 	csvResp.Body.Close()
 	csvData := csvBuf.String() + "HERB-BAS,Fresh Sweet Basil,Vegetables,bundle,45.00,false,25.000,5.000,true\n"
 
-	impResp, err := http.Post(ts.URL+"/api/v1/interop/catalog.csv", "text/csv", strings.NewReader(csvData))
+	// Unauthenticated CSV import must be rejected with 401.
+	unauthImp, err := http.Post(ts.URL+"/api/v1/interop/catalog.csv", "text/csv", strings.NewReader(csvData))
+	if err != nil || unauthImp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated csv import, got %v err=%v", unauthImp, err)
+	}
+	unauthImp.Body.Close()
+
+	adminToken := loginAdminForTest(t, ts.URL, "", "admin", "admin")
+	impReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/interop/catalog.csv", strings.NewReader(csvData))
+	impReq.Header.Set("Content-Type", "text/csv")
+	impReq.Header.Set("X-Agry-Admin-Token", adminToken)
+	impResp, err := http.DefaultClient.Do(impReq)
 	if err != nil || impResp.StatusCode != http.StatusOK {
 		t.Fatalf("catalog csv import failed: status=%v err=%v", impResp, err)
 	}
@@ -221,13 +232,15 @@ func TestLANPinProtection(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	// Mutating request with matching X-Agry-Pin succeeds.
+	// Mutating product write with matching X-Agry-Pin AND admin token succeeds.
+	adminToken := loginAdminForTest(t, ts.URL, "4321", "admin", "admin")
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/products", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Agry-Pin", "4321")
+	req.Header.Set("X-Agry-Admin-Token", adminToken)
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil || resp.StatusCode != http.StatusCreated {
-		t.Fatalf("expected 201 with valid LAN PIN, got %d err=%v", resp.StatusCode, err)
+		t.Fatalf("expected 201 with valid LAN PIN + admin token, got %d err=%v", resp.StatusCode, err)
 	}
 	resp.Body.Close()
 }

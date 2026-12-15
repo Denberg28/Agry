@@ -1,4 +1,4 @@
-import { api, connectEvents, getStoredPin, makeIdempotencyKey, setStoredPin } from "./api.js";
+import { api, connectEvents, getAdminToken, getStoredPin, makeIdempotencyKey, setAdminToken, setStoredPin } from "./api.js";
 import {
   computeLineTotalCents,
   computeTicketTotals,
@@ -29,6 +29,12 @@ const state = {
     receipt_footer: "",
     lanes: ["Lane 1", "Lane 2", "Walk-up"],
   },
+  admin: {
+    authenticated: false,
+    username: "admin",
+    using_default_password: true,
+  },
+  showHiddenProducts: false,
   products: [],
   allProducts: [],
   activeOrders: [],
@@ -109,9 +115,10 @@ function closeModal() {
 async function syncAll() {
   try {
     const today = todayLocalISO();
-    const [health, settings, prodRes, activeRes, preorderRes, todayRes] = await Promise.all([
+    const [health, settings, adminStatus, prodRes, activeRes, preorderRes, todayRes] = await Promise.all([
       api.health(),
       api.getSettings(),
+      api.adminStatus(),
       api.listProducts(true),
       api.listOrders({ active: true }),
       api.listOrders({ status: "PREORDER", limit: 100 }),
@@ -120,6 +127,14 @@ async function syncAll() {
 
     state.health = health;
     state.settings = settings;
+    state.admin = {
+      authenticated: Boolean(adminStatus && adminStatus.authenticated),
+      username: (adminStatus && adminStatus.username) || "admin",
+      using_default_password: Boolean(adminStatus && adminStatus.using_default_password),
+    };
+    if (!state.admin.authenticated && getAdminToken()) {
+      setAdminToken("");
+    }
     state.allProducts = prodRes.products || [];
     state.products = state.allProducts.filter((p) => p.active);
     state.activeOrders = activeRes.orders || [];
@@ -161,6 +176,15 @@ function renderHeaderAndBadges() {
     $("lan-banner-clients").textContent = `Live screens: ${state.health.sse_clients}`;
   } else {
     $("lan-banner").classList.add("hidden");
+  }
+
+  if ($("btn-admin-auth")) {
+    const adminBtn = $("btn-admin-auth");
+    adminBtn.textContent = state.admin.authenticated ? "Admin ✓" : "Admin";
+    adminBtn.classList.toggle("tb-admin-active", state.admin.authenticated);
+    adminBtn.title = state.admin.authenticated
+      ? `Signed in as ${state.admin.username} — click for Admin options`
+      : "Sign in with Admin account to add, edit, or remove products";
   }
 
   if (state.health && state.health.lan_pin_required) {
@@ -1303,36 +1327,479 @@ function kpiCard(label, value) {
   ]);
 }
 
+// ==========================================================================
+// Admin — Account Login, Password Change & Product Management Modals
+// ==========================================================================
+function requireAdminAction(actionFn) {
+  if (state.admin.authenticated) {
+    actionFn();
+    return;
+  }
+  openAdminLoginModal(actionFn);
+}
+
+function openAdminAccountMenu() {
+  if (!state.admin.authenticated) {
+    openAdminLoginModal();
+    return;
+  }
+  openModal(
+    `Admin Session (${state.admin.username})`,
+    [
+      el("p", {
+        style: "margin: 0; font-size: 13.5px; color: var(--ui-ink-secondary);",
+        text: "Product add, text/price editing, removal, and CSV catalog import are unlocked in this browser tab.",
+      }),
+      state.admin.using_default_password
+        ? el("p", {
+            style: "margin: 0; font-size: 12.5px; color: var(--ui-ink-muted);",
+            text: "Tip: Default password (admin) is currently active. You can change it anytime below.",
+          })
+        : null,
+    ],
+    [
+      el("button", {
+        class: "btn",
+        type: "button",
+        text: "Open Catalog",
+        onClick: () => {
+          closeModal();
+          switchView("catalog");
+        },
+      }),
+      el("button", {
+        class: "btn",
+        type: "button",
+        text: "Change Password",
+        onClick: () => openChangePasswordModal(),
+      }),
+      el("button", {
+        class: "btn btn-danger",
+        type: "button",
+        text: "Lock Admin",
+        onClick: () => handleAdminLogout(),
+      }),
+    ]
+  );
+}
+
+function openAdminLoginModal(onSuccess = null) {
+  const userInput = el("input", {
+    id: "admin-login-user",
+    class: "input",
+    type: "text",
+    value: state.admin.username || "admin",
+    autocomplete: "username",
+  });
+  const passInput = el("input", {
+    id: "admin-login-pass",
+    class: "input",
+    type: "password",
+    placeholder: "Enter admin password",
+    autocomplete: "current-password",
+  });
+
+  async function submitLogin() {
+    const username = userInput.value.trim();
+    const password = passInput.value;
+    if (!username || !password) {
+      toast("Enter both admin username and password", true);
+      return;
+    }
+    try {
+      const res = await api.adminLogin(username, password);
+      if (res.token) setAdminToken(res.token);
+      state.admin = {
+        authenticated: true,
+        username: res.username || username,
+        using_default_password: Boolean(res.using_default_password),
+      };
+      closeModal();
+      renderHeaderAndBadges();
+      renderCurrentView();
+      toast(`Admin unlocked (${state.admin.username})`);
+      if (typeof onSuccess === "function") onSuccess();
+    } catch (err) {
+      toast(err.message, true);
+      passInput.select();
+      passInput.focus();
+    }
+  }
+
+  passInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitLogin();
+    }
+  });
+  userInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      passInput.focus();
+    }
+  });
+
+  openModal(
+    "Admin Sign-In — Product Management",
+    [
+      el("p", {
+        style: "margin: 0; font-size: 13px; color: var(--ui-ink-secondary);",
+        text: "Sign in with the local Admin account to add, edit product text/prices, remove items, or import CSV catalogs.",
+      }),
+      el("div", {}, [
+        el("label", { class: "label", for: "admin-login-user", text: "Username" }),
+        userInput,
+      ]),
+      el("div", {}, [
+        el("label", { class: "label", for: "admin-login-pass", text: "Password" }),
+        passInput,
+      ]),
+      state.admin.using_default_password
+        ? el("p", {
+            style: "margin: 0; font-size: 12px; color: var(--ui-ink-muted);",
+            text: "Default local credentials: username admin / password admin",
+          })
+        : null,
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        id: "btn-admin-login-submit",
+        class: "btn btn-primary",
+        type: "button",
+        text: "Unlock Admin",
+        onClick: submitLogin,
+      }),
+    ]
+  );
+  passInput.focus();
+}
+
+function openChangePasswordModal() {
+  const curInput = el("input", { class: "input", type: "password", placeholder: "Current password" });
+  const newInput = el("input", { class: "input", type: "password", placeholder: "New password (min 4 characters)" });
+  const confirmInput = el("input", { class: "input", type: "password", placeholder: "Confirm new password" });
+
+  async function submitPassword() {
+    const cur = curInput.value;
+    const next = newInput.value;
+    const conf = confirmInput.value;
+    if (!cur || !next) {
+      toast("Enter current and new passwords", true);
+      return;
+    }
+    if (next.length < 4) {
+      toast("New password must be at least 4 characters", true);
+      return;
+    }
+    if (next !== conf) {
+      toast("New password confirmation does not match", true);
+      return;
+    }
+    try {
+      const res = await api.changeAdminPassword(cur, next);
+      state.admin.using_default_password = Boolean(res.using_default_password);
+      closeModal();
+      renderCurrentView();
+      toast("Admin password updated");
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  confirmInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitPassword();
+    }
+  });
+
+  openModal(
+    "Change Admin Password",
+    [
+      el("div", {}, [el("label", { class: "label", text: "Current Password" }), curInput]),
+      el("div", {}, [el("label", { class: "label", text: "New Password" }), newInput]),
+      el("div", {}, [el("label", { class: "label", text: "Confirm New Password" }), confirmInput]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", { class: "btn btn-primary", type: "button", text: "Save Password", onClick: submitPassword }),
+    ]
+  );
+  curInput.focus();
+}
+
+async function handleAdminLogout() {
+  try {
+    await api.adminLogout();
+  } catch (_) {}
+  setAdminToken("");
+  state.admin.authenticated = false;
+  closeModal();
+  renderHeaderAndBadges();
+  renderCurrentView();
+  toast("Admin locked");
+}
+
+function handleAdminAuthError(err, retryFn) {
+  if (err && err.status === 401) {
+    setAdminToken("");
+    state.admin.authenticated = false;
+    renderHeaderAndBadges();
+    renderCurrentView();
+    toast("Admin sign-in required", true);
+    openAdminLoginModal(retryFn);
+    return true;
+  }
+  return false;
+}
+
 function renderCatalogTable() {
+  const bar = $("admin-status-bar");
+  const addBtn = $("btn-add-product");
+  const importLbl = $("label-import-csv");
+  const isAdmin = state.admin.authenticated;
+
+  if (addBtn) addBtn.classList.toggle("hidden", !isAdmin);
+  if (importLbl) importLbl.classList.toggle("hidden", !isAdmin);
+
+  const hiddenCount = state.allProducts.filter((p) => !p.active).length;
+  if (bar) {
+    bar.classList.toggle("unlocked", isAdmin);
+    if (isAdmin) {
+      const showHiddenCheck = el("input", {
+        id: "toggle-show-hidden",
+        type: "checkbox",
+        checked: state.showHiddenProducts,
+      });
+      showHiddenCheck.addEventListener("change", (e) => {
+        state.showHiddenProducts = e.target.checked;
+        renderCatalogTable();
+      });
+
+      bar.replaceChildren(
+        el("div", { class: "admin-bar-text" }, [
+          el("span", { class: "badge badge-paid", text: `Admin: ${state.admin.username}` }),
+          el("span", {
+            text: state.admin.using_default_password
+              ? "Unlocked — add, edit text/price, or remove products (default password active)."
+              : "Unlocked — add, edit text/price, or remove products.",
+          }),
+        ]),
+        el("div", { class: "admin-bar-actions" }, [
+          hiddenCount > 0
+            ? el("label", { class: "admin-toggle-label" }, [
+                showHiddenCheck,
+                `Show Archived (${hiddenCount})`,
+              ])
+            : null,
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Change Password",
+            onClick: () => openChangePasswordModal(),
+          }),
+          el("button", {
+            id: "btn-admin-lock",
+            class: "btn btn-sm btn-ghost",
+            type: "button",
+            text: "Lock Admin",
+            onClick: () => handleAdminLogout(),
+          }),
+        ])
+      );
+    } else {
+      bar.replaceChildren(
+        el("div", { class: "admin-bar-text" }, [
+          el("span", { class: "badge badge-lane", text: "Read-Only" }),
+          el("span", {
+            text: "Sign in with Admin account (default: admin / admin) to add, edit product text/price, or remove items.",
+          }),
+        ]),
+        el("div", { class: "admin-bar-actions" }, [
+          el("button", {
+            id: "btn-admin-unlock",
+            class: "btn btn-sm btn-primary",
+            type: "button",
+            text: "Admin Login",
+            onClick: () => openAdminLoginModal(),
+          }),
+        ])
+      );
+    }
+  }
+
   const tbody = $("catalog-table-body");
   const sym = state.settings.currency_symbol;
+  const visible = state.allProducts.filter((p) => p.active || (isAdmin && state.showHiddenProducts));
+
+  if (!visible.length) {
+    tbody.replaceChildren(
+      el("tr", {}, [el("td", { colspan: "8", style: "color: var(--ui-ink-muted);", text: "No products in catalog." })])
+    );
+    return;
+  }
+
   tbody.replaceChildren(
-    ...state.allProducts.map((p) =>
-      el("tr", {}, [
+    ...visible.map((p) =>
+      el("tr", { class: p.active ? "" : "catalog-row-hidden" }, [
         el("td", { class: "sku-tag", text: p.sku }),
-        el("td", { text: p.name }),
+        el("td", { style: "font-weight: 600;", text: p.name }),
         el("td", { text: p.category }),
         el("td", { text: `${p.unit}${p.weighted ? " (scale)" : ""}` }),
-        el("td", { class: "money", text: formatMoney(p.price_cents, sym) }),
+        el("td", { class: "money", style: "font-weight: 700;", text: formatMoney(p.price_cents, sym) }),
         el("td", { class: "num", text: `${formatMilli(p.stock_milli)} ${p.unit}` }),
-        el("td", { text: p.active ? "Active" : "Hidden" }),
         el("td", {}, [
-          el("button", { class: "btn btn-sm", type: "button", text: "Edit", onClick: () => openProductModal(p) }),
+          el("span", {
+            class: `badge ${p.active ? "badge-paid" : "badge-void"}`,
+            text: p.active ? "Active" : "Archived",
+          }),
+        ]),
+        el("td", {}, [
+          isAdmin
+            ? el("div", { class: "admin-row-actions" }, [
+                el("button", {
+                  class: "btn btn-sm",
+                  type: "button",
+                  text: "Price",
+                  title: "Quick edit unit price",
+                  onClick: () => openQuickPriceModal(p),
+                }),
+                el("button", {
+                  class: "btn btn-sm",
+                  type: "button",
+                  text: "Edit",
+                  title: "Edit product name, SKU, category, unit, price, and stock",
+                  onClick: () => openProductModal(p),
+                }),
+                el("button", {
+                  class: "btn btn-sm btn-danger",
+                  type: "button",
+                  text: "Remove",
+                  title: "Remove or archive product",
+                  onClick: () => openRemoveProductModal(p),
+                }),
+              ])
+            : el("button", {
+                class: "btn btn-sm btn-ghost",
+                type: "button",
+                text: "Unlock",
+                onClick: () => openAdminLoginModal(),
+              }),
         ]),
       ])
     )
   );
 }
 
+function openQuickPriceModal(product) {
+  const sym = state.settings.currency_symbol;
+  const priceInput = el("input", {
+    id: "quick-price-input",
+    class: "input num",
+    type: "number",
+    step: "0.01",
+    min: "0",
+    value: (product.price_cents / 100).toFixed(2),
+    style: "font-size: 1.35rem; font-weight: 800;",
+  });
+
+  async function savePrice() {
+    const newPriceCents = parseDecimalToCents(priceInput.value);
+    const payload = {
+      sku: product.sku,
+      name: product.name,
+      category: product.category,
+      unit: product.unit,
+      price_cents: newPriceCents,
+      weighted: product.weighted,
+      stock_milli: product.stock_milli,
+      low_stock_milli: product.low_stock_milli,
+      active: product.active,
+    };
+    try {
+      await api.updateProduct(product.id, payload);
+      closeModal();
+      toast(`Updated ${product.name} price to ${formatMoney(newPriceCents, sym)}/${product.unit}`);
+      await syncAll();
+    } catch (err) {
+      if (!handleAdminAuthError(err, () => openQuickPriceModal(product))) {
+        toast(err.message, true);
+      }
+    }
+  }
+
+  priceInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      savePrice();
+    }
+  });
+
+  openModal(
+    `Quick Edit Price — ${product.sku}`,
+    [
+      el("div", { style: "font-size: 14px; font-weight: 600;", text: `${product.name} (${product.category})` }),
+      el("div", {}, [
+        el("label", { class: "label", for: "quick-price-input", text: `New Price per ${product.unit} (${sym})` }),
+        priceInput,
+      ]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", { class: "btn btn-primary", type: "button", text: "Save Price", onClick: savePrice }),
+    ]
+  );
+  priceInput.focus();
+  priceInput.select();
+}
+
+function openRemoveProductModal(product) {
+  openModal(
+    `Remove Product — ${product.sku}`,
+    [
+      el("p", {
+        style: "margin: 0; font-size: 14px;",
+        text: `Remove "${product.name}" (${product.sku}) from the active POS and Android Preorder catalog?`,
+      }),
+      el("p", {
+        style: "margin: 0; font-size: 12.5px; color: var(--ui-ink-muted);",
+        text: "Unused items are deleted permanently. Items already referenced by past receipts are safely archived so sales history and Z-Reports stay intact.",
+      }),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        id: "btn-confirm-remove-product",
+        class: "btn btn-danger",
+        type: "button",
+        text: "Confirm Remove",
+        onClick: async () => {
+          try {
+            const res = await api.deleteProduct(product.id);
+            closeModal();
+            toast(res.message || `Removed ${product.name}`);
+            await syncAll();
+          } catch (err) {
+            if (!handleAdminAuthError(err, () => openRemoveProductModal(product))) {
+              toast(err.message, true);
+            }
+          }
+        },
+      }),
+    ]
+  );
+}
+
 function openProductModal(existing = null) {
   const f = {
-    sku: el("input", { class: "input", value: existing?.sku || "", placeholder: "e.g. VEG-CAR" }),
-    name: el("input", { class: "input", value: existing?.name || "", placeholder: "e.g. Fresh Carrots" }),
-    category: el("input", { class: "input", value: existing?.category || "Vegetables" }),
-    unit: el("input", { class: "input", value: existing?.unit || "kg" }),
-    price: el("input", { class: "input num", type: "number", step: "0.01", min: "0", value: existing ? (existing.price_cents / 100).toFixed(2) : "0.00" }),
-    stock: el("input", { class: "input num", type: "number", step: "0.1", value: existing ? formatMilli(existing.stock_milli) : "50" }),
-    low: el("input", { class: "input num", type: "number", step: "0.1", min: "0", value: existing ? formatMilli(existing.low_stock_milli) : "5" }),
+    sku: el("input", { id: "prod-sku", class: "input", value: existing?.sku || "", placeholder: "e.g. VEG-CAR" }),
+    name: el("input", { id: "prod-name", class: "input", value: existing?.name || "", placeholder: "e.g. Fresh Carrots" }),
+    category: el("input", { id: "prod-category", class: "input", value: existing?.category || "Vegetables" }),
+    unit: el("input", { id: "prod-unit", class: "input", value: existing?.unit || "kg" }),
+    price: el("input", { id: "prod-price", class: "input num", type: "number", step: "0.01", min: "0", value: existing ? (existing.price_cents / 100).toFixed(2) : "0.00" }),
+    stock: el("input", { id: "prod-stock", class: "input num", type: "number", step: "0.1", value: existing ? formatMilli(existing.stock_milli) : "50" }),
+    low: el("input", { id: "prod-low", class: "input num", type: "number", step: "0.1", min: "0", value: existing ? formatMilli(existing.low_stock_milli) : "5" }),
     weighted: el("input", { type: "checkbox", checked: existing ? existing.weighted : true }),
     active: el("input", { type: "checkbox", checked: existing ? existing.active : true }),
   };
@@ -1340,23 +1807,28 @@ function openProductModal(existing = null) {
   openModal(
     existing ? `Edit Product — ${existing.sku}` : "Add Agricultural Product",
     [
+      el("div", { class: "modal-section-label", text: "Product Text & Identity" }),
       el("div", { class: "form-grid" }, [
-        el("div", {}, [el("label", { class: "label", text: "SKU / Barcode" }), f.sku]),
-        el("div", {}, [el("label", { class: "label", text: "Product Name" }), f.name]),
-        el("div", {}, [el("label", { class: "label", text: "Category" }), f.category]),
-        el("div", {}, [el("label", { class: "label", text: "Unit (kg, sack, tray, bundle, pc)" }), f.unit]),
-        el("div", {}, [el("label", { class: "label", text: `Price per unit (${state.settings.currency_symbol})` }), f.price]),
-        el("div", {}, [el("label", { class: "label", text: "Stock on hand" }), f.stock]),
-        el("div", {}, [el("label", { class: "label", text: "Low-stock alert threshold" }), f.low]),
+        el("div", {}, [el("label", { class: "label", for: "prod-sku", text: "SKU / Barcode" }), f.sku]),
+        el("div", {}, [el("label", { class: "label", for: "prod-name", text: "Product Name" }), f.name]),
+        el("div", {}, [el("label", { class: "label", for: "prod-category", text: "Category" }), f.category]),
+        el("div", {}, [el("label", { class: "label", for: "prod-unit", text: "Unit (kg, sack, tray, bundle, pc)" }), f.unit]),
+      ]),
+      el("div", { class: "modal-section-label", text: "Pricing & Inventory" }),
+      el("div", { class: "form-grid" }, [
+        el("div", {}, [el("label", { class: "label", for: "prod-price", text: `Price per unit (${state.settings.currency_symbol})` }), f.price]),
+        el("div", {}, [el("label", { class: "label", for: "prod-stock", text: "Stock on hand" }), f.stock]),
+        el("div", {}, [el("label", { class: "label", for: "prod-low", text: "Low-stock alert threshold" }), f.low]),
       ]),
       el("div", { class: "pill-row" }, [
         el("label", { style: "display: inline-flex; align-items: center; gap: 6px; font-size: 14px;" }, [f.weighted, "Weighted produce (allow decimals)"]),
-        el("label", { style: "display: inline-flex; align-items: center; gap: 6px; font-size: 14px;" }, [f.active, "Active on POS"]),
+        el("label", { style: "display: inline-flex; align-items: center; gap: 6px; font-size: 14px;" }, [f.active, "Active on POS & Preorder"]),
       ]),
     ],
     [
       el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
       el("button", {
+        id: "btn-save-product",
         class: "btn btn-primary",
         type: "button",
         text: existing ? "Save Changes" : "Create Product",
@@ -1379,12 +1851,15 @@ function openProductModal(existing = null) {
             toast(`Saved ${payload.name}`);
             await syncAll();
           } catch (err) {
-            toast(err.message, true);
+            if (!handleAdminAuthError(err, () => openProductModal(existing))) {
+              toast(err.message, true);
+            }
           }
         },
       }),
     ]
   );
+  f.name.focus();
 }
 
 function renderSettingsForm() {
@@ -1468,8 +1943,9 @@ function bindEvents() {
   }
   $("btn-send-packing").addEventListener("click", () => submitDraftOrder(null));
   $("btn-pay-send").addEventListener("click", () => openPaymentModal({ mode: "draft" }));
+  if ($("btn-admin-auth")) $("btn-admin-auth").addEventListener("click", openAdminAccountMenu);
   $("btn-lan-pin").addEventListener("click", openLanPinModal);
-  $("btn-add-product").addEventListener("click", () => openProductModal(null));
+  $("btn-add-product").addEventListener("click", () => requireAdminAction(() => openProductModal(null)));
   $("btn-load-report").addEventListener("click", loadDailyReport);
   $("btn-download-backup").addEventListener("click", async () => {
     try {
@@ -1497,7 +1973,9 @@ function bindEvents() {
       toast(`Imported/updated ${res.imported} products from CSV`);
       await syncAll();
     } catch (err) {
-      toast(`CSV import failed: ${err.message}`, true);
+      if (!handleAdminAuthError(err)) {
+        toast(`CSV import failed: ${err.message}`, true);
+      }
     } finally {
       e.target.value = "";
     }

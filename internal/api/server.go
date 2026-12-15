@@ -20,23 +20,27 @@ import (
 
 // Server wires HTTP routes, security headers, SSE streaming, and embedded UI assets.
 type Server struct {
-	cfg             config.Config
-	store           *store.Store
-	broker          *events.Broker
-	uiFS            fs.FS
-	mux             *http.ServeMux
-	preorderLimiter *ipRateLimiter
+	cfg               config.Config
+	store             *store.Store
+	broker            *events.Broker
+	uiFS              fs.FS
+	mux               *http.ServeMux
+	preorderLimiter   *ipRateLimiter
+	adminLoginLimiter *ipRateLimiter
+	adminSessions     *adminSessionManager
 }
 
 // NewServer builds the complete HTTP handler for local and optional LAN POS stations.
 func NewServer(cfg config.Config, st *store.Store, broker *events.Broker, uiFS fs.FS) *Server {
 	s := &Server{
-		cfg:             cfg,
-		store:           st,
-		broker:          broker,
-		uiFS:            uiFS,
-		mux:             http.NewServeMux(),
-		preorderLimiter: newIPRateLimiter(10, time.Minute),
+		cfg:               cfg,
+		store:             st,
+		broker:            broker,
+		uiFS:              uiFS,
+		mux:               http.NewServeMux(),
+		preorderLimiter:   newIPRateLimiter(10, time.Minute),
+		adminLoginLimiter: newIPRateLimiter(10, time.Minute),
+		adminSessions:     newAdminSessionManager(adminSessionTTL),
 	}
 	s.registerRoutes()
 	return s
@@ -100,9 +104,15 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/settings", s.handleGetSettings)
 	s.mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
 
+	s.mux.HandleFunc("GET /api/v1/admin/status", s.handleAdminStatus)
+	s.mux.HandleFunc("POST /api/v1/admin/login", s.handleAdminLogin)
+	s.mux.HandleFunc("POST /api/v1/admin/logout", s.handleAdminLogout)
+	s.mux.HandleFunc("POST /api/v1/admin/password", s.handleAdminChangePassword)
+
 	s.mux.HandleFunc("GET /api/v1/products", s.handleListProducts)
 	s.mux.HandleFunc("POST /api/v1/products", s.handleCreateProduct)
 	s.mux.HandleFunc("PUT /api/v1/products/{id}", s.handleUpdateProduct)
+	s.mux.HandleFunc("DELETE /api/v1/products/{id}", s.handleDeleteProduct)
 
 	s.mux.HandleFunc("GET /api/v1/orders", s.handleListOrders)
 	s.mux.HandleFunc("POST /api/v1/orders", s.handleCreateOrder)
@@ -196,6 +206,8 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 
 func writeDomainError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, domain.ErrUnauthorized):
+		writeError(w, http.StatusUnauthorized, err.Error())
 	case errors.Is(err, domain.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, domain.ErrForbiddenToken):

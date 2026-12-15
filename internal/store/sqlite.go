@@ -81,6 +81,10 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := s.ensureDefaultAdminAccount(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 
 	return s, nil
 }

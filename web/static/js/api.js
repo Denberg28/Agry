@@ -1,6 +1,7 @@
 // API — Local / LAN HTTP client & resilient SSE live-sync connector
 
 const PIN_STORAGE_KEY = "agry_lan_pin";
+const ADMIN_TOKEN_STORAGE_KEY = "agry_admin_token";
 
 export function getStoredPin() {
   return sessionStorage.getItem(PIN_STORAGE_KEY) || "";
@@ -9,6 +10,15 @@ export function getStoredPin() {
 export function setStoredPin(pin) {
   if (pin) sessionStorage.setItem(PIN_STORAGE_KEY, pin);
   else sessionStorage.removeItem(PIN_STORAGE_KEY);
+}
+
+export function getAdminToken() {
+  return sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) || "";
+}
+
+export function setAdminToken(token) {
+  if (token) sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
+  else sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
 }
 
 export function makeIdempotencyKey() {
@@ -23,6 +33,10 @@ async function request(path, options = {}) {
   const pin = getStoredPin();
   if (pin) {
     headers.set("X-Agry-Pin", pin);
+  }
+  const adminToken = getAdminToken();
+  if (adminToken) {
+    headers.set("X-Agry-Admin-Token", adminToken);
   }
   if (options.body && typeof options.body === "object" && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -52,10 +66,18 @@ export const api = {
   getSettings: () => request("/api/v1/settings"),
   updateSettings: (payload) => request("/api/v1/settings", { method: "PUT", body: payload }),
 
+  adminStatus: () => request("/api/v1/admin/status"),
+  adminLogin: (username, password) =>
+    request("/api/v1/admin/login", { method: "POST", body: { username, password } }),
+  adminLogout: () => request("/api/v1/admin/logout", { method: "POST" }),
+  changeAdminPassword: (current_password, new_password) =>
+    request("/api/v1/admin/password", { method: "POST", body: { current_password, new_password } }),
+
   listProducts: (includeInactive = false) =>
     request(`/api/v1/products?include_inactive=${includeInactive ? "1" : "0"}`),
   createProduct: (payload) => request("/api/v1/products", { method: "POST", body: payload }),
   updateProduct: (id, payload) => request(`/api/v1/products/${id}`, { method: "PUT", body: payload }),
+  deleteProduct: (id) => request(`/api/v1/products/${id}`, { method: "DELETE" }),
 
   listOrders: (params = {}) => {
     const qs = new URLSearchParams();
