@@ -6,12 +6,18 @@ package domain
 type OrderStatus string
 
 const (
+	StatusPreorder  OrderStatus = "PREORDER"
 	StatusQueued    OrderStatus = "QUEUED"
 	StatusPacking   OrderStatus = "PACKING"
 	StatusReady     OrderStatus = "READY"
 	StatusCompleted OrderStatus = "COMPLETED"
 	StatusCancelled OrderStatus = "CANCELLED"
 	StatusVoided    OrderStatus = "VOIDED"
+)
+
+const (
+	SourceOnsite   = "ONSITE"
+	SourcePreorder = "PREORDER"
 )
 
 // Domain — Payment states and methods
@@ -75,6 +81,12 @@ type Order struct {
 	QueueNumber         string        `json:"queue_number"`
 	BusinessDate        string        `json:"business_date"`
 	ClientRequestID     string        `json:"client_request_id,omitempty"`
+	Source              string        `json:"source"`
+	CustomerName        string        `json:"customer_name,omitempty"`
+	CustomerPhone       string        `json:"customer_phone,omitempty"`
+	PickupSlot          string        `json:"pickup_slot,omitempty"`
+	ClaimCode           string        `json:"claim_code,omitempty"`
+	TrackerToken        string        `json:"-"`
 	Lane                string        `json:"lane"`
 	VehicleTag          string        `json:"vehicle_tag"`
 	Notes               string        `json:"notes"`
@@ -101,17 +113,19 @@ type Order struct {
 	Items               []OrderItem   `json:"items"`
 }
 
-// Settings stores operator-editable store details, tax rate, and drive-thru SLA targets.
+// Settings stores operator-editable store details, tax rate, preorder slots, and SLA targets.
 type Settings struct {
-	StoreName      string   `json:"store_name"`
-	StoreAddress   string   `json:"store_address"`
-	CurrencyCode   string   `json:"currency_code"`
-	CurrencySymbol string   `json:"currency_symbol"`
-	TaxRateBps     int64    `json:"tax_rate_bps"`
-	SLAWarnSec     int64    `json:"sla_warn_sec"`
-	SLACritSec     int64    `json:"sla_crit_sec"`
-	ReceiptFooter  string   `json:"receipt_footer"`
-	Lanes          []string `json:"lanes"`
+	StoreName        string   `json:"store_name"`
+	StoreAddress     string   `json:"store_address"`
+	CurrencyCode     string   `json:"currency_code"`
+	CurrencySymbol   string   `json:"currency_symbol"`
+	TaxRateBps       int64    `json:"tax_rate_bps"`
+	SLAWarnSec       int64    `json:"sla_warn_sec"`
+	SLACritSec       int64    `json:"sla_crit_sec"`
+	ReceiptFooter    string   `json:"receipt_footer"`
+	Lanes            []string `json:"lanes"`
+	PreordersEnabled bool     `json:"preorders_enabled"`
+	PickupSlots      []string `json:"pickup_slots"`
 }
 
 // AuditEvent records an immutable trail entry for every order mutation.
@@ -124,7 +138,7 @@ type AuditEvent struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// CreateOrderInput carries validated fields to open a new drive-thru ticket.
+// CreateOrderInput carries validated fields to open a new onsite drive-thru ticket.
 type CreateOrderInput struct {
 	ClientRequestID     string                `json:"client_request_id"`
 	Lane                string                `json:"lane"`
@@ -139,6 +153,40 @@ type CreateOrderInput struct {
 	AmountTenderedCents int64                 `json:"amount_tendered_cents"`
 	Actor               string                `json:"actor"`
 	Items               []CreateOrderItemSpec `json:"items"`
+}
+
+// CreatePreorderInput carries validated fields submitted from an Android customer phone.
+type CreatePreorderInput struct {
+	ClientRequestID  string                `json:"client_request_id"`
+	CustomerName     string                `json:"customer_name"`
+	CustomerPhone    string                `json:"customer_phone"`
+	VehicleTag       string                `json:"vehicle_tag"`
+	PickupSlot       string                `json:"pickup_slot"`
+	PaymentPreferred string                `json:"payment_preferred"`
+	Notes            string                `json:"notes"`
+	Items            []CreateOrderItemSpec `json:"items"`
+}
+
+// PreorderTrackView is the privacy-scoped live status view returned to an Android customer.
+type PreorderTrackView struct {
+	ID            int64         `json:"id"`
+	QueueNumber   string        `json:"queue_number"`
+	ClaimCode     string        `json:"claim_code"`
+	TrackerToken  string        `json:"tracker_token,omitempty"`
+	CustomerName  string        `json:"customer_name"`
+	VehicleTag    string        `json:"vehicle_tag"`
+	PickupSlot    string        `json:"pickup_slot"`
+	Status        OrderStatus   `json:"status"`
+	PaymentStatus PaymentStatus `json:"payment_status"`
+	PaymentMethod string        `json:"payment_method"`
+	SubtotalCents int64         `json:"subtotal_cents"`
+	DiscountCents int64         `json:"discount_cents"`
+	TaxCents      int64         `json:"tax_cents"`
+	TotalCents    int64         `json:"total_cents"`
+	VoidReason    string        `json:"void_reason,omitempty"`
+	CreatedAt     string        `json:"created_at"`
+	UpdatedAt     string        `json:"updated_at"`
+	Items         []OrderItem   `json:"items"`
 }
 
 // CreateOrderItemSpec identifies one catalog item and its initial ordered qty/weight.
@@ -187,14 +235,16 @@ type ProductSalesStat struct {
 // DefaultSettings returns the authoritative initial settings for a new installation.
 func DefaultSettings() Settings {
 	return Settings{
-		StoreName:      "Agry Drive-Thru Market",
-		StoreAddress:   "Local Farm-to-Car Agri Hub",
-		CurrencyCode:   "PHP",
-		CurrencySymbol: "₱",
-		TaxRateBps:     0,
-		SLAWarnSec:     180,
-		SLACritSec:     360,
-		ReceiptFooter:  "Fresh harvest, fair price. Thank you for driving through!",
-		Lanes:          []string{"Lane 1", "Lane 2", "Walk-up"},
+		StoreName:        "Agry Drive-Thru Market",
+		StoreAddress:     "Local Farm-to-Car Agri Hub",
+		CurrencyCode:     "PHP",
+		CurrencySymbol:   "₱",
+		TaxRateBps:       0,
+		SLAWarnSec:       180,
+		SLACritSec:       360,
+		ReceiptFooter:    "Fresh harvest, fair price. Thank you for driving through!",
+		Lanes:            []string{"Lane 1", "Lane 2", "Walk-up"},
+		PreordersEnabled: true,
+		PickupSlots:      []string{"ASAP", "In 15 mins", "In 30 mins", "In 1 hour", "Today Afternoon"},
 	}
 }

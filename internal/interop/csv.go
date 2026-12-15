@@ -144,6 +144,10 @@ func WriteOrdersCSV(w io.Writer, orders []domain.Order) error {
 	header := []string{
 		"order_id",
 		"queue_number",
+		"source",
+		"claim_code",
+		"customer_name",
+		"pickup_slot",
 		"business_date",
 		"created_at",
 		"completed_at",
@@ -174,6 +178,10 @@ func WriteOrdersCSV(w io.Writer, orders []domain.Order) error {
 		row := []string{
 			strconv.FormatInt(o.ID, 10),
 			o.QueueNumber,
+			safeCSVText(o.Source),
+			safeCSVText(o.ClaimCode),
+			safeCSVText(o.CustomerName),
+			safeCSVText(o.PickupSlot),
 			o.BusinessDate,
 			o.CreatedAt,
 			o.CompletedAt,

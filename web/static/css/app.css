@@ -934,6 +934,48 @@ kbd {
   color: var(--ui-danger);
 }
 
+.badge-preorder {
+  background: var(--green-900);
+  color: var(--green-300);
+}
+
+.preorder-qr-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.preorder-qr-wrap {
+  padding: 6px;
+  background: #ffffff;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--radius-md);
+  flex-shrink: 0;
+}
+
+.preorder-qr-img {
+  display: block;
+  width: 124px;
+  height: 124px;
+}
+
+.preorder-qr-info {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.preorder-url-code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--ui-surface-subtle);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-ink);
+  word-break: break-all;
+}
+
 .timer-badge {
   padding: 2px 7px;
   border-radius: var(--radius-sm);

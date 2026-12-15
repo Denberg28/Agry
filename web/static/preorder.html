@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#062115" />
+  <meta name="description" content="Agry Android mobile drive-thru agricultural preorder storefront." />
+  <title>Agry — Mobile Drive-Thru Preorder</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/preorder.css" />
+</head>
+<body>
+  <header class="m-header">
+    <div class="m-brand">
+      <div class="m-mark" aria-hidden="true">A</div>
+      <div style="min-width: 0;">
+        <h1 id="m-store-name" class="m-store-name">Agry Market</h1>
+        <div id="m-store-sub" class="m-store-sub">Drive-Thru Preorder</div>
+      </div>
+    </div>
+    <button id="btn-view-tracker" class="m-pill-btn hidden" type="button">Track Order</button>
+  </header>
+
+  <main class="m-container">
+    <!-- Storefront Browse View -->
+    <section id="m-view-shop">
+      <div id="m-closed-banner" class="m-banner closed hidden">
+        <span>Mobile preorders are currently paused. Please order at the drive-thru booth.</span>
+      </div>
+
+      <div id="m-reorder-banner" class="m-banner hidden">
+        <span id="m-reorder-label">Welcome back! Reorder your last basket?</span>
+        <button id="btn-reorder-last" class="m-btn m-btn-primary" type="button" style="min-height: 32px; padding: 4px 10px; font-size: 12px;">Reorder</button>
+      </div>
+
+      <input id="m-search" class="m-search" type="search" placeholder="Search fresh vegetables, rice, eggs, bundles..." autocomplete="off" />
+      <div id="m-cats" class="m-cats" role="tablist" aria-label="Produce Categories"></div>
+      <div id="m-product-list" class="m-product-list"></div>
+    </section>
+
+    <!-- Checkout Review View -->
+    <section id="m-view-checkout" class="hidden">
+      <div class="m-section-card">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <h2 style="margin: 0; font-size: 17px;">Review Drive-Thru Preorder</h2>
+          <button id="btn-back-shop" class="m-btn" type="button" style="min-height: 32px; padding: 4px 10px; font-size: 12px;">Edit Basket</button>
+        </div>
+
+        <ul id="m-checkout-items" class="m-line-list"></ul>
+        <div style="display: flex; justify-content: space-between; font-size: 18px; font-weight: 800; padding-top: 6px;">
+          <span>Estimated Total</span>
+          <span id="m-checkout-total" class="money">₱0.00</span>
+        </div>
+        <div style="font-size: 12px; color: var(--ui-ink-muted);">
+          Weighted produce is weighed at the packing bay; final exact total updates automatically on your live tracker.
+        </div>
+
+        <div class="m-field">
+          <label for="m-cust-name">Your Name *</label>
+          <input id="m-cust-name" class="m-input" type="text" maxlength="80" placeholder="e.g. Juan Dela Cruz" required />
+        </div>
+        <div class="m-field">
+          <label for="m-cust-phone">Mobile Number (optional)</label>
+          <input id="m-cust-phone" class="m-input" type="tel" maxlength="32" placeholder="09XX-XXX-XXXX" />
+        </div>
+        <div class="m-field">
+          <label for="m-cust-vehicle">Vehicle Description / Plate *</label>
+          <input id="m-cust-vehicle" class="m-input" type="text" maxlength="80" placeholder="e.g. White Pickup • ABC-123" />
+        </div>
+        <div class="m-field">
+          <label>Preferred Pickup Window</label>
+          <div id="m-pickup-slots" class="m-slots"></div>
+        </div>
+        <div class="m-field">
+          <label for="m-pay-pref">Pay at Drive-Thru Window Via</label>
+          <select id="m-pay-pref" class="m-input">
+            <option value="CASH">Cash at Pickup Window</option>
+            <option value="EWALLET">GCash / Maya at Pickup Window</option>
+            <option value="CARD">Card at Pickup Window</option>
+            <option value="VOUCHER">Agri Voucher</option>
+          </select>
+        </div>
+        <div class="m-field">
+          <label for="m-cust-notes">Packing Notes (optional)</label>
+          <input id="m-cust-notes" class="m-input" type="text" maxlength="250" placeholder="e.g. firm tomatoes, separate bags" />
+        </div>
+
+        <button id="btn-submit-preorder" class="m-btn m-btn-primary" type="button" style="width: 100%; min-height: 46px; font-size: 15px;">
+          Place Drive-Thru Preorder
+        </button>
+      </div>
+    </section>
+
+    <!-- Live Order Tracker View -->
+    <section id="m-view-tracker" class="hidden">
+      <div class="m-section-card">
+        <div class="m-claim-hero">
+          <div class="m-claim-label">Show This Code at Drive-Thru Window</div>
+          <div id="t-claim-code" class="m-claim-code num">AG-0000</div>
+          <div id="t-queue-sub" style="font-size: 13px; opacity: 0.9;">Queue A-001 • Pickup: ASAP</div>
+        </div>
+
+        <div id="t-status-banner" class="m-banner"></div>
+
+        <div class="m-steps" aria-label="Order Progress">
+          <div id="step-preorder" class="m-step">1. Sent</div>
+          <div id="step-queued" class="m-step">2. Accepted</div>
+          <div id="step-packing" class="m-step">3. Weighing</div>
+          <div id="step-ready" class="m-step">4. Ready!</div>
+        </div>
+
+        <ul id="t-items" class="m-line-list"></ul>
+
+        <div style="display: flex; justify-content: space-between; font-size: 18px; font-weight: 800; padding-top: 6px;">
+          <span id="t-total-label">Total Due at Window</span>
+          <span id="t-total" class="money">₱0.00</span>
+        </div>
+
+        <div style="display: flex; gap: 8px;">
+          <button id="btn-refresh-tracker" class="m-btn m-btn-soft" type="button" style="flex: 1;">Refresh Status</button>
+          <button id="btn-new-preorder" class="m-btn" type="button" style="flex: 1;">New Preorder</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Sticky Bottom Basket Bar -->
+  <div id="m-basket-bar" class="m-basket-bar hidden">
+    <div class="m-basket-inner">
+      <div>
+        <div id="m-basket-count" style="font-size: 12px; color: var(--green-300); font-weight: 700;">0 items</div>
+        <div id="m-basket-total" class="money" style="font-size: 17px; font-weight: 800;">₱0.00</div>
+      </div>
+      <button id="btn-open-checkout" class="m-basket-cta" type="button">Review Preorder →</button>
+    </div>
+  </div>
+
+  <div id="m-toast-area"></div>
+  <script type="module" src="/js/preorder.js"></script>
+</body>
+</html>

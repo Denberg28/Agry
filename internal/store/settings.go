@@ -61,6 +61,15 @@ func (s *Store) GetSettings(ctx context.Context) (domain.Settings, error) {
 			if err := json.Unmarshal([]byte(v), &lanes); err == nil && len(lanes) > 0 {
 				cfg.Lanes = lanes
 			}
+		case "preorders_enabled":
+			if parsed, err := strconv.ParseBool(v); err == nil {
+				cfg.PreordersEnabled = parsed
+			}
+		case "pickup_slots":
+			var slots []string
+			if err := json.Unmarshal([]byte(v), &slots); err == nil && len(slots) > 0 {
+				cfg.PickupSlots = slots
+			}
 		}
 	}
 	return cfg, rows.Err()
@@ -104,21 +113,38 @@ func (s *Store) UpdateSettings(ctx context.Context, in domain.Settings) (domain.
 	}
 	in.Lanes = cleanedLanes
 
+	cleanedSlots := make([]string, 0, len(in.PickupSlots))
+	for _, slot := range in.PickupSlots {
+		if sl := strings.TrimSpace(slot); sl != "" {
+			cleanedSlots = append(cleanedSlots, sl)
+		}
+	}
+	if len(cleanedSlots) == 0 {
+		cleanedSlots = domain.DefaultSettings().PickupSlots
+	}
+	in.PickupSlots = cleanedSlots
+
 	lanesJSON, err := json.Marshal(in.Lanes)
+	if err != nil {
+		return in, err
+	}
+	slotsJSON, err := json.Marshal(in.PickupSlots)
 	if err != nil {
 		return in, err
 	}
 
 	pairs := map[string]string{
-		"store_name":      in.StoreName,
-		"store_address":   in.StoreAddress,
-		"currency_code":   in.CurrencyCode,
-		"currency_symbol": in.CurrencySymbol,
-		"tax_rate_bps":    strconv.FormatInt(in.TaxRateBps, 10),
-		"sla_warn_sec":    strconv.FormatInt(in.SLAWarnSec, 10),
-		"sla_crit_sec":    strconv.FormatInt(in.SLACritSec, 10),
-		"receipt_footer":  in.ReceiptFooter,
-		"lanes":           string(lanesJSON),
+		"store_name":        in.StoreName,
+		"store_address":     in.StoreAddress,
+		"currency_code":     in.CurrencyCode,
+		"currency_symbol":   in.CurrencySymbol,
+		"tax_rate_bps":      strconv.FormatInt(in.TaxRateBps, 10),
+		"sla_warn_sec":      strconv.FormatInt(in.SLAWarnSec, 10),
+		"sla_crit_sec":      strconv.FormatInt(in.SLACritSec, 10),
+		"receipt_footer":    in.ReceiptFooter,
+		"lanes":             string(lanesJSON),
+		"preorders_enabled": strconv.FormatBool(in.PreordersEnabled),
+		"pickup_slots":      string(slotsJSON),
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)

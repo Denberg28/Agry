@@ -119,7 +119,7 @@ export function connectEvents({ onEvent, onStatus }) {
       retryDelay = 1000;
       onStatus(true);
     });
-    for (const evtName of ["order.created", "order.updated", "product.updated", "settings.updated"]) {
+    for (const evtName of ["order.created", "order.updated", "preorder.created", "product.updated", "settings.updated"]) {
       source.addEventListener(evtName, (e) => {
         onStatus(true);
         let parsed = {};

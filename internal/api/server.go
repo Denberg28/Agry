@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Denberg28/Agry/internal/config"
 	"github.com/Denberg28/Agry/internal/domain"
@@ -19,28 +20,30 @@ import (
 
 // Server wires HTTP routes, security headers, SSE streaming, and embedded UI assets.
 type Server struct {
-	cfg    config.Config
-	store  *store.Store
-	broker *events.Broker
-	uiFS   fs.FS
-	mux    *http.ServeMux
+	cfg             config.Config
+	store           *store.Store
+	broker          *events.Broker
+	uiFS            fs.FS
+	mux             *http.ServeMux
+	preorderLimiter *ipRateLimiter
 }
 
 // NewServer builds the complete HTTP handler for local and optional LAN POS stations.
 func NewServer(cfg config.Config, st *store.Store, broker *events.Broker, uiFS fs.FS) *Server {
 	s := &Server{
-		cfg:    cfg,
-		store:  st,
-		broker: broker,
-		uiFS:   uiFS,
-		mux:    http.NewServeMux(),
+		cfg:             cfg,
+		store:           st,
+		broker:          broker,
+		uiFS:            uiFS,
+		mux:             http.NewServeMux(),
+		preorderLimiter: newIPRateLimiter(10, time.Minute),
 	}
 	s.registerRoutes()
 	return s
 }
 
 // ServeHTTP applies offline-safe security headers, cross-origin CSRF protection,
-// and optional LAN PIN enforcement on mutations and raw database backups.
+// and optional LAN PIN enforcement on staff mutations and raw database backups.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// API — Security headers
 	// Strict offline Content-Security-Policy guarantees no accidental external scripts/fonts.
@@ -66,7 +69,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// API — Optional LAN PIN protection
-	// Protects all API mutations and raw SQLite backup downloads when AGRY_LAN_PIN is set.
+	// Protects all staff API mutations and raw SQLite backup downloads when AGRY_LAN_PIN is set.
+	// Public Android customer preorder submission is separately rate-limited and toggleable.
 	if s.cfg.LANPin != "" && requiresLANPin(r) {
 		pin := strings.TrimSpace(r.Header.Get("X-Agry-Pin"))
 		if subtle.ConstantTimeCompare([]byte(pin), []byte(s.cfg.LANPin)) != 1 {
@@ -82,11 +86,14 @@ func requiresLANPin(r *http.Request) bool {
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		return false
 	}
+	if r.URL.Path == "/api/v1/preorder/orders" && r.Method == http.MethodPost {
+		return false
+	}
 	return isMutatingMethod(r.Method) || r.URL.Path == "/api/v1/interop/backup.db"
 }
 
 func (s *Server) registerRoutes() {
-	// API — Versioned /api/v1 endpoints
+	// API — Versioned /api/v1 staff & display endpoints
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/events", s.handleSSE)
 
@@ -109,13 +116,19 @@ func (s *Server) registerRoutes() {
 
 	s.mux.HandleFunc("GET /api/v1/reports/daily", s.handleDailyReport)
 
-	// API — Inter-system CSV/backup endpoints
+	// API — Public Android Customer Preorder endpoints (least-privilege)
+	s.mux.HandleFunc("GET /api/v1/preorder/catalog", s.handlePreorderCatalog)
+	s.mux.HandleFunc("POST /api/v1/preorder/orders", s.handleCreatePreorder)
+	s.mux.HandleFunc("GET /api/v1/preorder/orders/{id}", s.handleTrackPreorder)
+
+	// API — Inter-system CSV/backup/QR endpoints
 	s.mux.HandleFunc("GET /api/v1/interop/catalog.csv", s.handleExportCatalogCSV)
 	s.mux.HandleFunc("POST /api/v1/interop/catalog.csv", s.handleImportCatalogCSV)
 	s.mux.HandleFunc("GET /api/v1/interop/orders.csv", s.handleExportOrdersCSV)
 	s.mux.HandleFunc("GET /api/v1/interop/backup.db", s.handleDownloadBackup)
+	s.mux.HandleFunc("GET /api/v1/interop/preorder-qr.svg", s.handlePreorderQR)
 
-	// Static offline Web UI routes
+	// Static offline Web UI & Android PWA routes
 	s.mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/svg+xml")
 		w.Header().Set("Cache-Control", "public, max-age=86400")
@@ -126,6 +139,12 @@ func (s *Server) registerRoutes() {
 		fileServer := http.FileServer(http.FS(s.uiFS))
 		s.mux.HandleFunc("GET /customer", func(w http.ResponseWriter, r *http.Request) {
 			s.serveStaticFile(w, r, "customer.html", "text/html; charset=utf-8")
+		})
+		s.mux.HandleFunc("GET /preorder", func(w http.ResponseWriter, r *http.Request) {
+			s.serveStaticFile(w, r, "preorder.html", "text/html; charset=utf-8")
+		})
+		s.mux.HandleFunc("GET /manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
+			s.serveStaticFile(w, r, "manifest.webmanifest", "application/manifest+json; charset=utf-8")
 		})
 		s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/" || r.URL.Path == "/index.html" {
@@ -179,9 +198,13 @@ func writeDomainError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, domain.ErrConflict):
-		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, domain.ErrDuplicateSKU):
+	case errors.Is(err, domain.ErrForbiddenToken):
+		writeError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, domain.ErrPreordersDisabled):
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+	case errors.Is(err, domain.ErrConflict),
+		errors.Is(err, domain.ErrDuplicateSKU),
+		errors.Is(err, domain.ErrOutOfStock):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrInvalidInput),
 		errors.Is(err, domain.ErrInvalidTransition),

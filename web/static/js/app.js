@@ -109,11 +109,12 @@ function closeModal() {
 async function syncAll() {
   try {
     const today = todayLocalISO();
-    const [health, settings, prodRes, activeRes, todayRes] = await Promise.all([
+    const [health, settings, prodRes, activeRes, preorderRes, todayRes] = await Promise.all([
       api.health(),
       api.getSettings(),
       api.listProducts(true),
       api.listOrders({ active: true }),
+      api.listOrders({ status: "PREORDER", limit: 100 }),
       api.listOrders({ date: today, limit: 100 }),
     ]);
 
@@ -122,6 +123,7 @@ async function syncAll() {
     state.allProducts = prodRes.products || [];
     state.products = state.allProducts.filter((p) => p.active);
     state.activeOrders = activeRes.orders || [];
+    state.pendingPreorders = preorderRes.orders || [];
     state.todayOrders = todayRes.orders || [];
 
     if (!state.settings.lanes.includes(state.draft.lane) && state.settings.lanes.length > 0) {
@@ -139,13 +141,15 @@ function renderHeaderAndBadges() {
   $("brand-store-name").textContent = state.settings.store_name || "Agry POS";
   $("brand-store-sub").textContent = state.settings.store_address || "Drive-Thru Agricultural Market";
 
+  const preorderCount = (state.pendingPreorders || []).length;
   const packingCount = state.activeOrders.filter((o) => o.status === "QUEUED" || o.status === "PACKING").length;
   const readyCount = state.activeOrders.filter((o) => o.status === "READY").length;
+  if ($("badge-preorders")) $("badge-preorders").textContent = String(preorderCount);
   $("badge-packing").textContent = String(packingCount);
   $("badge-window").textContent = String(readyCount);
 
   if ($("sidebar-active-meta")) {
-    $("sidebar-active-meta").textContent = `${state.activeOrders.length} active`;
+    $("sidebar-active-meta").textContent = `${state.activeOrders.length + preorderCount} active`;
   }
   if ($("sidebar-catalog-meta")) {
     $("sidebar-catalog-meta").textContent = `${state.products.length} items`;
@@ -169,6 +173,7 @@ function renderHeaderAndBadges() {
 
 const VIEW_LABELS = {
   pos: "Order POS",
+  preorders: "Android Customer Preorders",
   packing: "Packing & Weighing Queue",
   window: "Pickup & Cashier Window",
   catalog: "Catalog, Z-Report & Tools",
@@ -182,7 +187,7 @@ function switchView(view) {
   for (const btn of document.querySelectorAll(".nav-tab")) {
     btn.classList.toggle("active", btn.dataset.view === view);
   }
-  for (const id of ["pos", "packing", "window", "catalog"]) {
+  for (const id of ["pos", "preorders", "packing", "window", "catalog"]) {
     $(`view-${id}`).classList.toggle("hidden", id !== view);
   }
   renderCurrentView();
@@ -197,6 +202,8 @@ function renderCurrentView() {
     renderProductGrid();
     renderLaneStrip();
     renderTicket();
+  } else if (state.view === "preorders") {
+    renderPreordersView();
   } else if (state.view === "packing") {
     renderPackingBoard();
   } else if (state.view === "window") {
@@ -205,6 +212,87 @@ function renderCurrentView() {
     renderCatalogTable();
     renderSettingsForm();
   }
+}
+
+function renderPreordersView() {
+  const sym = state.settings.currency_symbol;
+  const preorderURL = (state.health && state.health.preorder_url) || `${window.location.origin}/preorder`;
+  $("preorder-url-text").textContent = preorderURL;
+  $("preorder-qr-img").src = `/api/v1/interop/preorder-qr.svg?url=${encodeURIComponent(preorderURL)}`;
+
+  const badge = $("preorder-mode-badge");
+  if (state.settings.preorders_enabled) {
+    badge.className = "badge badge-paid";
+    badge.textContent = "Accepting Preorders";
+  } else {
+    badge.className = "badge badge-void";
+    badge.textContent = "Preorders Paused";
+  }
+
+  const hint = $("preorder-lan-hint");
+  if (state.health && !state.health.lan_exposed) {
+    hint.textContent = "Tip: Start Agry with launch-agry-lan.bat (--listen 0.0.0.0:8787) so Android phones on your hub Wi-Fi can scan and connect.";
+  } else if (state.health && state.health.lan_ips && state.health.lan_ips.length > 1) {
+    hint.textContent = `Detected hub IPs: ${state.health.lan_ips.join(", ")}`;
+  } else {
+    hint.textContent = "Connected to LAN — Android phones on the same Wi-Fi can scan the QR code directly.";
+  }
+
+  const grid = $("preorder-grid");
+  const pending = state.pendingPreorders || [];
+  if (!pending.length) {
+    grid.replaceChildren(
+      el("div", { class: "card", text: "No pending Android customer preorders. New mobile orders will appear here live." })
+    );
+    return;
+  }
+
+  grid.replaceChildren(
+    ...pending.map((ord) =>
+      el("article", { class: "order-card", "data-preorder-id": ord.id }, [
+        el("div", { class: "order-card-head" }, [
+          el("div", {}, [
+            el("div", { class: "queue-code num", text: `${ord.claim_code || ord.queue_number} • ${ord.queue_number}` }),
+            el("div", { class: "pill-row", style: "margin-top: 4px;" }, [
+              el("span", { class: "badge badge-preorder", text: "ANDROID PREORDER" }),
+              el("span", { class: "badge badge-lane", text: `Pickup: ${ord.pickup_slot || "ASAP"}` }),
+              el("span", { class: "badge badge-unpaid", text: `Pay at Window (${ord.payment_method || "CASH"})` }),
+            ]),
+          ]),
+          el("div", { class: "money", style: "font-size: 1.2rem; font-weight: 800;", text: formatMoney(ord.total_cents, sym) }),
+        ]),
+        el("div", {
+          class: "order-vehicle",
+          text: [ord.customer_name, ord.customer_phone, ord.vehicle_tag].filter(Boolean).join(" • "),
+        }),
+        ord.notes ? el("div", { class: "order-note", text: `Note: ${ord.notes}` }) : null,
+        el(
+          "ul",
+          { class: "order-item-list" },
+          (ord.items || []).map((it) =>
+            el("li", {}, [
+              el("span", { text: `${formatMilli(it.qty_milli)} ${it.unit} ${it.product_name}` }),
+              el("span", { class: "money", text: formatMoney(it.line_total_cents, sym) }),
+            ])
+          )
+        ),
+        el("div", { class: "order-card-actions" }, [
+          el("button", {
+            class: "btn btn-primary",
+            type: "button",
+            text: "Accept to Packing",
+            onClick: () => transitionOrder(ord, "QUEUED"),
+          }),
+          el("button", {
+            class: "btn btn-sm btn-danger",
+            type: "button",
+            text: "Decline",
+            onClick: () => openReasonModal(ord, "cancel"),
+          }),
+        ]),
+      ])
+    )
+  );
 }
 
 // ==========================================================================
@@ -635,6 +723,7 @@ function renderKDSColumn(container, orders, stage) {
           el("div", {}, [
             el("div", { class: "queue-code num", text: ord.queue_number }),
             el("div", { class: "pill-row", style: "margin-top: 4px;" }, [
+              ord.source === "PREORDER" ? el("span", { class: "badge badge-preorder", text: `PREORDER • ${ord.claim_code || ""}` }) : null,
               el("span", { class: "badge badge-lane", text: ord.lane }),
               el("span", {
                 class: `badge ${ord.payment_status === "PAID" ? "badge-paid" : "badge-unpaid"}`,
@@ -644,7 +733,9 @@ function renderKDSColumn(container, orders, stage) {
           ]),
           el("span", { class: `timer-badge timer ${timerClass}`, "data-created": ord.created_at, text: formatDuration(secs) }),
         ]),
-        ord.vehicle_tag ? el("div", { class: "order-vehicle", text: ord.vehicle_tag }) : null,
+        (ord.customer_name || ord.vehicle_tag)
+          ? el("div", { class: "order-vehicle", text: [ord.customer_name, ord.vehicle_tag].filter(Boolean).join(" • ") })
+          : null,
         ord.notes ? el("div", { class: "order-note", text: `Note: ${ord.notes}` }) : null,
         el("ul", { class: "order-item-list" }, itemRows),
         el("div", { class: "order-card-actions" }, actionBtns),
@@ -658,7 +749,7 @@ async function transitionOrder(ord, status, reason = "") {
     await api.transitionOrder(ord.id, {
       status,
       expected_version: ord.version,
-      actor: state.view === "packing" ? "packing-bay" : "pickup-window",
+      actor: state.view === "packing" ? "packing-bay" : state.view === "preorders" ? "preorder-desk" : "pickup-window",
       reason,
     });
     toast(`${ord.queue_number} -> ${status}`);
@@ -767,6 +858,7 @@ function renderPickupWindow() {
             el("div", {}, [
               el("div", { class: "queue-code num", text: `${ord.queue_number} — ${ord.status}` }),
               el("div", { class: "pill-row", style: "margin-top: 4px;" }, [
+                ord.source === "PREORDER" ? el("span", { class: "badge badge-preorder", text: `CLAIM ${ord.claim_code || ""}` }) : null,
                 el("span", { class: "badge badge-lane", text: ord.lane }),
                 el("span", {
                   class: `badge ${ord.payment_status === "PAID" ? "badge-paid" : "badge-unpaid"}`,
@@ -776,7 +868,9 @@ function renderPickupWindow() {
             ]),
             el("div", { class: "money", style: "font-size: 1.25rem; font-weight: 800;", text: formatMoney(ord.total_cents, sym) }),
           ]),
-          ord.vehicle_tag ? el("div", { class: "order-vehicle", text: ord.vehicle_tag }) : null,
+          (ord.customer_name || ord.vehicle_tag)
+            ? el("div", { class: "order-vehicle", text: [ord.customer_name, ord.vehicle_tag].filter(Boolean).join(" • ") })
+            : null,
           el(
             "ul",
             { class: "order-item-list" },
@@ -1299,6 +1393,8 @@ function renderSettingsForm() {
   $("set-sla-warn").value = String(s.sla_warn_sec || 180);
   $("set-sla-crit").value = String(s.sla_crit_sec || 360);
   $("set-lanes").value = (s.lanes || []).join(", ");
+  if ($("set-pickup-slots")) $("set-pickup-slots").value = (s.pickup_slots || []).join(", ");
+  if ($("set-preorders-enabled")) $("set-preorders-enabled").checked = Boolean(s.preorders_enabled);
   $("set-footer").value = s.receipt_footer || "";
 
   if (state.health && state.health.db) {
@@ -1354,6 +1450,18 @@ function bindEvents() {
   $("btn-clear-ticket").addEventListener("click", resetDraft);
   $("btn-refresh-pos").addEventListener("click", syncAll);
   $("btn-refresh-window").addEventListener("click", syncAll);
+  if ($("btn-refresh-preorders")) $("btn-refresh-preorders").addEventListener("click", syncAll);
+  if ($("btn-copy-preorder-url")) {
+    $("btn-copy-preorder-url").addEventListener("click", async () => {
+      const url = $("preorder-url-text").textContent.trim();
+      try {
+        await navigator.clipboard.writeText(url);
+        toast("Copied Android preorder URL");
+      } catch (_) {
+        toast(url);
+      }
+    });
+  }
   $("btn-send-packing").addEventListener("click", () => submitDraftOrder(null));
   $("btn-pay-send").addEventListener("click", () => openPaymentModal({ mode: "draft" }));
   $("btn-lan-pin").addEventListener("click", openLanPinModal);
@@ -1402,6 +1510,10 @@ function bindEvents() {
       sla_warn_sec: Math.trunc(Number($("set-sla-warn").value) || 180),
       sla_crit_sec: Math.trunc(Number($("set-sla-crit").value) || 360),
       lanes: $("set-lanes").value.split(",").map((s) => s.trim()).filter(Boolean),
+      preorders_enabled: $("set-preorders-enabled") ? $("set-preorders-enabled").checked : true,
+      pickup_slots: $("set-pickup-slots")
+        ? $("set-pickup-slots").value.split(",").map((s) => s.trim()).filter(Boolean)
+        : ["ASAP"],
       receipt_footer: $("set-footer").value.trim(),
     };
     try {
@@ -1454,7 +1566,12 @@ bindEvents();
 syncAll();
 
 connectEvents({
-  onEvent: () => syncAll(),
+  onEvent: (evtName) => {
+    if (evtName === "preorder.created") {
+      toast("New Android customer preorder received!");
+    }
+    syncAll();
+  },
   onStatus: (online) => {
     const pill = $("sync-status");
     pill.classList.toggle("offline", !online);

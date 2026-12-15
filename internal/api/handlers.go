@@ -31,6 +31,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"listen_addr":      s.cfg.ListenAddr,
 		"lan_exposed":      s.cfg.IsLANExposed(),
 		"lan_pin_required": s.cfg.LANPin != "",
+		"lan_ips":          detectLANIPv4(),
+		"preorder_url":     s.defaultPreorderURL(r),
 		"sse_clients":      s.broker.ClientCount(),
 		"db":               info,
 		"server_time_utc":  time.Now().UTC().Format(time.RFC3339),

@@ -67,3 +67,7 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
   - `TestSecurityGuards` (cross-origin `Origin` 403, `Sec-Fetch-Site: cross-site` 403, malformed `date` 400), `TestLANPinProtection` (including `backup.db` 401/200), and `TestOrdersCSVFormulaInjectionGuard` (Excel formula prefix neutralization) — all PASS under `-race`.
   - Simplified Dark Green / Light Green AE-Reviewer-inspired UI visually verified across all 4 tabs, Night mode, and `/customer`.
   - Tag-triggered `publish-release` workflow configured to attach verified `windows-latest` ZIP + `SHA256SUMS.txt` directly to GitHub Releases.
+- **2026-12-15 — `v0.2.0-rc.1` Onsite Windows Hub + Android Customer Preorder PWA**:
+  - `go vet ./...` & `go test -race -count=1 ./...` — all 10 tests PASS (including `TestAndroidPreorderFlowSecurityAndQR`: LAN PIN isolation, tracker token 403/200, offline SVG QR, per-IP `429` burst rate limiting; and `TestPreorderDeclineRestoresStockAndKillSwitch`: stock restore on decline & `preorders_enabled` kill switch).
+  - Browser visual & functional check (`http://localhost:18789` `#tab-preorders` & `/preorder`): zero console errors, verified offline QR rendering, incoming `AG-2856` Android preorder card, mobile produce cards, sticky bottom basket bar (`₱330.00`), and checkout sheet.
+  - Physical Windows + physical Android phone Wi-Fi HIL test remains **BLOCKED** pending on-site execution (Test Candidate tier).

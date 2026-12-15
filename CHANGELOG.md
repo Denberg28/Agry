@@ -2,6 +2,14 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.2.0-rc.1] — 2026-12-15 (Test Candidate — Onsite Windows + Android Preorder)
+
+### Added
+- **Android Customer Preorder PWA (`/preorder` + `/manifest.webmanifest`)**: Mobile-first Dark Green & Light Green storefront inspired by Shopify/WooCommerce click-and-collect—live stock badges (`In Stock` / `Low Stock` / `Sold Out`), category chips, sticky bottom basket bar, scheduled pickup slots, Pay-at-Window options, 1-tap **Reorder Last Basket**, and a live 4-stage **Order Status Tracker** with Pickup Claim Code (`AG-XXXX`).
+- **Windows Organization Preorder Hub (`Preorders` tab)**: Dedicated intake queue showing incoming Android preorders live over SSE with 1-tap **Accept to Packing** (`PREORDER -> QUEUED`) or **Decline** (restoring reserved stock), plus an offline-generated SVG QR code (`/api/v1/interop/preorder-qr.svg`) and detected hub LAN IPv4 address for drive-thru customer onboarding.
+- **SQLite Schema v2 Migration**: Seamless additive upgrade adding `source`, `customer_name`, `customer_phone`, `pickup_slot`, `claim_code`, and `tracker_token` to `orders`, plus `preorders_enabled` and `pickup_slots` store settings.
+- **Least-Privilege Preorder Security**: Public `/api/v1/preorder/*` endpoints stay isolated from staff `AGRY_LAN_PIN`, enforce a per-IP burst rate limiter (`10 req/min` -> `429`), respect the operator `preorders_enabled` toggle, and guard customer order tracking with a constant-time 128-bit `tracker_token`.
+
 ## [0.1.0-rc.2] — 2026-12-14 (Test Candidate)
 
 ### Changed

@@ -13,7 +13,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 1
+const currentSchemaVersion = 2
 
 // Store owns all SQLite reads, writes, schema migrations, and hot backups.
 type Store struct {
@@ -24,11 +24,12 @@ type Store struct {
 
 // HealthInfo summarizes local offline database durability and operational counts.
 type HealthInfo struct {
-	DBPath           string `json:"db_path"`
-	JournalMode      string `json:"journal_mode"`
-	SchemaVersion    int    `json:"schema_version"`
-	ProductCount     int    `json:"product_count"`
-	ActiveOrderCount int    `json:"active_order_count"`
+	DBPath               string `json:"db_path"`
+	JournalMode          string `json:"journal_mode"`
+	SchemaVersion        int    `json:"schema_version"`
+	ProductCount         int    `json:"product_count"`
+	ActiveOrderCount     int    `json:"active_order_count"`
+	PendingPreorderCount int    `json:"pending_preorder_count"`
 }
 
 // Store — SQLite durability pragmas
@@ -125,6 +126,9 @@ func (s *Store) Health(ctx context.Context) (HealthInfo, error) {
 		return info, err
 	}
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM orders WHERE status IN ('QUEUED', 'PACKING', 'READY');").Scan(&info.ActiveOrderCount); err != nil {
+		return info, err
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM orders WHERE status = 'PREORDER';").Scan(&info.PendingPreorderCount); err != nil {
 		return info, err
 	}
 	return info, nil
@@ -254,6 +258,26 @@ func (s *Store) migrate(ctx context.Context) error {
 			}
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?);", s.nowUTC()); err != nil {
+			return err
+		}
+	}
+
+	if existing < 2 {
+		v2DDL := []string{
+			`ALTER TABLE orders ADD COLUMN source TEXT NOT NULL DEFAULT 'ONSITE';`,
+			`ALTER TABLE orders ADD COLUMN customer_name TEXT NOT NULL DEFAULT '';`,
+			`ALTER TABLE orders ADD COLUMN customer_phone TEXT NOT NULL DEFAULT '';`,
+			`ALTER TABLE orders ADD COLUMN pickup_slot TEXT NOT NULL DEFAULT 'ASAP';`,
+			`ALTER TABLE orders ADD COLUMN claim_code TEXT NOT NULL DEFAULT '';`,
+			`ALTER TABLE orders ADD COLUMN tracker_token TEXT NOT NULL DEFAULT '';`,
+			`CREATE INDEX IF NOT EXISTS idx_orders_source_status ON orders(source, status);`,
+		}
+		for _, stmt := range v2DDL {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migration v2 failed: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (version, applied_at) VALUES (2, ?);", s.nowUTC()); err != nil {
 			return err
 		}
 	}

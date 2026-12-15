@@ -1,0 +1,459 @@
+/* ==========================================================================
+   Agry Android Customer Preorder PWA — Mobile-First Dark & Light Green UI
+   Inspired by Shopify / WooCommerce mobile storefronts, tuned for fast thumb use.
+   ========================================================================== */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--ui-bg);
+  color: var(--ui-ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+.num, .money {
+  font-variant-numeric: tabular-nums;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* Mobile Header */
+.m-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--green-950);
+  color: #ffffff;
+  padding: 12px 16px;
+  border-bottom: 2px solid var(--green-300);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.m-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.m-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--green-300);
+  color: var(--green-950);
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.m-store-name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.m-store-sub {
+  font-size: 11.5px;
+  color: var(--green-300);
+}
+
+.m-pill-btn {
+  min-height: 34px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Main centered mobile frame */
+.m-container {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 14px 14px 100px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.m-banner {
+  background: var(--green-100);
+  border: 1px solid var(--green-200);
+  color: var(--green-900);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.m-banner.closed {
+  background: var(--ui-danger-soft);
+  border-color: #fca5a5;
+  color: var(--ui-danger);
+}
+
+.m-search {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface);
+  font-size: 15px;
+}
+
+.m-cats {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+.m-cats::-webkit-scrollbar { display: none; }
+
+.m-cat {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+  color: var(--ui-ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.m-cat.active {
+  background: var(--green-900);
+  border-color: var(--green-900);
+  color: #ffffff;
+}
+
+/* Mobile Product Cards */
+.m-product-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m-card {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-md);
+  padding: 13px 14px;
+  box-shadow: var(--ui-shadow-xs);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.m-prod-name {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ui-ink);
+}
+
+.m-prod-meta {
+  font-size: 12px;
+  color: var(--ui-ink-muted);
+  margin-top: 2px;
+}
+
+.m-stock {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: var(--green-100);
+  color: var(--green-900);
+}
+
+.m-stock.low {
+  background: var(--ui-warn-soft);
+  color: var(--ui-warn);
+}
+
+.m-stock.out {
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger);
+}
+
+.m-card-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.m-price {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--green-900);
+}
+
+.m-price span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ui-ink-muted);
+}
+
+.m-qty-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.m-btn {
+  min-height: 38px;
+  padding: 7px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  font-weight: 700;
+  font-size: 13.5px;
+}
+
+.m-btn-primary {
+  background: var(--green-900);
+  border-color: var(--green-900);
+  color: #ffffff;
+}
+
+.m-btn-soft {
+  background: var(--green-100);
+  border-color: var(--green-300);
+  color: var(--green-900);
+}
+
+.m-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.m-qty-badge {
+  min-width: 58px;
+  text-align: center;
+  font-weight: 700;
+  font-size: 13.5px;
+  color: var(--green-900);
+}
+
+/* Sticky Android Bottom Basket Bar */
+.m-basket-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  background: var(--green-950);
+  color: #ffffff;
+  padding: 12px 16px;
+  border-top: 2px solid var(--green-300);
+  display: flex;
+  justify-content: center;
+}
+
+.m-basket-inner {
+  width: 100%;
+  max-width: 540px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.m-basket-cta {
+  min-height: 42px;
+  padding: 8px 18px;
+  border-radius: var(--radius-sm);
+  border: 0;
+  background: var(--green-300);
+  color: var(--green-950);
+  font-weight: 800;
+  font-size: 14px;
+}
+
+/* Checkout & Live Order Tracker */
+.m-section-card {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: var(--ui-shadow-xs);
+}
+
+.m-field label {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ui-ink-muted);
+  margin-bottom: 4px;
+}
+
+.m-input {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface);
+  font-size: 14.5px;
+}
+
+.m-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.m-slot {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface-subtle);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.m-slot.active {
+  background: var(--green-900);
+  border-color: var(--green-900);
+  color: #ffffff;
+}
+
+/* Live Order Tracker Card */
+.m-claim-hero {
+  background: var(--green-900);
+  color: #ffffff;
+  border-radius: var(--radius-md);
+  padding: 18px 16px;
+  text-align: center;
+}
+
+.m-claim-label {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--green-300);
+  font-weight: 700;
+}
+
+.m-claim-code {
+  font-size: 2.2rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  margin: 4px 0;
+}
+
+.m-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.m-step {
+  padding: 8px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface-subtle);
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ui-ink-muted);
+}
+
+.m-step.done {
+  background: var(--green-100);
+  border-color: var(--green-300);
+  color: var(--green-900);
+}
+
+.m-step.current {
+  background: var(--green-900);
+  border-color: var(--green-900);
+  color: #ffffff;
+}
+
+.m-line-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--ui-border);
+}
+
+.m-line-list li {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--ui-border);
+  font-size: 13.5px;
+}
+
+.m-toast {
+  position: fixed;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  background: var(--green-950);
+  color: #ffffff;
+  border: 1px solid var(--green-300);
+  padding: 9px 16px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--ui-shadow-md);
+}
+
+.m-toast.error {
+  background: var(--ui-danger);
+  border-color: var(--ui-danger);
+}

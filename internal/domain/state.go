@@ -17,6 +17,9 @@ var (
 	ErrUnpaidOrder       = errors.New("order must be paid before completion")
 	ErrInsufficientPay   = errors.New("amount tendered is less than order total")
 	ErrDuplicateSKU      = errors.New("product SKU already exists")
+	ErrPreordersDisabled = errors.New("customer preorders are currently disabled")
+	ErrOutOfStock        = errors.New("item is currently out of stock")
+	ErrForbiddenToken    = errors.New("invalid or missing order tracker token")
 )
 
 // POS — Input bounds
@@ -30,16 +33,21 @@ const (
 	MaxVehicleTagLen = 80
 	MaxNotesLen      = 400
 	MaxVoidReasonLen = 240
+	MaxCustomerName  = 80
+	MaxCustomerPhone = 32
+	MaxPickupSlotLen = 48
 )
 
 // POS — Order state machine
 // Authoritative transition table controlling drive-thru ticket movement.
-// Edit carefully: Packing Queue and Pickup Window buttons rely on these rules.
+// Edit carefully: Preorders, Packing Queue, and Pickup Window buttons rely on these rules.
 func CanTransition(from, to OrderStatus) bool {
 	if from == to {
 		return false
 	}
 	switch from {
+	case StatusPreorder:
+		return to == StatusQueued || to == StatusCancelled
 	case StatusQueued:
 		return to == StatusPacking || to == StatusReady || to == StatusCompleted || to == StatusCancelled
 	case StatusPacking:

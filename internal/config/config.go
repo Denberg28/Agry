@@ -16,7 +16,7 @@ import (
 // and server timeouts. Keep DefaultListenAddr loopback-only for offline safety.
 const (
 	AppName           = "Agry"
-	AppVersion        = "0.1.0"
+	AppVersion        = "0.2.0-rc.1"
 	DefaultListenAddr = "127.0.0.1:8787"
 	DefaultDBFileName = "agry.db"
 	DefaultConfigFile = "agry.config.json"

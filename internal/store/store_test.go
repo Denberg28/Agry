@@ -207,3 +207,51 @@ func TestRestartPersistenceAndHotBackup(t *testing.T) {
 		t.Fatalf("backup db missing ord1: %+v err=%v", bkOrd, err)
 	}
 }
+
+func TestPreorderDeclineRestoresStockAndKillSwitch(t *testing.T) {
+	st, _ := openTestStore(t)
+	ctx := context.Background()
+
+	mango, err := st.GetProductBySKU(ctx, "FRT-MNG")
+	if err != nil {
+		t.Fatalf("lookup FRT-MNG: %v", err)
+	}
+	origStock := mango.StockMilli
+
+	// Customer creates preorder; stock is reserved immediately.
+	pre, created, err := st.CreatePreorder(ctx, domain.CreatePreorderInput{
+		ClientRequestID: "pre-decline-1",
+		CustomerName:    "Jose Rizal",
+		PickupSlot:      "ASAP",
+		Items:           []domain.CreateOrderItemSpec{{ProductID: mango.ID, QtyMilli: 3000}},
+	})
+	if err != nil || !created {
+		t.Fatalf("create preorder: created=%v err=%v", created, err)
+	}
+	afterPre, _ := st.GetProduct(ctx, mango.ID)
+	if afterPre.StockMilli != origStock-3000 {
+		t.Fatalf("expected stock %d after preorder, got %d", origStock-3000, afterPre.StockMilli)
+	}
+
+	// Staff declines preorder -> stock restored atomically.
+	if _, err := st.TransitionOrderStatus(ctx, pre.ID, domain.StatusCancelled, 1, "preorder-desk", "Out of ripe stock"); err != nil {
+		t.Fatalf("decline preorder: %v", err)
+	}
+	afterDecline, _ := st.GetProduct(ctx, mango.ID)
+	if afterDecline.StockMilli != origStock {
+		t.Fatalf("expected stock restored to %d, got %d", origStock, afterDecline.StockMilli)
+	}
+
+	// Disabling preorders in settings blocks new preorders with ErrPreordersDisabled.
+	cfg, _ := st.GetSettings(ctx)
+	cfg.PreordersEnabled = false
+	if _, err := st.UpdateSettings(ctx, cfg); err != nil {
+		t.Fatalf("disable preorders: %v", err)
+	}
+	if _, _, err := st.CreatePreorder(ctx, domain.CreatePreorderInput{
+		CustomerName: "Late Shopper",
+		Items:        []domain.CreateOrderItemSpec{{ProductID: mango.ID, QtyMilli: 1000}},
+	}); !errors.Is(err, domain.ErrPreordersDisabled) {
+		t.Fatalf("expected ErrPreordersDisabled, got %v", err)
+	}
+}

@@ -764,7 +764,9 @@ func insertAuditTx(ctx context.Context, tx *sql.Tx, orderID int64, action, actor
 }
 
 const orderSelectBase = `
-	SELECT id, queue_number, business_date, COALESCE(client_request_id, ''), lane, vehicle_tag, notes,
+	SELECT id, queue_number, business_date, COALESCE(client_request_id, ''),
+	       source, customer_name, customer_phone, pickup_slot, claim_code, tracker_token,
+	       lane, vehicle_tag, notes,
 	       status, payment_status, payment_method, payment_ref,
 	       subtotal_cents, discount_type, discount_value, discount_cents,
 	       tax_rate_bps, tax_cents, total_cents, amount_tendered_cents, change_cents,
@@ -776,7 +778,9 @@ func scanOrder(r rowScanner) (domain.Order, error) {
 	var o domain.Order
 	var status, payStatus string
 	err := r.Scan(
-		&o.ID, &o.QueueNumber, &o.BusinessDate, &o.ClientRequestID, &o.Lane, &o.VehicleTag, &o.Notes,
+		&o.ID, &o.QueueNumber, &o.BusinessDate, &o.ClientRequestID,
+		&o.Source, &o.CustomerName, &o.CustomerPhone, &o.PickupSlot, &o.ClaimCode, &o.TrackerToken,
+		&o.Lane, &o.VehicleTag, &o.Notes,
 		&status, &payStatus, &o.PaymentMethod, &o.PaymentRef,
 		&o.SubtotalCents, &o.DiscountType, &o.DiscountValue, &o.DiscountCents,
 		&o.TaxRateBps, &o.TaxCents, &o.TotalCents, &o.AmountTenderedCents, &o.ChangeCents,

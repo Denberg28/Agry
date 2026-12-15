@@ -34,12 +34,13 @@ Designed for budget Windows 10/11 PCs and laptops: **single standalone executabl
 3. Agry starts locally on `http://127.0.0.1:8787` and opens a dedicated Microsoft Edge app window automatically.
 4. Data is stored locally in `%LOCALAPPDATA%\Agry\agry.db` (or pass `--data-dir C:\Agry\data` for portable folder storage).
 
-### Multi-Station Drive-Thru (Local Wi-Fi / Ethernet LAN)
-1. On the main Order Booth PC, run **`launch-agry-lan.bat`** (or `agry.exe --listen 0.0.0.0:8787 --lan-pin 1234`).
+### Multi-Station Drive-Thru & Android Customer Preorder (Local Wi-Fi / LAN)
+1. On the main Windows PC, run **`launch-agry-lan.bat`** (or `agry.exe --listen 0.0.0.0:8787 --lan-pin 1234`).
 2. Allow `agry.exe` on **Private networks** when Windows Defender Firewall prompts.
-3. On secondary Windows/Android/tablet stations connected to the same router, open:
-   - Packing Bay / Pickup Window: `http://<MAIN-PC-IP>:8787/`
-   - Customer Drive-Thru Monitor: `http://<MAIN-PC-IP>:8787/customer`
+3. Open these URLs across your devices on the same Wi-Fi/router:
+   - **Windows Organization / Packing / Pickup Window:** `http://<MAIN-PC-IP>:8787/`
+   - **Android Customer Preorder Storefront (PWA):** `http://<MAIN-PC-IP>:8787/preorder` *(or scan the offline QR code inside the **Preorders** tab on Windows; tap "Add to Home Screen" in Android Chrome for an app icon!)*
+   - **Customer Drive-Thru Monitor:** `http://<MAIN-PC-IP>:8787/customer`
 
 ### Keyboard Shortcuts (Order POS)
 - `F2` — Focus search / barcode & scale input (`SKU` or `SKU*WEIGHT` + `Enter`)

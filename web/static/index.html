@@ -18,6 +18,7 @@
       </div>
       <div id="titlebar-context" class="titlebar-center">Order POS</div>
       <div class="titlebar-tools">
+        <a class="tb-btn" href="/preorder" target="_blank" rel="noopener" title="Open Android Customer Preorder Storefront">Android Preorder</a>
         <a class="tb-btn" href="/customer" target="_blank" rel="noopener" title="Open Customer Queue Display">Customer Display</a>
         <button id="btn-lan-pin" class="tb-btn hidden" type="button">LAN PIN</button>
         <button id="btn-theme-toggle" class="tb-btn" type="button" title="Toggle Light / Night theme">Night</button>
@@ -43,6 +44,10 @@
         <nav class="nav-tabs" aria-label="Station Views">
           <button id="tab-pos" class="nav-tab active" data-view="pos">
             <span>Order POS</span>
+          </button>
+          <button id="tab-preorders" class="nav-tab" data-view="preorders">
+            <span>Preorders</span>
+            <span id="badge-preorders" class="tab-badge num">0</span>
           </button>
           <button id="tab-packing" class="nav-tab" data-view="packing">
             <span>Packing Queue</span>
@@ -133,6 +138,36 @@
               </div>
             </div>
           </aside>
+        </section>
+
+        <!-- Station 1B: Android Customer Preorders Intake & QR Onboarding -->
+        <section id="view-preorders" class="view-panel hidden" aria-label="Android Customer Preorders">
+          <div class="card preorder-qr-card">
+            <div class="preorder-qr-wrap">
+              <img id="preorder-qr-img" class="preorder-qr-img" src="/api/v1/interop/preorder-qr.svg" alt="Android Preorder QR Code" width="132" height="132" />
+            </div>
+            <div class="preorder-qr-info">
+              <div class="section-header" style="margin-bottom: 6px;">
+                <h2>Android Customer Preorder Hub</h2>
+                <span id="preorder-mode-badge" class="badge badge-paid">Accepting Preorders</span>
+              </div>
+              <p style="margin: 0 0 8px 0; font-size: 13px; color: var(--ui-ink-secondary);">
+                Customers scan this QR code on Android phones over hub Wi-Fi to browse live produce stock, place a drive-thru preorder, and track their Pickup Claim Code in real time.
+              </p>
+              <div class="pill-row" style="gap: 8px;">
+                <code id="preorder-url-text" class="preorder-url-code">http://127.0.0.1:8787/preorder</code>
+                <button id="btn-copy-preorder-url" class="btn btn-sm" type="button">Copy Link</button>
+                <a class="btn btn-sm btn-info" href="/preorder" target="_blank" rel="noopener">Open Mobile View</a>
+                <button id="btn-refresh-preorders" class="btn btn-sm" type="button">Refresh</button>
+              </div>
+              <div id="preorder-lan-hint" style="margin-top: 6px; font-size: 11.5px; color: var(--ui-ink-muted);"></div>
+            </div>
+          </div>
+
+          <div class="section-header">
+            <h2>Incoming Android Preorders (Awaiting Acceptance)</h2>
+          </div>
+          <div id="preorder-grid" class="window-grid"></div>
         </section>
 
         <!-- Station 2: Packing & Weighing Bay Queue (KDS) -->
@@ -278,6 +313,16 @@
               <div>
                 <label class="label" for="set-lanes">Drive-Thru Lanes (comma-separated)</label>
                 <input id="set-lanes" class="input" type="text" />
+              </div>
+              <div>
+                <label class="label" for="set-pickup-slots">Android Preorder Pickup Slots (comma-separated)</label>
+                <input id="set-pickup-slots" class="input" type="text" />
+              </div>
+              <div style="display: flex; align-items: flex-end; padding-bottom: 6px;">
+                <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;">
+                  <input id="set-preorders-enabled" type="checkbox" checked />
+                  Enable Android Customer Preorders
+                </label>
               </div>
               <div style="grid-column: 1 / -1;">
                 <label class="label" for="set-footer">Receipt Footer</label>

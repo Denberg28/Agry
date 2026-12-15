@@ -24,6 +24,15 @@ func FormatReceiptText(order domain.Order, cfg domain.Settings, width int) strin
 	}
 	b.WriteString(eq + "\n")
 	writeKV(&b, "Queue:", order.QueueNumber+" ("+order.Lane+")", width)
+	if order.ClaimCode != "" {
+		writeKV(&b, "Claim:", order.ClaimCode, width)
+	}
+	if order.CustomerName != "" {
+		writeKV(&b, "Customer:", truncate(order.CustomerName, width-11), width)
+	}
+	if order.PickupSlot != "" && order.Source == domain.SourcePreorder {
+		writeKV(&b, "Pickup:", order.PickupSlot, width)
+	}
 	if order.VehicleTag != "" {
 		writeKV(&b, "Vehicle:", order.VehicleTag, width)
 	}
