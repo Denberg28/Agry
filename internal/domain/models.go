@@ -232,6 +232,70 @@ type ProductSalesStat struct {
 	RevenueCents int64  `json:"revenue_cents"`
 }
 
+// StockReceiveItem represents one line in a multi-item stock acceptance or stocktake batch.
+type StockReceiveItem struct {
+	ProductID int64  `json:"product_id"`
+	Mode      string `json:"mode"` // "ADD" (receive delivery) or "SET" (exact physical count)
+	QtyMilli  int64  `json:"qty_milli"`
+}
+
+// StockReceiveInput accepts multiple product stock updates atomically and idempotently.
+type StockReceiveInput struct {
+	ClientRequestID string             `json:"client_request_id"`
+	BatchRef        string             `json:"batch_ref"`
+	Supplier        string             `json:"supplier"`
+	Notes           string             `json:"notes"`
+	Actor           string             `json:"actor"`
+	Items           []StockReceiveItem `json:"items"`
+}
+
+// StockMovement records one immutable audit entry from a batch stock acceptance/adjustment.
+type StockMovement struct {
+	ID          int64  `json:"id"`
+	BatchID     int64  `json:"batch_id"`
+	BatchRef    string `json:"batch_ref"`
+	Supplier    string `json:"supplier"`
+	Notes       string `json:"notes"`
+	Actor       string `json:"actor"`
+	ProductID   int64  `json:"product_id"`
+	SKU         string `json:"sku"`
+	ProductName string `json:"product_name"`
+	Unit        string `json:"unit"`
+	Mode        string `json:"mode"`
+	DeltaMilli  int64  `json:"delta_milli"`
+	BeforeMilli int64  `json:"before_milli"`
+	AfterMilli  int64  `json:"after_milli"`
+	CreatedAt   string `json:"created_at"`
+}
+
+// StockReceiveResult summarizes a committed stock receiving batch.
+type StockReceiveResult struct {
+	BatchID   int64           `json:"batch_id"`
+	BatchRef  string          `json:"batch_ref"`
+	Supplier  string          `json:"supplier"`
+	Notes     string          `json:"notes"`
+	Actor     string          `json:"actor"`
+	ItemCount int             `json:"item_count"`
+	CreatedAt string          `json:"created_at"`
+	Movements []StockMovement `json:"movements"`
+}
+
+// DBIntegrityReport summarizes SQLite health, integrity_check, FK check, and automatic backup state.
+type DBIntegrityReport struct {
+	OK               bool     `json:"ok"`
+	IntegrityCheck   string   `json:"integrity_check"`
+	ForeignKeyIssues int      `json:"foreign_key_issues"`
+	JournalMode      string   `json:"journal_mode"`
+	SynchronousMode  int      `json:"synchronous_mode"`
+	SchemaVersion    int      `json:"schema_version"`
+	DBSizeBytes      int64    `json:"db_size_bytes"`
+	WALSizeBytes     int64    `json:"wal_size_bytes"`
+	LatestAutoBackup string   `json:"latest_auto_backup"`
+	AutoBackupCount  int      `json:"auto_backup_count"`
+	CheckedAtUTC     string   `json:"checked_at_utc"`
+	Warnings         []string `json:"warnings,omitempty"`
+}
+
 // DefaultSettings returns the authoritative initial settings for a new installation.
 func DefaultSettings() Settings {
 	return Settings{

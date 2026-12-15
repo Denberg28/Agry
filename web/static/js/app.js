@@ -88,8 +88,9 @@ function applyTheme(theme) {
   }
 }
 
-function openModal(title, bodyNodes, actionNodes = []) {
+function openModal(title, bodyNodes, actionNodes = [], options = {}) {
   const panel = $("modal-panel");
+  panel.classList.toggle("modal-wide", Boolean(options && options.wide));
   const children = [
     el("div", { class: "modal-head" }, [
       el("h3", { text: title }),
@@ -106,7 +107,95 @@ function openModal(title, bodyNodes, actionNodes = []) {
 
 function closeModal() {
   $("modal-backdrop").classList.add("hidden");
+  $("modal-panel").classList.remove("modal-wide");
   $("modal-panel").replaceChildren();
+}
+
+// ==========================================================================
+// Reliability — Power-Interruption Draft Ticket Recovery (localStorage)
+// Preserves the active POS cart and its client_request_id across reloads or
+// brownouts so cashiers never lose an order or accidentally double-submit it.
+// ==========================================================================
+const DRAFT_STORAGE_KEY = "agry_pos_draft_v1";
+
+function saveDraftToStorage() {
+  try {
+    const hasContent =
+      state.draft.items.length > 0 ||
+      Boolean(state.draft.vehicleTag.trim()) ||
+      Boolean(state.draft.notes.trim()) ||
+      state.draft.discountType !== "NONE";
+    if (!hasContent) {
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
+      return;
+    }
+    localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(state.draft));
+  } catch (_) {}
+}
+
+function restoreDraftFromStorage() {
+  try {
+    const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (!saved || typeof saved !== "object") return;
+    const validItems = Array.isArray(saved.items)
+      ? saved.items.filter((it) => it && Number(it.product_id) > 0 && Number(it.qty_milli) > 0)
+      : [];
+    state.draft.requestKey = typeof saved.requestKey === "string" && saved.requestKey ? saved.requestKey : makeIdempotencyKey();
+    state.draft.lane = typeof saved.lane === "string" && saved.lane ? saved.lane : state.draft.lane;
+    state.draft.vehicleTag = typeof saved.vehicleTag === "string" ? saved.vehicleTag.slice(0, 80) : "";
+    state.draft.notes = typeof saved.notes === "string" ? saved.notes.slice(0, 400) : "";
+    state.draft.discountType = ["NONE", "FLAT", "PERCENT"].includes(saved.discountType) ? saved.discountType : "NONE";
+    state.draft.discountValue = Math.max(0, Math.trunc(Number(saved.discountValue) || 0));
+    state.draft.items = validItems.map((it) => ({
+      product_id: Number(it.product_id),
+      sku: String(it.sku || ""),
+      name: String(it.name || ""),
+      unit: String(it.unit || "kg"),
+      weighted: Boolean(it.weighted),
+      price_cents: Math.max(0, Math.trunc(Number(it.price_cents) || 0)),
+      qty_milli: Math.max(1, Math.trunc(Number(it.qty_milli) || 1000)),
+      notes: String(it.notes || ""),
+    }));
+
+    $("ticket-vehicle").value = state.draft.vehicleTag;
+    $("ticket-notes").value = state.draft.notes;
+    $("ticket-discount-type").value = state.draft.discountType;
+    const valInput = $("ticket-discount-value");
+    valInput.disabled = state.draft.discountType === "NONE";
+    if (state.draft.discountType !== "NONE" && state.draft.discountValue > 0) {
+      valInput.value = (state.draft.discountValue / 100).toFixed(2);
+    }
+    if (state.draft.items.length > 0) {
+      toast(`Recovered unfinished ticket (${state.draft.items.length} item${state.draft.items.length === 1 ? "" : "s"})`);
+    }
+  } catch (_) {
+    try { localStorage.removeItem(DRAFT_STORAGE_KEY); } catch (_) {}
+  }
+}
+
+function reconcileDraftWithCatalog() {
+  if (!state.draft.items.length) return;
+  const byId = new Map(state.products.map((p) => [p.id, p]));
+  let changed = false;
+  state.draft.items = state.draft.items.filter((it) => {
+    const fresh = byId.get(it.product_id);
+    if (!fresh) {
+      changed = true;
+      return false;
+    }
+    if (it.price_cents !== fresh.price_cents || it.name !== fresh.name || it.sku !== fresh.sku || it.unit !== fresh.unit) {
+      it.price_cents = fresh.price_cents;
+      it.name = fresh.name;
+      it.sku = fresh.sku;
+      it.unit = fresh.unit;
+      it.weighted = fresh.weighted;
+      changed = true;
+    }
+    return true;
+  });
+  if (changed) saveDraftToStorage();
 }
 
 // ==========================================================================
@@ -140,6 +229,8 @@ async function syncAll() {
     state.activeOrders = activeRes.orders || [];
     state.pendingPreorders = preorderRes.orders || [];
     state.todayOrders = todayRes.orders || [];
+
+    reconcileDraftWithCatalog();
 
     if (!state.settings.lanes.includes(state.draft.lane) && state.settings.lanes.length > 0) {
       state.draft.lane = state.settings.lanes[0];
@@ -360,17 +451,51 @@ function renderProductGrid() {
   grid.replaceChildren(
     ...filtered.map((p) => {
       const stockClass = p.stock_milli <= 0 ? "out" : p.stock_milli <= p.low_stock_milli ? "low" : "";
-      const actions = p.weighted
-        ? [
-            el("button", { class: "btn btn-sm", type: "button", text: "+0.5", onClick: () => addToCart(p, 500) }),
-            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "+1", onClick: () => addToCart(p, 1000) }),
-            el("button", { class: "btn btn-sm", type: "button", text: "Weigh", onClick: () => openCustomWeightModal(p) }),
-          ]
-        : [
-            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "+1", onClick: () => addToCart(p, 1000) }),
-            el("button", { class: "btn btn-sm", type: "button", text: "+2", onClick: () => addToCart(p, 2000) }),
-            el("button", { class: "btn btn-sm", type: "button", text: "+5", onClick: () => addToCart(p, 5000) }),
-          ];
+      const qtyInput = el("input", {
+        class: "row-qty-input num",
+        type: "number",
+        min: p.weighted ? "0.05" : "1",
+        step: p.weighted ? "0.05" : "1",
+        placeholder: "Qty",
+        "aria-label": `Enter ${p.unit} amount for ${p.name}`,
+      });
+
+      const addCustomQty = () => {
+        const milli = parseDecimalToMilli(qtyInput.value);
+        if (milli <= 0) {
+          toast(`Enter a valid ${p.unit} amount > 0`, true);
+          qtyInput.focus();
+          return;
+        }
+        addToCart(p, milli);
+        qtyInput.value = "";
+        toast(`Added ${formatMilli(milli)} ${p.unit} ${p.name}`);
+      };
+
+      qtyInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          addCustomQty();
+        }
+      });
+
+      const actions = [
+        el("button", {
+          class: "btn btn-sm btn-primary",
+          type: "button",
+          text: "+1",
+          title: `Add 1 ${p.unit}`,
+          onClick: () => addToCart(p, 1000),
+        }),
+        qtyInput,
+        el("button", {
+          class: "btn btn-sm btn-info",
+          type: "button",
+          text: "Add",
+          title: `Add typed ${p.unit} amount`,
+          onClick: addCustomQty,
+        }),
+      ];
 
       return el("div", { class: "product-row", "data-sku": p.sku }, [
         el("span", { class: "sku-tag", text: p.sku }),
@@ -444,6 +569,7 @@ function renderLaneStrip() {
         text: lane,
         onClick: () => {
           state.draft.lane = lane;
+          saveDraftToStorage();
           renderLaneStrip();
         },
       })
@@ -542,6 +668,7 @@ function renderTicket() {
   const disabled = state.draft.items.length === 0 || state.submitting;
   $("btn-send-packing").disabled = disabled;
   $("btn-pay-send").disabled = disabled;
+  saveDraftToStorage();
 }
 
 function resetDraft() {
@@ -556,6 +683,7 @@ function resetDraft() {
   $("ticket-discount-type").value = "NONE";
   $("ticket-discount-value").value = "";
   $("ticket-discount-value").disabled = true;
+  try { localStorage.removeItem(DRAFT_STORAGE_KEY); } catch (_) {}
   renderTicket();
 }
 
@@ -1557,10 +1685,12 @@ function handleAdminAuthError(err, retryFn) {
 function renderCatalogTable() {
   const bar = $("admin-status-bar");
   const addBtn = $("btn-add-product");
+  const receiveBtn = $("btn-receive-stock");
   const importLbl = $("label-import-csv");
   const isAdmin = state.admin.authenticated;
 
   if (addBtn) addBtn.classList.toggle("hidden", !isAdmin);
+  if (receiveBtn) receiveBtn.classList.toggle("hidden", !isAdmin);
   if (importLbl) importLbl.classList.toggle("hidden", !isAdmin);
 
   const hiddenCount = state.allProducts.filter((p) => !p.active).length;
@@ -1862,6 +1992,307 @@ function openProductModal(existing = null) {
   f.name.focus();
 }
 
+// ==========================================================================
+// Admin — Multi-Item Batch Stock Acceptance, Movement Log & DB Verification
+// ==========================================================================
+function openReceiveStockModal() {
+  const batchRequestKey = `rcv-${makeIdempotencyKey()}`;
+  const entries = new Map(); // product_id -> raw numeric string
+  let mode = "ADD";
+  let filterText = "";
+
+  const modeSelect = el("select", { id: "batch-stock-mode", class: "select" }, [
+    el("option", { value: "ADD", text: "Receive Delivery (+ Add to current stock)" }),
+    el("option", { value: "SET", text: "Physical Stocktake (Set exact stock count)" }),
+  ]);
+  const supplierInput = el("input", {
+    id: "batch-stock-supplier",
+    class: "input",
+    type: "text",
+    maxlength: "100",
+    placeholder: "Farm / Supplier (e.g. Benguet Coop)",
+  });
+  const refInput = el("input", {
+    id: "batch-stock-ref",
+    class: "input",
+    type: "text",
+    maxlength: "48",
+    placeholder: "Delivery Slip / Ref (auto if blank)",
+  });
+  const notesInput = el("input", {
+    id: "batch-stock-notes",
+    class: "input",
+    type: "text",
+    maxlength: "240",
+    placeholder: "Notes (e.g. Morning Truck #1, fresh crates)",
+  });
+  const filterInput = el("input", {
+    id: "batch-stock-filter",
+    class: "input",
+    type: "search",
+    placeholder: "Filter products by SKU, name, or category...",
+  });
+  const summaryEl = el("div", {
+    style: "font-size: 12.5px; font-weight: 600; color: var(--ui-ink-secondary);",
+    text: "Enter quantities for one or more products below.",
+  });
+  const tbody = el("tbody", {});
+
+  function collectValidItems() {
+    const items = [];
+    for (const [productId, rawVal] of entries.entries()) {
+      const trimmed = String(rawVal || "").trim();
+      if (!trimmed) continue;
+      const num = Number(trimmed);
+      if (!Number.isFinite(num)) continue;
+      const milli = Math.round(num * 1000);
+      if (mode === "ADD" && milli <= 0) continue;
+      if (mode === "SET" && milli < 0) continue;
+      items.push({ product_id: productId, mode, qty_milli: milli });
+    }
+    return items;
+  }
+
+  function updateSummary() {
+    const count = collectValidItems().length;
+    summaryEl.textContent =
+      count > 0
+        ? `${count} product${count === 1 ? "" : "s"} queued in this ${mode === "ADD" ? "stock delivery" : "stocktake"} batch.`
+        : "Enter quantities for one or more products below.";
+  }
+
+  function renderRows() {
+    const q = filterText.trim().toLowerCase();
+    const list = state.products.filter((p) => {
+      if (!q) return true;
+      return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q) || p.category.toLowerCase().includes(q);
+    });
+
+    tbody.replaceChildren(
+      ...list.map((p) => {
+        const currentVal = entries.get(p.id) || "";
+        const previewCell = el("td", { class: "num" });
+
+        const refreshPreview = (raw) => {
+          const trimmed = String(raw || "").trim();
+          if (!trimmed || !Number.isFinite(Number(trimmed))) {
+            previewCell.textContent = `${formatMilli(p.stock_milli)} ${p.unit}`;
+            previewCell.className = "num";
+            return;
+          }
+          const milli = Math.round(Number(trimmed) * 1000);
+          if ((mode === "ADD" && milli <= 0) || (mode === "SET" && milli < 0)) {
+            previewCell.textContent = "Invalid";
+            previewCell.className = "num";
+            return;
+          }
+          const next = mode === "ADD" ? p.stock_milli + milli : milli;
+          previewCell.textContent = `${formatMilli(next)} ${p.unit}`;
+          previewCell.className = "num batch-preview-changed";
+        };
+        refreshPreview(currentVal);
+
+        const qtyInput = el("input", {
+          class: "batch-qty-input num",
+          type: "number",
+          min: mode === "SET" ? "0" : p.weighted ? "0.05" : "1",
+          step: p.weighted ? "0.1" : "1",
+          value: currentVal,
+          placeholder: mode === "ADD" ? `+${p.unit}` : p.unit,
+          "data-batch-sku": p.sku,
+        });
+        qtyInput.addEventListener("input", (e) => {
+          entries.set(p.id, e.target.value);
+          refreshPreview(e.target.value);
+          updateSummary();
+        });
+
+        return el("tr", {}, [
+          el("td", { class: "sku-tag", text: p.sku }),
+          el("td", { style: "font-weight: 600;", text: p.name }),
+          el("td", { class: "num", text: `${formatMilli(p.stock_milli)} ${p.unit}` }),
+          el("td", {}, [qtyInput]),
+          previewCell,
+        ]);
+      })
+    );
+    updateSummary();
+  }
+
+  modeSelect.addEventListener("change", (e) => {
+    mode = e.target.value;
+    renderRows();
+  });
+  filterInput.addEventListener("input", (e) => {
+    filterText = e.target.value;
+    renderRows();
+  });
+
+  renderRows();
+
+  openModal(
+    "Receive Stock / Multi-Item Acceptance",
+    [
+      el("div", { class: "form-grid" }, [
+        el("div", {}, [el("label", { class: "label", for: "batch-stock-mode", text: "Stock Entry Mode" }), modeSelect]),
+        el("div", {}, [el("label", { class: "label", for: "batch-stock-supplier", text: "Supplier / Farm Source" }), supplierInput]),
+        el("div", {}, [el("label", { class: "label", for: "batch-stock-ref", text: "Batch / Delivery Slip Ref" }), refInput]),
+        el("div", {}, [el("label", { class: "label", for: "batch-stock-notes", text: "Notes" }), notesInput]),
+      ]),
+      filterInput,
+      el("div", { class: "batch-stock-table-wrap" }, [
+        el("table", { class: "data-table" }, [
+          el("thead", {}, [
+            el("tr", {}, [
+              el("th", { text: "SKU" }),
+              el("th", { text: "Product" }),
+              el("th", { text: "Current Stock" }),
+              el("th", { text: "Accept Qty" }),
+              el("th", { text: "New Stock" }),
+            ]),
+          ]),
+          tbody,
+        ]),
+      ]),
+      summaryEl,
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        id: "btn-submit-stock-batch",
+        class: "btn btn-primary",
+        type: "button",
+        text: "Accept Stock Batch",
+        onClick: async () => {
+          const items = collectValidItems();
+          if (!items.length) {
+            toast("Enter at least one valid product quantity to accept", true);
+            return;
+          }
+          try {
+            const res = await api.receiveStockBatch({
+              client_request_id: batchRequestKey,
+              batch_ref: refInput.value.trim(),
+              supplier: supplierInput.value.trim(),
+              notes: notesInput.value.trim(),
+              actor: state.admin.username || "admin",
+              items,
+            });
+            closeModal();
+            toast(`Accepted ${res.batch_ref}: updated ${res.item_count} product(s)`);
+            await syncAll();
+          } catch (err) {
+            if (!handleAdminAuthError(err, () => openReceiveStockModal())) {
+              toast(err.message, true);
+            }
+          }
+        },
+      }),
+    ],
+    { wide: true }
+  );
+}
+
+async function openStockLogModal() {
+  try {
+    const data = await api.listStockMovements(50);
+    const moves = data.movements || [];
+    openModal(
+      "Stock Acceptance & Adjustment Log",
+      [
+        moves.length
+          ? el("div", { class: "batch-stock-table-wrap" }, [
+              el("table", { class: "data-table" }, [
+                el("thead", {}, [
+                  el("tr", {}, [
+                    el("th", { text: "Batch / Supplier" }),
+                    el("th", { text: "Product" }),
+                    el("th", { text: "Mode" }),
+                    el("th", { text: "Change" }),
+                    el("th", { text: "After" }),
+                    el("th", { text: "Time" }),
+                  ]),
+                ]),
+                el(
+                  "tbody",
+                  {},
+                  moves.map((m) => {
+                    const sign = m.delta_milli > 0 ? "+" : "";
+                    return el("tr", {}, [
+                      el("td", { text: m.supplier ? `${m.batch_ref} • ${m.supplier}` : m.batch_ref }),
+                      el("td", { text: `${m.sku} — ${m.product_name}` }),
+                      el("td", {}, [el("span", { class: "badge badge-lane", text: m.mode })]),
+                      el("td", { class: "num", style: "font-weight: 700;", text: `${sign}${formatMilli(m.delta_milli)} ${m.unit}` }),
+                      el("td", { class: "num", text: `${formatMilli(m.after_milli)} ${m.unit}` }),
+                      el("td", { class: "num", style: "font-size: 11.5px; color: var(--ui-ink-muted);", text: new Date(m.created_at).toLocaleString() }),
+                    ]);
+                  })
+                ),
+              ]),
+            ])
+          : el("p", { style: "margin: 0; color: var(--ui-ink-muted);", text: "No batch stock receiving records yet." }),
+      ],
+      [el("button", { class: "btn btn-primary", type: "button", text: "Close", onClick: closeModal })],
+      { wide: true }
+    );
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function handleVerifyDB() {
+  try {
+    const rep = await api.verifyDB();
+    const kb = (n) => `${(Number(n || 0) / 1024).toFixed(1)} KB`;
+    openModal(
+      "SQLite Durability & Integrity Verification",
+      [
+        el("div", { class: "pill-row" }, [
+          el("span", {
+            class: `badge ${rep.ok ? "badge-paid" : "badge-void"}`,
+            text: rep.ok ? "DATABASE HEALTHY (OK)" : "ISSUES DETECTED",
+          }),
+          el("span", { style: "font-size: 12px; color: var(--ui-ink-muted);", text: `Checked ${new Date(rep.checked_at_utc).toLocaleTimeString()}` }),
+        ]),
+        el("div", { class: "db-health-grid" }, [
+          el("div", { class: "db-health-item" }, [
+            el("div", { class: "db-health-label", text: "Integrity Check" }),
+            el("div", { class: "db-health-val", text: String(rep.integrity_check || "").toUpperCase() }),
+          ]),
+          el("div", { class: "db-health-item" }, [
+            el("div", { class: "db-health-label", text: "Foreign Keys" }),
+            el("div", { class: "db-health-val num", text: `${rep.foreign_key_issues} issues` }),
+          ]),
+          el("div", { class: "db-health-item" }, [
+            el("div", { class: "db-health-label", text: "Journal / Sync" }),
+            el("div", { class: "db-health-val", text: `${String(rep.journal_mode || "").toUpperCase()} • sync=${rep.synchronous_mode}` }),
+          ]),
+          el("div", { class: "db-health-item" }, [
+            el("div", { class: "db-health-label", text: "Schema Version" }),
+            el("div", { class: "db-health-val num", text: `v${rep.schema_version}` }),
+          ]),
+          el("div", { class: "db-health-item" }, [
+            el("div", { class: "db-health-label", text: "DB / WAL Size" }),
+            el("div", { class: "db-health-val num", text: `${kb(rep.db_size_bytes)} / ${kb(rep.wal_size_bytes)}` }),
+          ]),
+          el("div", { class: "db-health-item" }, [
+            el("div", { class: "db-health-label", text: "Auto-Backups (7d)" }),
+            el("div", { class: "db-health-val num", text: rep.latest_auto_backup ? `${rep.auto_backup_count} (${rep.latest_auto_backup})` : `${rep.auto_backup_count}` }),
+          ]),
+        ]),
+        rep.warnings && rep.warnings.length
+          ? el("p", { style: "margin: 0; color: var(--ui-danger); font-size: 13px;", text: `Warnings: ${rep.warnings.join("; ")}` })
+          : el("p", { style: "margin: 0; color: var(--ui-ink-muted); font-size: 12.5px;", text: "WAL + synchronous=FULL + foreign_keys=ON and automatic daily local backups are active." }),
+      ],
+      [el("button", { class: "btn btn-primary", type: "button", text: "Done", onClick: closeModal })]
+    );
+  } catch (err) {
+    if (!handleAdminAuthError(err, () => handleVerifyDB())) {
+      toast(err.message, true);
+    }
+  }
+}
+
 function renderSettingsForm() {
   const s = state.settings;
   $("set-store-name").value = s.store_name || "";
@@ -1902,8 +2333,14 @@ function bindEvents() {
     }
   });
 
-  $("ticket-vehicle").addEventListener("input", (e) => { state.draft.vehicleTag = e.target.value; });
-  $("ticket-notes").addEventListener("input", (e) => { state.draft.notes = e.target.value; });
+  $("ticket-vehicle").addEventListener("input", (e) => {
+    state.draft.vehicleTag = e.target.value;
+    saveDraftToStorage();
+  });
+  $("ticket-notes").addEventListener("input", (e) => {
+    state.draft.notes = e.target.value;
+    saveDraftToStorage();
+  });
 
   $("ticket-discount-type").addEventListener("change", (e) => {
     state.draft.discountType = e.target.value;
@@ -1945,6 +2382,9 @@ function bindEvents() {
   $("btn-pay-send").addEventListener("click", () => openPaymentModal({ mode: "draft" }));
   if ($("btn-admin-auth")) $("btn-admin-auth").addEventListener("click", openAdminAccountMenu);
   $("btn-lan-pin").addEventListener("click", openLanPinModal);
+  if ($("btn-receive-stock")) $("btn-receive-stock").addEventListener("click", () => requireAdminAction(() => openReceiveStockModal()));
+  if ($("btn-stock-log")) $("btn-stock-log").addEventListener("click", openStockLogModal);
+  if ($("btn-verify-db")) $("btn-verify-db").addEventListener("click", () => requireAdminAction(() => handleVerifyDB()));
   $("btn-add-product").addEventListener("click", () => requireAdminAction(() => openProductModal(null)));
   $("btn-load-report").addEventListener("click", loadDailyReport);
   $("btn-download-backup").addEventListener("click", async () => {
@@ -2044,9 +2484,11 @@ setInterval(() => {
 }, 1000);
 
 initTheme();
+restoreDraftFromStorage();
 bindEvents();
 syncAll();
 
+let sseWasOffline = false;
 connectEvents({
   onEvent: (evtName) => {
     if (evtName === "preorder.created") {
@@ -2058,5 +2500,12 @@ connectEvents({
     const pill = $("sync-status");
     pill.classList.toggle("offline", !online);
     $("sync-status-label").textContent = online ? "Live Sync" : "Reconnecting...";
+    if (online && sseWasOffline) {
+      sseWasOffline = false;
+      toast("Connection restored — syncing latest hub state");
+      syncAll();
+    } else if (!online) {
+      sseWasOffline = true;
+    }
   },
 });

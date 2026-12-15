@@ -26,17 +26,20 @@ var (
 // POS — Input bounds
 // Guardrails preventing oversized tickets, abusive payloads, or integer overflow.
 const (
-	MaxItemsPerOrder = 200
-	MaxQtyMilli      = 1_000_000_000 // 1,000,000.000 units max per line
-	MaxPriceCents    = 1_000_000_000 // 10,000,000.00 max unit price
-	MaxTaxRateBps    = 5000          // 50.00% max tax rate
-	MaxDiscountBps   = 10000         // 100.00% max percent discount
-	MaxVehicleTagLen = 80
-	MaxNotesLen      = 400
-	MaxVoidReasonLen = 240
-	MaxCustomerName  = 80
-	MaxCustomerPhone = 32
-	MaxPickupSlotLen = 48
+	MaxItemsPerOrder   = 200
+	MaxQtyMilli        = 1_000_000_000 // 1,000,000.000 units max per line
+	MaxPriceCents      = 1_000_000_000 // 10,000,000.00 max unit price
+	MaxTaxRateBps      = 5000          // 50.00% max tax rate
+	MaxDiscountBps     = 10000         // 100.00% max percent discount
+	MaxVehicleTagLen   = 80
+	MaxNotesLen        = 400
+	MaxVoidReasonLen   = 240
+	MaxCustomerName    = 80
+	MaxCustomerPhone   = 32
+	MaxPickupSlotLen   = 48
+	MaxStockMilli      = 1_000_000_000 // 1,000,000.000 units max on-hand stock
+	MaxBatchStockItems = 200
+	MaxSupplierLen     = 100
 )
 
 // POS — Order state machine

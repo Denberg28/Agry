@@ -48,10 +48,11 @@ Designed for budget Windows 10/11 PCs and laptops: **single standalone executabl
 - `F10` — Open Pay & Send modal
 - `Esc` — Close active modal
 
-### Admin Product Management
-- Adding products, editing product text/names/categories, quick-editing unit prices, removing/archiving products, and importing CSV catalogs are protected by the local Admin account (**Catalog & Tools** -> **Admin Login**, or the **Admin** button in the top titlebar).
+### Admin Product Management & Batch Stock Acceptance
+- Adding products, editing product text/names/categories, quick-editing unit prices, removing/archiving products, **multi-item batch stock acceptance** (**Receive Stock (Batch)** for farm deliveries or physical stocktakes with **Stock Log** audit trail), **Verify DB Integrity**, and importing CSV catalogs are protected by the local Admin account (**Catalog & Tools** -> **Admin Login**, or the **Admin** button in the top titlebar).
 - **Default local credentials**: username `admin`, password `admin` (change anytime via **Change Password** while signed in).
-- Removing an unused product deletes it permanently; removing a product referenced by past orders safely archives it (`active = 0`) so POS and Android `/preorder` hide it without breaking historical receipts or Z-Reports.
+- Removing an unused product deletes it permanently; removing a product referenced by past orders or stock movements safely archives it (`active = 0`) so POS and Android `/preorder` hide it without breaking historical receipts, stock logs, or Z-Reports.
+- **Power-Interruption Fail-Safes**: Startup `PRAGMA quick_check`, atomic `VACUUM INTO` backups, automatic pre-migration snapshots, rotating 7-day daily backups (`<data-dir>/backups/agry-auto-YYYY-MM-DD.db`), and automatic browser draft-ticket recovery across reloads/brownouts.
 
 ---
 

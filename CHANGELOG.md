@@ -2,6 +2,24 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.2.0-rc.4] — 2026-12-15 (Test Candidate — Left-Aligned POS Entry, Batch Stock Acceptance & Power-Loss Fail-Safes)
+
+### Changed
+- **Left-Aligned Order POS Central Ledger**: Left-aligned all central catalog columns (`SKU`, `Product`, `Stock`, `Price`, `Quick Add`) for effortless top-to-bottom scanning.
+- **Standard `+1` + Inline Qty Entry + `Add` Row Controls**: Replaced multi-button pads with a uniform `+1` button, a compact numeric quantity input (`Qty`, supports decimals for weighted items and whole units for sacks/trays/bundles, `Enter` to submit), and an `Add` button for larger amounts without opening popups.
+
+### Added
+- **Multi-Item Batch Stock Acceptance (`Receive Stock (Batch)` & `Stock Log`, Schema v3)**:
+  - Additive SQLite v3 tables (`stock_batches` + `stock_movements`) with idempotent `client_request_id` batch submission (`POST /api/v1/inventory/receive`) and movement audit log (`GET /api/v1/inventory/movements`).
+  - Supports both **Receive Delivery (`+ Add`)** and **Physical Stocktake (`Set exact count`)** across multiple products in one atomic ACID transaction with live `New Stock` previews and instant multi-station SSE broadcast.
+- **Power-Interruption & Data-Glitch Fail-Safes**:
+  - **Startup `PRAGMA quick_check`**: Detects corrupted SQLite pages immediately on startup rather than serving silently corrupted sales data.
+  - **Atomic Backups & Pre-Migration Snapshots**: `BackupTo` writes via `VACUUM INTO` temp file + atomic rename; automatic pre-migration safety backup before schema upgrades; rotating 7-day automatic daily backups under `<data-dir>/backups/agry-auto-YYYY-MM-DD.db`.
+  - **Admin DB Integrity Verification (`POST /api/v1/admin/verify-db`)**: Runs full `PRAGMA integrity_check` and `PRAGMA foreign_key_check` with WAL/DB size and auto-backup diagnostics right from **Catalog & Tools**.
+  - **Client Draft Ticket Crash Recovery (`localStorage`)**: Automatically preserves the active POS cart, lane, vehicle, notes, discount, and `client_request_id` across page reloads or sudden brownouts, and auto-resyncs all stations upon SSE reconnect.
+  - **Hardened Input & FK Validity**: Strips control characters and enforces UTF-8/numeric bounds on product and stock batch writes; `DeleteProduct` checks both `order_items` and `stock_movements` so historical inventory audit records are never orphaned.
+- **Multi-Login, Live SSE Sync & Crash-Recovery `-race` Tests**: Automated verification of concurrent 3-station admin logins, session isolation, password-change revocation, multi-client live SSE delivery, atomic/idempotent stock batch receiving, and simulated uncheckpointed-WAL power-loss recovery.
+
 ## [0.2.0-rc.3] — 2026-12-15 (Test Candidate — Admin Product Management)
 
 ### Added

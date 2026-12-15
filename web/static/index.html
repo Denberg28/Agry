@@ -101,9 +101,9 @@
               <div class="product-list-head" aria-hidden="true">
                 <span>SKU</span>
                 <span>Product</span>
-                <span style="text-align: right;">Stock</span>
-                <span style="text-align: right;">Price</span>
-                <span style="text-align: right;">Quick Add</span>
+                <span>Stock</span>
+                <span>Price</span>
+                <span>Quick Add</span>
               </div>
               <div id="pos-product-grid" class="product-grid"></div>
             </div>
@@ -273,7 +273,9 @@
             <div class="section-header">
               <h2>Agricultural Product Catalog</h2>
               <div class="pill-row">
+                <button id="btn-receive-stock" class="btn btn-sm btn-info" type="button">Receive Stock (Batch)</button>
                 <button id="btn-add-product" class="btn btn-sm btn-primary" type="button">+ Add Product</button>
+                <button id="btn-stock-log" class="btn btn-sm" type="button">Stock Log</button>
                 <a class="btn btn-sm" href="/api/v1/interop/catalog.csv">Export Catalog CSV</a>
                 <label id="label-import-csv" class="btn btn-sm" for="input-import-csv">Import Catalog CSV</label>
                 <input id="input-import-csv" type="file" accept=".csv,text/csv" class="hidden" />
@@ -302,7 +304,10 @@
           <div class="card">
             <div class="section-header">
               <h2>Store Settings &amp; Local Offline Backup</h2>
-              <button id="btn-download-backup" class="btn btn-sm btn-info" type="button">Download SQLite Backup (.db)</button>
+              <div class="pill-row">
+                <button id="btn-verify-db" class="btn btn-sm" type="button">Verify DB Integrity</button>
+                <button id="btn-download-backup" class="btn btn-sm btn-info" type="button">Download SQLite Backup (.db)</button>
+              </div>
             </div>
             <form id="settings-form" class="form-grid">
               <div>

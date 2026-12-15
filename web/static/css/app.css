@@ -567,19 +567,26 @@ kbd {
   border: 1px solid var(--ui-border);
   border-radius: var(--radius-md);
   box-shadow: var(--ui-shadow-xs);
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
 }
 
 .product-list-head,
 .product-row {
   display: grid;
-  grid-template-columns: 74px minmax(0, 1fr) 76px 104px 136px;
+  grid-template-columns: 74px minmax(0, 1fr) 78px 106px 156px;
   align-items: center;
+  justify-items: start;
   gap: 8px;
   padding: 0 11px;
+  text-align: left;
 }
 
 .product-list-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   height: 30px;
   background: var(--ui-surface-subtle);
   border-bottom: 1px solid var(--ui-border);
@@ -592,9 +599,7 @@ kbd {
 }
 
 .product-grid {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
 }
@@ -624,10 +629,13 @@ kbd {
 }
 
 .product-title-cell {
+  width: 100%;
   min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   line-height: 1.2;
+  text-align: left;
 }
 
 .product-name {
@@ -648,7 +656,7 @@ kbd {
 }
 
 .product-stock-cell {
-  text-align: right;
+  text-align: left;
 }
 
 .stock-pill {
@@ -673,7 +681,7 @@ kbd {
 }
 
 .product-price {
-  text-align: right;
+  text-align: left;
   font-size: 13.5px;
   font-weight: 700;
   color: var(--ui-primary);
@@ -688,14 +696,42 @@ kbd {
 
 .product-actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: flex-start;
   gap: 4px;
 }
 
 .product-actions .btn-sm {
   min-height: 26px;
-  padding: 2px 7px;
+  padding: 2px 8px;
   font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.row-qty-input {
+  width: 58px;
+  height: 26px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.row-qty-input::-webkit-outer-spin-button,
+.row-qty-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.row-qty-input:focus {
+  border-color: var(--ui-primary);
+  outline: 2px solid var(--ui-primary-soft);
 }
 
 /* UI — Upper-Right Ticket Rail (Compact Row-Based Header & Single-Line Cart Rows) */
@@ -1396,6 +1432,66 @@ table.data-table th {
   letter-spacing: 0.05em;
   color: var(--ui-ink-muted);
   margin: 4px 0 -4px;
+}
+
+.modal-panel.modal-wide {
+  max-width: 780px;
+}
+
+.batch-stock-table-wrap {
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-sm);
+}
+
+.batch-qty-input {
+  width: 92px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.batch-qty-input:focus {
+  border-color: var(--ui-primary);
+  outline: 2px solid var(--ui-primary-soft);
+}
+
+.batch-preview-changed {
+  font-weight: 700;
+  color: var(--ui-primary);
+}
+
+.db-health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+
+.db-health-item {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface-subtle);
+}
+
+.db-health-label {
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.db-health-val {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ui-ink);
+  margin-top: 2px;
 }
 
 /* UI — Responsive compact laptop / narrow screen adaptation */

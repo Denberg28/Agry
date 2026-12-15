@@ -13,7 +13,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 2
+const currentSchemaVersion = 3
 
 // Store owns all SQLite reads, writes, schema migrations, and hot backups.
 type Store struct {
@@ -66,10 +66,14 @@ func Open(dbPath string) (*Store, error) {
 		nowFn:  time.Now,
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	if err := s.configurePragmas(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := s.verifyStartupIntegrity(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -85,6 +89,8 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	// Best-effort rotating daily backup so power-loss or disk glitches always have a recent copy.
+	_ = s.ensureDailyAutoBackup(ctx)
 
 	return s, nil
 }
@@ -138,15 +144,24 @@ func (s *Store) Health(ctx context.Context) (HealthInfo, error) {
 	return info, nil
 }
 
-// BackupTo writes a consistent standalone SQLite snapshot using VACUUM INTO
-// without interrupting active drive-thru stations.
+// BackupTo writes a consistent standalone SQLite snapshot atomically via a temporary
+// file + VACUUM INTO + rename so a power interruption never leaves a partial backup file.
 func (s *Store) BackupTo(ctx context.Context, destPath string) error {
 	clean := filepath.Clean(destPath)
-	if err := os.Remove(clean); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("clear backup destination: %w", err)
+	if dir := filepath.Dir(clean); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create backup directory: %w", err)
+		}
 	}
-	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", clean); err != nil {
+	tmpPath := clean + ".tmp"
+	_ = os.Remove(tmpPath)
+	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", tmpPath); err != nil {
+		_ = os.Remove(tmpPath)
 		return fmt.Errorf("sqlite vacuum backup: %w", err)
+	}
+	if err := os.Rename(tmpPath, clean); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("commit atomic backup rename: %w", err)
 	}
 	return nil
 }
@@ -169,6 +184,10 @@ func (s *Store) migrate(ctx context.Context) error {
 	}
 	if existing >= currentSchemaVersion {
 		return nil
+	}
+	if existing > 0 {
+		// Create an automatic pre-migration safety copy before upgrading an existing DB.
+		_ = s.createPreMigrationBackup(ctx, existing, currentSchemaVersion)
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -282,6 +301,44 @@ func (s *Store) migrate(ctx context.Context) error {
 			}
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (version, applied_at) VALUES (2, ?);", s.nowUTC()); err != nil {
+			return err
+		}
+	}
+
+	if existing < 3 {
+		v3DDL := []string{
+			`CREATE TABLE IF NOT EXISTS stock_batches (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				client_request_id TEXT UNIQUE,
+				batch_ref TEXT NOT NULL,
+				supplier TEXT NOT NULL DEFAULT '',
+				notes TEXT NOT NULL DEFAULT '',
+				actor TEXT NOT NULL DEFAULT 'admin',
+				item_count INTEGER NOT NULL DEFAULT 0,
+				created_at TEXT NOT NULL
+			);`,
+			`CREATE TABLE IF NOT EXISTS stock_movements (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				batch_id INTEGER NOT NULL REFERENCES stock_batches(id) ON DELETE CASCADE,
+				product_id INTEGER NOT NULL REFERENCES products(id),
+				sku TEXT NOT NULL,
+				product_name TEXT NOT NULL,
+				unit TEXT NOT NULL,
+				mode TEXT NOT NULL,
+				delta_milli INTEGER NOT NULL,
+				before_milli INTEGER NOT NULL,
+				after_milli INTEGER NOT NULL,
+				created_at TEXT NOT NULL
+			);`,
+			`CREATE INDEX IF NOT EXISTS idx_stock_movements_product ON stock_movements(product_id, id DESC);`,
+			`CREATE INDEX IF NOT EXISTS idx_stock_movements_batch ON stock_movements(batch_id);`,
+		}
+		for _, stmt := range v3DDL {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migration v3 failed: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (version, applied_at) VALUES (3, ?);", s.nowUTC()); err != nil {
 			return err
 		}
 	}

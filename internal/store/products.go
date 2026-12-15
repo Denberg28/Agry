@@ -146,12 +146,16 @@ func (s *Store) DeleteProduct(ctx context.Context, id int64) (DeleteProductResul
 		return DeleteProductResult{}, err
 	}
 
-	var refCount int
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM order_items WHERE product_id = ?;", id).Scan(&refCount); err != nil {
+	var orderRefCount, stockRefCount int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM order_items WHERE product_id = ?;", id).Scan(&orderRefCount); err != nil {
 		return DeleteProductResult{}, err
 	}
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM stock_movements WHERE product_id = ?;", id).Scan(&stockRefCount); err != nil {
+		return DeleteProductResult{}, err
+	}
+	totalRefs := orderRefCount + stockRefCount
 
-	if refCount == 0 {
+	if totalRefs == 0 {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM products WHERE id = ?;", id); err != nil {
 			return DeleteProductResult{}, err
 		}
@@ -176,7 +180,7 @@ func (s *Store) DeleteProduct(ctx context.Context, id int64) (DeleteProductResul
 		ProductID: id,
 		Deleted:   false,
 		Archived:  true,
-		Message:   fmt.Sprintf("Archived %s (%s): hidden from POS & Preorder while preserving %d past order line(s).", name, sku, refCount),
+		Message:   fmt.Sprintf("Archived %s (%s): hidden from POS & Preorder while preserving %d historical record(s).", name, sku, totalRefs),
 	}, nil
 }
 
@@ -236,12 +240,12 @@ func (s *Store) UpsertProductsBulk(ctx context.Context, products []domain.Produc
 
 func sanitizeProduct(p *domain.Product) error {
 	p.SKU = domain.NormalizeSKU(p.SKU)
-	p.Name = strings.TrimSpace(p.Name)
-	p.Category = strings.TrimSpace(p.Category)
-	p.Unit = strings.ToLower(strings.TrimSpace(p.Unit))
+	p.Name = sanitizePlainText(p.Name, 100)
+	p.Category = sanitizePlainText(p.Category, 60)
+	p.Unit = strings.ToLower(sanitizePlainText(p.Unit, 24))
 
-	if p.SKU == "" || len(p.SKU) > 32 {
-		return fmt.Errorf("%w: SKU must be 1..32 characters", domain.ErrInvalidInput)
+	if p.SKU == "" || len(p.SKU) > 32 || containsControlChars(p.SKU) {
+		return fmt.Errorf("%w: SKU must be 1..32 printable characters", domain.ErrInvalidInput)
 	}
 	if p.Name == "" || len(p.Name) > 100 {
 		return fmt.Errorf("%w: product name must be 1..100 characters", domain.ErrInvalidInput)
@@ -255,7 +259,10 @@ func sanitizeProduct(p *domain.Product) error {
 	if p.PriceCents < 0 || p.PriceCents > domain.MaxPriceCents {
 		return fmt.Errorf("%w: price_cents out of bounds", domain.ErrInvalidInput)
 	}
-	if p.LowStockMilli < 0 {
+	if p.StockMilli < -domain.MaxStockMilli || p.StockMilli > domain.MaxStockMilli {
+		return fmt.Errorf("%w: stock_milli out of bounds", domain.ErrInvalidInput)
+	}
+	if p.LowStockMilli < 0 || p.LowStockMilli > domain.MaxStockMilli {
 		p.LowStockMilli = 0
 	}
 	return nil

@@ -108,11 +108,15 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/admin/login", s.handleAdminLogin)
 	s.mux.HandleFunc("POST /api/v1/admin/logout", s.handleAdminLogout)
 	s.mux.HandleFunc("POST /api/v1/admin/password", s.handleAdminChangePassword)
+	s.mux.HandleFunc("POST /api/v1/admin/verify-db", s.handleVerifyDB)
 
 	s.mux.HandleFunc("GET /api/v1/products", s.handleListProducts)
 	s.mux.HandleFunc("POST /api/v1/products", s.handleCreateProduct)
 	s.mux.HandleFunc("PUT /api/v1/products/{id}", s.handleUpdateProduct)
 	s.mux.HandleFunc("DELETE /api/v1/products/{id}", s.handleDeleteProduct)
+
+	s.mux.HandleFunc("POST /api/v1/inventory/receive", s.handleReceiveStockBatch)
+	s.mux.HandleFunc("GET /api/v1/inventory/movements", s.handleListStockMovements)
 
 	s.mux.HandleFunc("GET /api/v1/orders", s.handleListOrders)
 	s.mux.HandleFunc("POST /api/v1/orders", s.handleCreateOrder)

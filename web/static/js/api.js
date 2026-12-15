@@ -72,12 +72,16 @@ export const api = {
   adminLogout: () => request("/api/v1/admin/logout", { method: "POST" }),
   changeAdminPassword: (current_password, new_password) =>
     request("/api/v1/admin/password", { method: "POST", body: { current_password, new_password } }),
+  verifyDB: () => request("/api/v1/admin/verify-db", { method: "POST" }),
 
   listProducts: (includeInactive = false) =>
     request(`/api/v1/products?include_inactive=${includeInactive ? "1" : "0"}`),
   createProduct: (payload) => request("/api/v1/products", { method: "POST", body: payload }),
   updateProduct: (id, payload) => request(`/api/v1/products/${id}`, { method: "PUT", body: payload }),
   deleteProduct: (id) => request(`/api/v1/products/${id}`, { method: "DELETE" }),
+
+  receiveStockBatch: (payload) => request("/api/v1/inventory/receive", { method: "POST", body: payload }),
+  listStockMovements: (limit = 50) => request(`/api/v1/inventory/movements?limit=${limit}`),
 
   listOrders: (params = {}) => {
     const qs = new URLSearchParams();
