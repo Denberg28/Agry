@@ -26,13 +26,20 @@ const (
 type PaymentStatus string
 
 const (
-	PaymentUnpaid PaymentStatus = "UNPAID"
-	PaymentPaid   PaymentStatus = "PAID"
-	PaymentVoided PaymentStatus = "VOIDED"
+	PaymentUnpaid            PaymentStatus = "UNPAID"
+	PaymentPending           PaymentStatus = "PENDING"
+	PaymentPaid              PaymentStatus = "PAID"
+	PaymentPartiallyRefunded PaymentStatus = "PARTIALLY_REFUNDED"
+	PaymentRefunded          PaymentStatus = "REFUNDED"
+	PaymentFailed            PaymentStatus = "FAILED"
+	PaymentExpired           PaymentStatus = "EXPIRED"
+	PaymentVoided            PaymentStatus = "VOIDED"
 )
 
 const (
 	MethodCash    = "CASH"
+	MethodGCash   = "GCASH"
+	MethodQRPh    = "QRPH"
 	MethodEWallet = "EWALLET"
 	MethodCard    = "CARD"
 	MethodVoucher = "VOUCHER"
@@ -349,6 +356,132 @@ type SystemAuditEvent struct {
 	Detail        string `json:"detail"`
 	IPAddr        string `json:"ip_addr"`
 	CreatedAt     string `json:"created_at"`
+}
+
+// PaymentTxStatus tracks the independent lifecycle of one payment attempt/session.
+// Never store raw card numbers, CVVs, or sensitive card authentication data.
+type PaymentTxStatus string
+
+const (
+	TxStatusPending           PaymentTxStatus = "PENDING"
+	TxStatusAwaitingPayment   PaymentTxStatus = "AWAITING_PAYMENT"
+	TxStatusPaid              PaymentTxStatus = "PAID"
+	TxStatusFailed            PaymentTxStatus = "FAILED"
+	TxStatusExpired           PaymentTxStatus = "EXPIRED"
+	TxStatusCancelled         PaymentTxStatus = "CANCELLED"
+	TxStatusPartiallyRefunded PaymentTxStatus = "PARTIALLY_REFUNDED"
+	TxStatusRefunded          PaymentTxStatus = "REFUNDED"
+)
+
+// PaymentTransaction represents a single immutable-audit payment session or settlement attempt.
+type PaymentTransaction struct {
+	ID                  int64           `json:"id"`
+	OrderID             int64           `json:"order_id"`
+	QueueNumber         string          `json:"queue_number,omitempty"`
+	BusinessDate        string          `json:"business_date"`
+	IdempotencyKey      string          `json:"idempotency_key"`
+	Provider            string          `json:"provider"`
+	PaymentMethod       string          `json:"payment_method"`
+	Status              PaymentTxStatus `json:"status"`
+	AmountCents         int64           `json:"amount_cents"`
+	RefundedCents       int64           `json:"refunded_cents"`
+	Currency            string          `json:"currency"`
+	AmountTenderedCents int64           `json:"amount_tendered_cents"`
+	ChangeCents         int64           `json:"change_cents"`
+	ProviderSessionID   string          `json:"provider_session_id,omitempty"`
+	ProviderPaymentID   string          `json:"provider_payment_id,omitempty"`
+	ProviderReference   string          `json:"provider_reference,omitempty"`
+	CheckoutURL         string          `json:"checkout_url,omitempty"`
+	QRPayload           string          `json:"qr_payload,omitempty"`
+	FailureReason       string          `json:"failure_reason,omitempty"`
+	ExpiresAt           string          `json:"expires_at,omitempty"`
+	PaidAt              string          `json:"paid_at,omitempty"`
+	CreatedBy           string          `json:"created_by"`
+	CreatedAt           string          `json:"created_at"`
+	UpdatedAt           string          `json:"updated_at"`
+	Refunds             []PaymentRefund `json:"refunds,omitempty"`
+}
+
+// PaymentRefund tracks a full or partial refund/reversal tied to a paid transaction.
+type PaymentRefund struct {
+	ID               int64  `json:"id"`
+	PaymentID        int64  `json:"payment_id"`
+	OrderID          int64  `json:"order_id"`
+	IdempotencyKey   string `json:"idempotency_key"`
+	Provider         string `json:"provider"`
+	ProviderRefundID string `json:"provider_refund_id,omitempty"`
+	AmountCents      int64  `json:"amount_cents"`
+	Reason           string `json:"reason"`
+	Status           string `json:"status"` // SUCCEEDED, PENDING, FAILED
+	Actor            string `json:"actor"`
+	CreatedAt        string `json:"created_at"`
+	UpdatedAt        string `json:"updated_at"`
+}
+
+// PaymentWebhookEvent records every received gateway webhook for idempotent deduplication.
+type PaymentWebhookEvent struct {
+	ID              int64  `json:"id"`
+	Provider        string `json:"provider"`
+	ProviderEventID string `json:"provider_event_id"`
+	EventType       string `json:"event_type"`
+	SignatureValid  bool   `json:"signature_valid"`
+	PaymentID       int64  `json:"payment_id"`
+	OrderID         int64  `json:"order_id"`
+	PayloadSHA256   string `json:"payload_sha256"`
+	ProcessedStatus string `json:"processed_status"` // PROCESSED, DUPLICATE, IGNORED, FAILED
+	Detail          string `json:"detail"`
+	ReceivedAt      string `json:"received_at"`
+	ProcessedAt     string `json:"processed_at"`
+}
+
+// CreatePaymentSessionInput requests a new provider-backed payment session for an order.
+type CreatePaymentSessionInput struct {
+	ClientRequestID     string `json:"client_request_id"`
+	ExpectedVersion     int64  `json:"expected_version"`
+	Provider            string `json:"provider"`       // cash, sandbox, paymongo, maya, xendit
+	PaymentMethod       string `json:"payment_method"` // CASH, GCASH, QRPH, CARD, EWALLET, VOUCHER
+	AmountTenderedCents int64  `json:"amount_tendered_cents"`
+	CompleteAfterPay    bool   `json:"complete_after_pay"`
+	ExpirySeconds       int64  `json:"expiry_seconds"`
+	ReturnURL           string `json:"return_url"`
+	Actor               string `json:"actor"`
+}
+
+// RefundPaymentInput requests a full or partial refund with mandatory reason.
+type RefundPaymentInput struct {
+	ClientRequestID string `json:"client_request_id"`
+	AmountCents     int64  `json:"amount_cents"` // 0 = full remaining refundable balance
+	Reason          string `json:"reason"`
+	Actor           string `json:"actor"`
+}
+
+// ProviderReconciliationRow aggregates daily payment settlement for one provider + method pair.
+type ProviderReconciliationRow struct {
+	Provider        string `json:"provider"`
+	PaymentMethod   string `json:"payment_method"`
+	PaidCount       int    `json:"paid_count"`
+	PendingCount    int    `json:"pending_count"`
+	FailedCount     int    `json:"failed_count"`
+	ExpiredCount    int    `json:"expired_count"`
+	GrossPaidCents  int64  `json:"gross_paid_cents"`
+	RefundedCents   int64  `json:"refunded_cents"`
+	NetSettledCents int64  `json:"net_settled_cents"`
+}
+
+// PaymentReconciliationReport provides daily Philippine-time payment gateway settlement totals.
+type PaymentReconciliationReport struct {
+	BusinessDate        string                      `json:"business_date"`
+	TotalTransactions   int                         `json:"total_transactions"`
+	PaidTransactions    int                         `json:"paid_transactions"`
+	PendingTransactions int                         `json:"pending_transactions"`
+	FailedTransactions  int                         `json:"failed_transactions"`
+	ExpiredTransactions int                         `json:"expired_transactions"`
+	GrossPaidCents      int64                       `json:"gross_paid_cents"`
+	RefundedCents       int64                       `json:"refunded_cents"`
+	NetSettledCents     int64                       `json:"net_settled_cents"`
+	UnmatchedOrders     int                         `json:"unmatched_orders"`
+	ByProviderMethod    []ProviderReconciliationRow `json:"by_provider_method"`
+	Transactions        []PaymentTransaction        `json:"transactions"`
 }
 
 // DefaultSettings returns the authoritative initial settings for a new installation.

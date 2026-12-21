@@ -2,6 +2,24 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.5.0-rc.1] — 2026-12-21 (Test Candidate — Phase 2: Provider-Independent Payment Gateway Architecture)
+
+### Added
+- **Provider-Independent Payment Gateway Architecture (`internal/payments/*`)**:
+  - Added single authoritative `Provider` interface and `Registry` supporting interchangeable adapters without rewriting POS logic:
+    - `CashAdapter` (`cash`): Always-available offline `CASH` and `VOUCHER` settlement.
+    - `SandboxAdapter` (`sandbox`): Built-in offline simulator for `QRPH`, `GCASH`, `CARD`, and `EWALLET` with dynamic QR payload generation, cryptographic HMAC-SHA256 webhooks (`X-Agry-Sandbox-Signature`), server-side verification, failure/expiry simulation, and refunds.
+    - `PayMongoAdapter` (`paymongo`), `MayaAdapter` (`maya`), and `XenditAdapter` (`xendit`): Production-ready pure-Go HTTP adapters configured strictly via environment variables (never stored in frontend or plain SQLite) with exact integer centavo amounts, official signed webhook verification (`Paymongo-Signature` with 5-min replay window, `X-Maya-Signature`, `X-Callback-Token`), server-side verification, and refunds.
+- **Separated Payment Ledger, Idempotent Webhooks & Daily Reconciliation (SQLite Schema v5 & D1 Migration `0003_payments.sql`)**:
+  - Added `payment_transactions`, `payment_refunds`, and `payment_webhook_events` tables (never storing raw card numbers, CVVs, or card auth secrets).
+  - Added `/api/v1/payments/providers`, `POST /api/v1/payments/offline-mode`, `POST /api/v1/orders/{id}/payments/session` (idempotent), `GET /api/v1/orders/{id}/payments`, `GET /api/v1/payments/{id}/qr.svg` (offline SVG dynamic QR), `POST /api/v1/payments/{id}/verify` (server-side verification), `POST /api/v1/payments/{id}/cancel` (unlocks order for retry/cash fallback), `POST /api/v1/payments/{id}/refund` (`ADMIN`/`MANAGER` full/partial centavo refund with mandatory reason), `POST /api/v1/webhooks/payments/{provider}` (cryptographically signed + idempotent deduplication), `POST /api/v1/payments/sandbox/simulate`, `GET /api/v1/payments/reconciliation`, `GET /api/v1/payments/webhooks`, and `GET /api/v1/interop/payments.csv`.
+  - Direct counter `CreateOrder` (`pay_now`) and `PayOrder` automatically record matching `payment_transactions` rows in the same ACID transaction so daily reconciliation accounts for 100% of sales with zero unmatched orders.
+- **Web UI Payment Upgrades (`web/static/js/app.js`, `api.js`, `index.html`)**:
+  - Upgraded Checkout modal with `CASH`, `QRPH`, `GCASH`, `CARD`, `EWALLET`, and `VOUCHER`; automatically disables online methods when offline or in Cash-Only Mode while keeping Cash 100% operational.
+  - Added **Dynamic Payment QR** modal (offline-rendered SVG QR, server-side **Verify Status**, **Cancel & Pay Cash** recovery, and sandbox signed-webhook simulator buttons).
+  - Added **Daily Payment Reconciliation** modal (Gross/Refunded/Net PHT KPIs, provider+method table, **Payments CSV** export, and Manager/Admin **Refund** workflow) plus **Online Payments / Offline Cash-Only** toggle.
+- **Automated Tests**: Added `internal/payments/payments_test.go` (mock PayMongo HTTP + HMAC replay tests, Maya/Xendit webhook verification, offline-mode isolation), `internal/api/payments_test.go` (full E2E payment session, dynamic QR, forged webhook `401`, signed webhook settlement, refund RBAC & math, offline fallback, reconciliation & CSV), and expanded `worker/test/worker.test.ts`.
+
 ## [0.4.0-rc.1] — 2026-12-21 (Test Candidate — Phase 1: RBAC Staff Accounts, Security Hardening & Go/Worker Parity)
 
 ### Added

@@ -15,14 +15,16 @@ import (
 	"github.com/Denberg28/Agry/internal/config"
 	"github.com/Denberg28/Agry/internal/domain"
 	"github.com/Denberg28/Agry/internal/events"
+	"github.com/Denberg28/Agry/internal/payments"
 	"github.com/Denberg28/Agry/internal/store"
 )
 
-// Server wires HTTP routes, security headers, SSE streaming, and embedded UI assets.
+// Server wires HTTP routes, security headers, SSE streaming, payment gateways, and embedded UI assets.
 type Server struct {
 	cfg               config.Config
 	store             *store.Store
 	broker            *events.Broker
+	payments          *payments.Registry
 	uiFS              fs.FS
 	mux               *http.ServeMux
 	preorderLimiter   *ipRateLimiter
@@ -36,6 +38,7 @@ func NewServer(cfg config.Config, st *store.Store, broker *events.Broker, uiFS f
 		cfg:               cfg,
 		store:             st,
 		broker:            broker,
+		payments:          payments.NewRegistry(payments.ConfigFromEnv()),
 		uiFS:              uiFS,
 		mux:               http.NewServeMux(),
 		preorderLimiter:   newIPRateLimiter(10, time.Minute),
@@ -44,6 +47,13 @@ func NewServer(cfg config.Config, st *store.Store, broker *events.Broker, uiFS f
 	}
 	s.registerRoutes()
 	return s
+}
+
+// SetPaymentRegistry replaces the payment provider registry (used for custom config or tests).
+func (s *Server) SetPaymentRegistry(reg *payments.Registry) {
+	if reg != nil {
+		s.payments = reg
+	}
 }
 
 // ServeHTTP applies offline-safe security headers, cross-origin CSRF protection,
@@ -67,7 +77,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// API — Cross-origin CSRF guard
 	// Blocks drive-by browser requests from external websites targeting localhost/LAN POS.
-	if strings.HasPrefix(r.URL.Path, "/api/") && isMutatingMethod(r.Method) {
+	// Server-to-server signed payment webhooks authenticate cryptographically instead.
+	if strings.HasPrefix(r.URL.Path, "/api/") && isMutatingMethod(r.Method) && !strings.HasPrefix(r.URL.Path, "/api/v1/webhooks/") {
 		if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
 			writeError(w, http.StatusForbidden, "cross-site API mutation blocked")
 			return
@@ -83,8 +94,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// API — Optional LAN PIN protection
 	// Protects sensitive staff reads (orders/reports/exports), all staff mutations,
-	// and raw SQLite backups when AGRY_LAN_PIN is set. Public Android preorders and
-	// least-privilege customer display queue remain accessible without staff PIN.
+	// and raw SQLite backups when AGRY_LAN_PIN is set. Public Android preorders,
+	// least-privilege customer display queue, and cryptographically signed payment
+	// webhooks remain accessible without staff PIN.
 	if s.cfg.LANPin != "" && requiresLANPin(r) {
 		pin := strings.TrimSpace(r.Header.Get("X-Agry-Pin"))
 		if subtle.ConstantTimeCompare([]byte(pin), []byte(s.cfg.LANPin)) != 1 {
@@ -126,13 +138,19 @@ func requiresLANPin(r *http.Request) bool {
 	if r.URL.Path == "/api/v1/preorder/orders" && r.Method == http.MethodPost {
 		return false
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/webhooks/") && r.Method == http.MethodPost {
+		return false
+	}
 	if r.Method == http.MethodGet {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/api/v1/orders"),
 			strings.HasPrefix(r.URL.Path, "/api/v1/reports/"),
 			strings.HasPrefix(r.URL.Path, "/api/v1/audit/"),
 			strings.HasPrefix(r.URL.Path, "/api/v1/users"),
+			r.URL.Path == "/api/v1/payments/reconciliation",
+			r.URL.Path == "/api/v1/payments/webhooks",
 			r.URL.Path == "/api/v1/interop/orders.csv",
+			r.URL.Path == "/api/v1/interop/payments.csv",
 			r.URL.Path == "/api/v1/interop/backup.db":
 			return true
 		default:
@@ -186,6 +204,21 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/orders/{id}/void", s.handleVoidOrder)
 	s.mux.HandleFunc("GET /api/v1/orders/{id}/receipt", s.handleGetReceipt)
 	s.mux.HandleFunc("GET /api/v1/orders/{id}/audit", s.handleListAudit)
+	s.mux.HandleFunc("GET /api/v1/orders/{id}/payments", s.handleListOrderPayments)
+	s.mux.HandleFunc("POST /api/v1/orders/{id}/payments/session", s.handleCreatePaymentSession)
+
+	// API — Provider-independent Payment Gateway, Dynamic QR, Webhooks, Refunds & Reconciliation
+	s.mux.HandleFunc("GET /api/v1/payments/providers", s.handleListPaymentProviders)
+	s.mux.HandleFunc("POST /api/v1/payments/offline-mode", s.handleSetPaymentOfflineMode)
+	s.mux.HandleFunc("GET /api/v1/payments/reconciliation", s.handlePaymentReconciliation)
+	s.mux.HandleFunc("GET /api/v1/payments/webhooks", s.handleListWebhookEvents)
+	s.mux.HandleFunc("POST /api/v1/payments/sandbox/simulate", s.handleSandboxSimulate)
+	s.mux.HandleFunc("GET /api/v1/payments/{id}", s.handleGetPayment)
+	s.mux.HandleFunc("GET /api/v1/payments/{id}/qr.svg", s.handlePaymentQRSVG)
+	s.mux.HandleFunc("POST /api/v1/payments/{id}/verify", s.handleVerifyPayment)
+	s.mux.HandleFunc("POST /api/v1/payments/{id}/cancel", s.handleCancelPayment)
+	s.mux.HandleFunc("POST /api/v1/payments/{id}/refund", s.handleRefundPayment)
+	s.mux.HandleFunc("POST /api/v1/webhooks/payments/{provider}", s.handlePaymentWebhook)
 
 	s.mux.HandleFunc("GET /api/v1/reports/daily", s.handleDailyReport)
 
@@ -198,6 +231,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/interop/catalog.csv", s.handleExportCatalogCSV)
 	s.mux.HandleFunc("POST /api/v1/interop/catalog.csv", s.handleImportCatalogCSV)
 	s.mux.HandleFunc("GET /api/v1/interop/orders.csv", s.handleExportOrdersCSV)
+	s.mux.HandleFunc("GET /api/v1/interop/payments.csv", s.handleExportPaymentsCSV)
 	s.mux.HandleFunc("GET /api/v1/interop/backup.db", s.handleDownloadBackup)
 	s.mux.HandleFunc("GET /api/v1/interop/preorder-qr.svg", s.handlePreorderQR)
 
@@ -279,21 +313,25 @@ func writeDomainError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrForbidden),
 		errors.Is(err, domain.ErrForbiddenToken):
 		writeError(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, domain.ErrUnauthorized):
+	case errors.Is(err, domain.ErrUnauthorized),
+		errors.Is(err, domain.ErrInvalidSignature):
 		writeError(w, http.StatusUnauthorized, err.Error())
 	case errors.Is(err, domain.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, domain.ErrPreordersDisabled):
+	case errors.Is(err, domain.ErrPreordersDisabled),
+		errors.Is(err, domain.ErrPaymentUnavailable):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, domain.ErrConflict),
 		errors.Is(err, domain.ErrDuplicateSKU),
 		errors.Is(err, domain.ErrDuplicateUsername),
-		errors.Is(err, domain.ErrOutOfStock):
+		errors.Is(err, domain.ErrOutOfStock),
+		errors.Is(err, domain.ErrPaymentAlreadyPaid):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrInvalidInput),
 		errors.Is(err, domain.ErrInvalidTransition),
 		errors.Is(err, domain.ErrUnpaidOrder),
-		errors.Is(err, domain.ErrInsufficientPay):
+		errors.Is(err, domain.ErrInsufficientPay),
+		errors.Is(err, domain.ErrRefundExceedsPaid):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, err.Error())

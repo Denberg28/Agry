@@ -208,6 +208,69 @@ func WriteOrdersCSV(w io.Writer, orders []domain.Order) error {
 	return cw.Error()
 }
 
+// WritePaymentsCSV exports daily payment ledger transactions for accounting/reconciliation.
+func WritePaymentsCSV(w io.Writer, txs []domain.PaymentTransaction) error {
+	cw := csv.NewWriter(w)
+	header := []string{
+		"payment_id",
+		"order_id",
+		"queue_number",
+		"business_date",
+		"provider",
+		"payment_method",
+		"status",
+		"currency",
+		"amount",
+		"refunded",
+		"net_settled",
+		"tendered",
+		"change",
+		"provider_session_id",
+		"provider_payment_id",
+		"provider_reference",
+		"failure_reason",
+		"paid_at",
+		"created_by",
+		"created_at",
+	}
+	if err := cw.Write(header); err != nil {
+		return err
+	}
+	for _, tx := range txs {
+		net := int64(0)
+		if tx.Status == domain.TxStatusPaid || tx.Status == domain.TxStatusPartiallyRefunded || tx.Status == domain.TxStatusRefunded {
+			net = tx.AmountCents - tx.RefundedCents
+		}
+		row := []string{
+			strconv.FormatInt(tx.ID, 10),
+			strconv.FormatInt(tx.OrderID, 10),
+			safeCSVText(tx.QueueNumber),
+			tx.BusinessDate,
+			safeCSVText(tx.Provider),
+			safeCSVText(tx.PaymentMethod),
+			string(tx.Status),
+			tx.Currency,
+			FormatCentsPlain(tx.AmountCents),
+			FormatCentsPlain(tx.RefundedCents),
+			FormatCentsPlain(net),
+			FormatCentsPlain(tx.AmountTenderedCents),
+			FormatCentsPlain(tx.ChangeCents),
+			safeCSVText(tx.ProviderSessionID),
+			safeCSVText(tx.ProviderPaymentID),
+			safeCSVText(tx.ProviderReference),
+			safeCSVText(tx.FailureReason),
+			tx.PaidAt,
+			safeCSVText(tx.CreatedBy),
+			tx.CreatedAt,
+		}
+		if err := cw.Write(row); err != nil {
+			return err
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
 // Interop — CSV formula injection protection
 // Neutralizes leading spreadsheet trigger characters (=, +, -, @, tab, CR) on text
 // fields so Windows Excel never executes untrusted vehicle notes or void reasons.

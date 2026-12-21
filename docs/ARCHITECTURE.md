@@ -117,3 +117,10 @@ Agry is a fast-food-style drive-thru ordering and Point-of-Sale (POS) platform t
   - Remote transport hardening enforces `Strict-Transport-Security` on HTTPS and rejects cleartext remote HTTP on non-private hosts (`426 Upgrade Required`).
 - **Philippine BIR Non-Accreditation Notice**: Receipts and reports are operational documents only; Agry is not yet BIR-accredited and must undergo formal BIR POS/PTU review before issuing official tax invoices in the Philippines.
 
+## 8. Provider-Independent Payment Gateway Architecture (`v0.5.0-rc.1` — Phase 2)
+
+- **Adapter Interface (`internal/payments/provider.go`)**: Every gateway (`cash`, `sandbox`, `paymongo`, `maya`, `xendit`) implements `Provider` (`CreateSession`, `VerifyPayment`, `VerifyAndParseWebhook`, `RefundPayment`, `Capabilities`), keeping POS order/UI logic decoupled from merchant processor specifics.
+- **Order vs. Payment Separation (Schema v5 / D1 `0003_payments.sql`)**: `payment_transactions`, `payment_refunds`, and `payment_webhook_events` track independent payment states (`PENDING`, `AWAITING_PAYMENT`, `PAID`, `FAILED`, `EXPIRED`, `CANCELLED`, `PARTIALLY_REFUNDED`, `REFUNDED`) without coupling to `QUEUED -> PACKING -> READY -> COMPLETED`. Raw card PANs, CVVs, and authentication secrets are never accepted or persisted.
+- **Zero-Trust Settlement & Offline Cash Continuity**: Online methods settle only via server-side verification (`POST /api/v1/payments/{id}/verify`) or cryptographically verified, idempotently deduplicated webhooks (`POST /api/v1/webhooks/payments/{provider}`). When offline or when `AGRY_OFFLINE_MODE=true`, online gateways are cleanly disabled (`503`) while offline Cash remains 100% operational.
+
+

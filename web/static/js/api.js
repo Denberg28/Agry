@@ -111,6 +111,23 @@ export const api = {
   listAudit: (id) => request(`/api/v1/orders/${id}/audit`),
   dailyReport: (date) => request(`/api/v1/reports/daily?date=${encodeURIComponent(date)}`),
 
+  paymentProviders: () => request("/api/v1/payments/providers"),
+  setPaymentOfflineMode: (offline_mode) =>
+    request("/api/v1/payments/offline-mode", { method: "POST", body: { offline_mode: Boolean(offline_mode) } }),
+  createPaymentSession: (orderId, payload) =>
+    request(`/api/v1/orders/${orderId}/payments/session`, { method: "POST", body: payload }),
+  listOrderPayments: (orderId) => request(`/api/v1/orders/${orderId}/payments`),
+  verifyPayment: (paymentId, complete_after_pay = false) =>
+    request(`/api/v1/payments/${paymentId}/verify`, { method: "POST", body: { complete_after_pay } }),
+  cancelPayment: (paymentId, reason = "") =>
+    request(`/api/v1/payments/${paymentId}/cancel`, { method: "POST", body: { reason } }),
+  refundPayment: (paymentId, payload) =>
+    request(`/api/v1/payments/${paymentId}/refund`, { method: "POST", body: payload }),
+  simulateSandboxPayment: (payment_id, outcome, reason = "") =>
+    request("/api/v1/payments/sandbox/simulate", { method: "POST", body: { payment_id, outcome, reason } }),
+  paymentReconciliation: (date) =>
+    request(`/api/v1/payments/reconciliation?date=${encodeURIComponent(date || "")}`),
+
   downloadBackup: async () => {
     const headers = new Headers();
     const pin = getStoredPin();

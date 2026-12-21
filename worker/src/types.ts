@@ -8,6 +8,16 @@ export interface Env {
   AGRY_ADMIN_PASSWORD?: string;
   AGRY_DEPLOYMENT_MODE?: string;
   AGRY_ALLOWED_ORIGINS?: string;
+  AGRY_OFFLINE_MODE?: string;
+  AGRY_PAYMENT_SANDBOX?: string;
+  AGRY_SANDBOX_WEBHOOK_SECRET?: string;
+  AGRY_PAYMONGO_SECRET_KEY?: string;
+  AGRY_PAYMONGO_WEBHOOK_SECRET?: string;
+  AGRY_MAYA_PUBLIC_KEY?: string;
+  AGRY_MAYA_SECRET_KEY?: string;
+  AGRY_MAYA_WEBHOOK_SECRET?: string;
+  AGRY_XENDIT_SECRET_KEY?: string;
+  AGRY_XENDIT_CALLBACK_TOKEN?: string;
 }
 
 export interface Product {
@@ -182,7 +192,7 @@ export class HttpError extends Error {
   }
 }
 
-export const APP_VERSION = "0.4.0-rc.1";
+export const APP_VERSION = "0.5.0-rc.1";
 export const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 
 export function securityHeaders(isHTTPS = false): Record<string, string> {

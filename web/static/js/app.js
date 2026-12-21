@@ -43,6 +43,10 @@ const state = {
   activeOrders: [],
   todayOrders: [],
   report: null,
+  paymentConfig: {
+    offline_mode: false,
+    providers: [],
+  },
   selectedCategory: "All",
   searchQuery: "",
 
@@ -318,15 +322,17 @@ async function syncAll() {
     }
 
     const today = todayLocalISO();
-    const [settings, prodRes, activeRes, preorderRes, todayRes] = await Promise.all([
+    const [settings, prodRes, activeRes, preorderRes, todayRes, payProv] = await Promise.all([
       api.getSettings(),
       api.listProducts(true),
       api.listOrders({ active: true }),
       api.listOrders({ status: "PREORDER", limit: 100 }),
       api.listOrders({ date: today, limit: 100 }),
+      api.paymentProviders().catch(() => state.paymentConfig),
     ]);
 
     state.settings = settings;
+    state.paymentConfig = payProv && Array.isArray(payProv.providers) ? payProv : state.paymentConfig;
     state.allProducts = prodRes.products || [];
     state.products = state.allProducts.filter((p) => p.active);
     state.activeOrders = activeRes.orders || [];
@@ -1218,8 +1224,23 @@ function renderPickupWindow() {
 }
 
 // ==========================================================================
-// Payment, Receipt, Void/Cancel & PIN Modals
+// Payment, Dynamic QR Gateway Session, Refunds, Reconciliation & Receipt Modals
+// Never trusts browser redirects or screenshots: online methods settle strictly via
+// server-side Verify or cryptographically signed webhooks. Offline Cash always works.
 // ==========================================================================
+function isOnlinePaymentsAvailable() {
+  if (navigator.onLine === false) return false;
+  if (state.paymentConfig && state.paymentConfig.offline_mode) return false;
+  const provs = (state.paymentConfig && state.paymentConfig.providers) || [];
+  return provs.some((p) => p.online && p.available);
+}
+
+function activeOnlineProviderForMethod(method) {
+  if (!isOnlinePaymentsAvailable()) return null;
+  const provs = (state.paymentConfig && state.paymentConfig.providers) || [];
+  return provs.find((p) => p.online && p.available && (p.supported_methods || []).includes(method)) || null;
+}
+
 function openPaymentModal({ mode, order = null }) {
   const sym = state.settings.currency_symbol;
   const totalCents =
@@ -1227,13 +1248,35 @@ function openPaymentModal({ mode, order = null }) {
       ? order.total_cents
       : computeTicketTotals(state.draft.items, state.draft.discountType, state.draft.discountValue, state.settings.tax_rate_bps).total;
 
-  let method = "CASH";
-  const methodSelect = el("select", { id: "pay-method", class: "select" }, [
-    el("option", { value: "CASH", text: "Cash" }),
-    el("option", { value: "EWALLET", text: "E-Wallet (GCash / Maya)" }),
-    el("option", { value: "CARD", text: "Card / Tap" }),
-    el("option", { value: "VOUCHER", text: "Agri Voucher / Credit" }),
-  ]);
+  const onlineReady = isOnlinePaymentsAvailable();
+  const methodOptions = [
+    { value: "CASH", label: "Cash (Offline Always Available)", online: false },
+    { value: "QRPH", label: "QR Ph — Dynamic QR Code", online: true },
+    { value: "GCASH", label: "GCash (Gateway QR / Wallet)", online: true },
+    { value: "CARD", label: "Credit / Debit Card (Gateway)", online: true },
+    { value: "EWALLET", label: "Other E-Wallet (Maya / GrabPay)", online: true },
+    { value: "VOUCHER", label: "Agri Voucher / Counter Credit", online: false },
+  ];
+
+  const methodSelect = el(
+    "select",
+    { id: "pay-method", class: "select" },
+    methodOptions.map((opt) => {
+      const prov = opt.online ? activeOnlineProviderForMethod(opt.value) : null;
+      const disabled = opt.online && !prov;
+      const suffix = disabled ? " [Unavailable Offline]" : prov && prov.sandbox ? " (Sandbox)" : prov ? ` (${prov.name})` : "";
+      return el("option", { value: opt.value, text: opt.label + suffix, disabled });
+    })
+  );
+
+  const offlineNotice = !onlineReady
+    ? el("div", {
+        style:
+          "padding: 8px 10px; border-radius: var(--radius-sm); background: var(--ui-warn-soft); color: var(--ui-warn); font-size: 12.5px; font-weight: 600;",
+        text: "Offline / Cash-Only Mode: Online gateways (QR Ph, GCash, Card) are disabled. Cash checkout remains 100% operational.",
+      })
+    : null;
+
   const tenderedInput = el("input", {
     id: "pay-tendered",
     class: "input num",
@@ -1247,7 +1290,7 @@ function openPaymentModal({ mode, order = null }) {
     id: "pay-ref",
     class: "input",
     type: "text",
-    placeholder: "Reference # (optional for cash)",
+    placeholder: "Reference # (optional for cash/voucher)",
   });
   const completeCheck = el("input", {
     id: "pay-complete-check",
@@ -1260,26 +1303,12 @@ function openPaymentModal({ mode, order = null }) {
     text: `Change: ${formatMoney(0, sym)}`,
   });
 
-  function updateChange() {
-    const tendered = parseDecimalToCents(tenderedInput.value);
-    const diff = tendered - totalCents;
-    if (diff < 0) {
-      changeReadout.style.color = "var(--ui-danger)";
-      changeReadout.textContent = `Short by ${formatMoney(-diff, sym)}`;
-    } else {
-      changeReadout.style.color = "var(--ui-primary)";
-      changeReadout.textContent = `Change: ${formatMoney(diff, sym)}`;
-    }
-  }
-
-  methodSelect.addEventListener("change", () => {
-    method = methodSelect.value;
-    if (method !== "CASH") {
-      tenderedInput.value = (totalCents / 100).toFixed(2);
-    }
-    updateChange();
+  const cashOnlySection = el("div", { style: "display: flex; flex-direction: column; gap: 8px;" });
+  const gatewayInfoBox = el("div", {
+    class: "hidden",
+    style:
+      "padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--ui-border); background: var(--ui-surface-subtle); font-size: 12.5px; color: var(--ui-ink-secondary);",
   });
-  tenderedInput.addEventListener("input", updateChange);
 
   const quickBills = [
     { label: "Exact", val: totalCents },
@@ -1304,71 +1333,444 @@ function openPaymentModal({ mode, order = null }) {
       })
     )
   );
+  cashOnlySection.append(
+    el("div", {}, [el("label", { class: "label", text: "Amount Tendered" }), tenderedInput]),
+    billRow,
+    changeReadout,
+    el("div", {}, [el("label", { class: "label", text: "Payment Reference" }), refInput])
+  );
+
+  const confirmBtn = el("button", {
+    id: "btn-confirm-payment",
+    class: "btn btn-primary",
+    type: "button",
+    text: "Confirm Cash Payment",
+  });
+
+  function isGatewaySelected() {
+    return ["QRPH", "GCASH", "CARD", "EWALLET"].includes(methodSelect.value);
+  }
+
+  function updateChange() {
+    const tendered = parseDecimalToCents(tenderedInput.value);
+    const diff = tendered - totalCents;
+    if (diff < 0) {
+      changeReadout.style.color = "var(--ui-danger)";
+      changeReadout.textContent = `Short by ${formatMoney(-diff, sym)}`;
+    } else {
+      changeReadout.style.color = "var(--ui-primary)";
+      changeReadout.textContent = `Change: ${formatMoney(diff, sym)}`;
+    }
+  }
+
+  function refreshMethodUI() {
+    const gw = isGatewaySelected();
+    cashOnlySection.classList.toggle("hidden", gw);
+    gatewayInfoBox.classList.toggle("hidden", !gw);
+    if (gw) {
+      const prov = activeOnlineProviderForMethod(methodSelect.value);
+      gatewayInfoBox.textContent = prov
+        ? `Provider: ${prov.display_name}. Agry will generate a dynamic QR code and wait for server-side verification or a signed webhook before marking the order PAID (never trusting screenshots).`
+        : "No online gateway available for this method.";
+      confirmBtn.textContent = "Generate Dynamic QR / Start Session";
+    } else {
+      confirmBtn.textContent = methodSelect.value === "CASH" ? "Confirm Cash Payment" : "Confirm Voucher Settlement";
+      if (methodSelect.value !== "CASH") tenderedInput.value = (totalCents / 100).toFixed(2);
+      updateChange();
+    }
+  }
+
+  methodSelect.addEventListener("change", refreshMethodUI);
+  tenderedInput.addEventListener("input", updateChange);
+
+  confirmBtn.addEventListener("click", async () => {
+    const selectedMethod = methodSelect.value;
+    if (isGatewaySelected()) {
+      try {
+        let targetOrder = order;
+        if (mode === "draft") {
+          // Create the unpaid order first so the online payment session tracks against a real order ID.
+          const created = await api.createOrder({
+            client_request_id: state.draft.requestKey,
+            lane: state.draft.lane,
+            vehicle_tag: state.draft.vehicleTag.trim(),
+            notes: state.draft.notes.trim(),
+            discount_type: state.draft.discountType,
+            discount_value: state.draft.discountValue,
+            actor: "order-window",
+            items: state.draft.items.map((it) => ({
+              product_id: it.product_id,
+              qty_milli: it.qty_milli,
+              notes: it.notes || "",
+            })),
+          });
+          resetDraft();
+          targetOrder = created;
+        }
+        const prov = activeOnlineProviderForMethod(selectedMethod);
+        const sess = await api.createPaymentSession(targetOrder.id, {
+          client_request_id: makeIdempotencyKey(),
+          expected_version: targetOrder.version,
+          provider: prov ? prov.name : "",
+          payment_method: selectedMethod,
+          complete_after_pay: completeCheck.checked,
+        });
+        await syncAll();
+        openOnlinePaymentSessionModal(sess.payment, sess.order, completeCheck.checked);
+      } catch (err) {
+        if (!handleAdminAuthError(err)) toast(err.message, true);
+      }
+      return;
+    }
+
+    const tenderedCents = parseDecimalToCents(tenderedInput.value);
+    if (tenderedCents < totalCents) {
+      toast("Amount tendered is less than order total", true);
+      return;
+    }
+    if (mode === "draft") {
+      await submitDraftOrder({
+        method: selectedMethod,
+        ref: refInput.value.trim(),
+        tenderedCents,
+        completeImmediately: completeCheck.checked,
+        showReceipt: completeCheck.checked,
+      });
+    } else {
+      try {
+        const updated = await api.payOrder(order.id, {
+          expected_version: order.version,
+          payment_method: selectedMethod,
+          payment_ref: refInput.value.trim(),
+          amount_tendered_cents: tenderedCents,
+          complete_after_pay: completeCheck.checked,
+          actor: "pickup-window",
+        });
+        closeModal();
+        toast(`${updated.queue_number} paid (${formatMoney(updated.change_cents, sym)} change)`);
+        await syncAll();
+        openReceiptModal(updated.id);
+      } catch (err) {
+        if (!handleAdminAuthError(err)) {
+          toast(err.message, true);
+          if (err.status === 409) await syncAll();
+        }
+      }
+    }
+  });
 
   const title = mode === "existing" ? `Collect Payment — ${order.queue_number}` : "Pay & Send Drive-Thru Order";
   openModal(
     title,
     [
+      offlineNotice,
       el("div", { class: "kpi-box" }, [
         el("div", { class: "kpi-label", text: "Amount Due" }),
         el("div", { class: "kpi-value money", text: formatMoney(totalCents, sym) }),
       ]),
       el("div", {}, [el("label", { class: "label", text: "Payment Method" }), methodSelect]),
-      el("div", {}, [el("label", { class: "label", text: "Amount Tendered" }), tenderedInput]),
-      billRow,
-      changeReadout,
-      el("div", {}, [el("label", { class: "label", text: "Payment Reference" }), refInput]),
+      cashOnlySection,
+      gatewayInfoBox,
       el("label", { style: "display: flex; align-items: center; gap: 8px; font-size: 14px;" }, [
         completeCheck,
-        mode === "existing" ? "Mark order COMPLETED immediately" : "Grab-and-go (skip packing queue & complete now)",
+        mode === "existing" ? "Mark order COMPLETED once verified PAID" : "Grab-and-go (skip packing queue & complete once PAID)",
       ]),
     ],
-    [
-      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+    [el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }), confirmBtn]
+  );
+  refreshMethodUI();
+  tenderedInput.focus();
+  tenderedInput.select();
+}
+
+function openOnlinePaymentSessionModal(payment, order, completeAfterPay = false) {
+  const sym = state.settings.currency_symbol;
+  const isPaid = payment.status === "PAID";
+  const isTerminalFail = ["FAILED", "EXPIRED", "CANCELLED"].includes(payment.status);
+
+  const qrImg = el("img", {
+    src: `/api/v1/payments/${payment.id}/qr.svg?t=${Date.now()}`,
+    alt: `Dynamic Payment QR for ${order.queue_number}`,
+    width: "210",
+    height: "210",
+    style: "display: block; margin: 0 auto; border: 1px solid var(--ui-border); border-radius: var(--radius-sm); background: #fff; padding: 8px;",
+  });
+
+  async function verifyNow() {
+    try {
+      const res = await api.verifyPayment(payment.id, completeAfterPay);
+      await syncAll();
+      if (res.verified) {
+        closeModal();
+        toast(`Payment verified PAID (${res.payment.provider_reference || res.payment.provider})`);
+        openReceiptModal(res.order.id);
+      } else {
+        toast(`Gateway status: ${res.payment.status}`);
+        openOnlinePaymentSessionModal(res.payment, res.order, completeAfterPay);
+      }
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  async function cancelAndFallbackToCash() {
+    try {
+      const res = await api.cancelPayment(payment.id, "cashier switched to cash");
+      await syncAll();
+      toast("Online payment session cancelled — order unlocked for Cash checkout");
+      openPaymentModal({ mode: "existing", order: res.order });
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  async function simulate(outcome) {
+    try {
+      const res = await api.simulateSandboxPayment(payment.id, outcome, outcome === "FAILED" ? "insufficient wallet balance" : "");
+      await syncAll();
+      if (res.payment.status === "PAID") {
+        if (completeAfterPay && res.order.status !== "COMPLETED") {
+          await api.verifyPayment(res.payment.id, true).catch(() => {});
+          await syncAll();
+        }
+        closeModal();
+        toast(`Signed sandbox webhook verified PAID (${res.payment.provider_reference})`);
+        openReceiptModal(res.order.id);
+      } else {
+        toast(`Sandbox webhook applied: ${res.payment.status}`);
+        openOnlinePaymentSessionModal(res.payment, res.order, completeAfterPay);
+      }
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  const actions = [];
+  if (!isPaid && !isTerminalFail) {
+    actions.push(
+      el("button", { class: "btn btn-danger", type: "button", text: "Cancel & Pay Cash", onClick: cancelAndFallbackToCash }),
+      el("button", { class: "btn btn-primary", type: "button", text: "Verify Status (Server)", onClick: verifyNow })
+    );
+  } else if (isTerminalFail) {
+    actions.push(
+      el("button", { class: "btn", type: "button", text: "Close", onClick: closeModal }),
       el("button", {
-        id: "btn-confirm-payment",
         class: "btn btn-primary",
         type: "button",
-        text: "Confirm Payment",
+        text: "Retry / Switch to Cash",
+        onClick: () => openPaymentModal({ mode: "existing", order }),
+      })
+    );
+  } else {
+    actions.push(
+      el("button", { class: "btn btn-primary", type: "button", text: "View Receipt", onClick: () => openReceiptModal(order.id) })
+    );
+  }
+
+  const sandboxBox =
+    payment.provider === "sandbox" && !isPaid && !isTerminalFail
+      ? el("div", {
+          style:
+            "display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 10px; border: 1px dashed var(--ui-border-strong); border-radius: var(--radius-sm); background: var(--ui-surface-subtle);",
+        }, [
+          el("span", { style: "font-size: 12px; font-weight: 600; color: var(--ui-ink-secondary);", text: "Local Sandbox (Signed Webhook):" }),
+          el("div", { class: "pill-row" }, [
+            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Simulate Paid", onClick: () => simulate("PAID") }),
+            el("button", { class: "btn btn-sm btn-danger", type: "button", text: "Simulate Failed", onClick: () => simulate("FAILED") }),
+          ]),
+        ])
+      : null;
+
+  openModal(
+    `Dynamic Payment QR — ${order.queue_number} (${payment.payment_method})`,
+    [
+      el("div", { style: "display: flex; justify-content: space-between; align-items: center; gap: 8px;" }, [
+        el("span", { class: "money", style: "font-size: 1.3rem; font-weight: 800;", text: formatMoney(payment.amount_cents, sym) }),
+        el("span", {
+          class: `badge ${isPaid ? "badge-paid" : isTerminalFail ? "badge-void" : "badge-unpaid"}`,
+          text: payment.status,
+        }),
+      ]),
+      !isTerminalFail ? qrImg : null,
+      el("div", { style: "font-size: 12px; color: var(--ui-ink-secondary); text-align: center;" }, [
+        el("div", { text: `Provider: ${payment.provider.toUpperCase()} • Ref: ${payment.provider_reference || payment.provider_session_id || "—"}` }),
+        payment.expires_at ? el("div", { text: `Expires (UTC): ${payment.expires_at.slice(0, 19).replace("T", " ")}` }) : null,
+        payment.failure_reason ? el("div", { style: "color: var(--ui-danger); font-weight: 600;", text: `Reason: ${payment.failure_reason}` }) : null,
+      ]),
+      sandboxBox,
+    ],
+    actions
+  );
+}
+
+async function openPaymentReconciliationModal(dateOverride = "") {
+  const date = dateOverride || ($("report-date") && $("report-date").value) || todayLocalISO();
+  const sym = state.settings.currency_symbol;
+  try {
+    const rep = await api.paymentReconciliation(date);
+    const canRefund = canManageCatalog();
+
+    const summaryRows = (rep.by_provider_method || []).length
+      ? rep.by_provider_method.map((r) =>
+          el("tr", {}, [
+            el("td", { style: "font-weight: 700;", text: r.provider.toUpperCase() }),
+            el("td", { text: r.payment_method }),
+            el("td", { class: "num", text: `${r.paid_count} / ${r.pending_count} / ${r.failed_count + r.expired_count}` }),
+            el("td", { class: "money", text: formatMoney(r.gross_paid_cents, sym) }),
+            el("td", { class: "money", text: formatMoney(r.refunded_cents, sym) }),
+            el("td", { class: "money", style: "font-weight: 700;", text: formatMoney(r.net_settled_cents, sym) }),
+          ])
+        )
+      : [el("tr", {}, [el("td", { colspan: "6", style: "color: var(--ui-ink-muted);", text: "No payment transactions on this date." })])];
+
+    const txRows = (rep.transactions || []).length
+      ? rep.transactions.map((tx) => {
+          const refundable = ["PAID", "PARTIALLY_REFUNDED"].includes(tx.status) && tx.amount_cents - tx.refunded_cents > 0;
+          return el("tr", {}, [
+            el("td", { style: "font-weight: 700;", text: tx.queue_number || `#${tx.order_id}` }),
+            el("td", { text: `${tx.provider.toUpperCase()} / ${tx.payment_method}` }),
+            el("td", {}, [
+              el("span", {
+                class: `badge ${tx.status === "PAID" ? "badge-paid" : tx.status === "REFUNDED" || tx.status === "FAILED" ? "badge-void" : "badge-lane"}`,
+                text: tx.status,
+              }),
+            ]),
+            el("td", { class: "money", text: formatMoney(tx.amount_cents, sym) }),
+            el("td", { class: "money", text: formatMoney(tx.refunded_cents, sym) }),
+            el("td", { style: "font-size: 11.5px; color: var(--ui-ink-muted);", text: tx.provider_reference || "—" }),
+            el("td", {}, [
+              canRefund && refundable
+                ? el("button", {
+                    class: "btn btn-sm btn-danger",
+                    type: "button",
+                    text: "Refund",
+                    onClick: () => openRefundPaymentModal(tx, rep.business_date),
+                  })
+                : el("span", { style: "font-size: 11.5px; color: var(--ui-ink-muted);", text: "—" }),
+            ]),
+          ]);
+        })
+      : [el("tr", {}, [el("td", { colspan: "7", style: "color: var(--ui-ink-muted);", text: "No payment ledger entries yet." })])];
+
+    openModal(
+      `Daily Payment Reconciliation (${rep.business_date} PHT)`,
+      [
+        el("div", { class: "kpi-row" }, [
+          kpiCard("Gross Paid", formatMoney(rep.gross_paid_cents, sym)),
+          kpiCard("Refunded", formatMoney(rep.refunded_cents, sym)),
+          kpiCard("Net Settled", formatMoney(rep.net_settled_cents, sym)),
+          kpiCard("Pending / Failed", `${rep.pending_transactions} / ${rep.failed_transactions + rep.expired_transactions}`),
+          kpiCard("Unmatched Orders", String(rep.unmatched_orders)),
+        ]),
+        el("div", { class: "table-wrap", style: "max-height: 160px; overflow-y: auto;" }, [
+          el("table", { class: "data-table" }, [
+            el("thead", {}, [
+              el("tr", {}, [
+                el("th", { text: "Provider" }),
+                el("th", { text: "Method" }),
+                el("th", { text: "Paid / Pend / Fail" }),
+                el("th", { text: "Gross" }),
+                el("th", { text: "Refunded" }),
+                el("th", { text: "Net Settled" }),
+              ]),
+            ]),
+            el("tbody", {}, summaryRows),
+          ]),
+        ]),
+        el("div", { class: "table-wrap", style: "max-height: 240px; overflow-y: auto;" }, [
+          el("table", { class: "data-table" }, [
+            el("thead", {}, [
+              el("tr", {}, [
+                el("th", { text: "Order" }),
+                el("th", { text: "Provider / Method" }),
+                el("th", { text: "Status" }),
+                el("th", { text: "Amount" }),
+                el("th", { text: "Refunded" }),
+                el("th", { text: "Reference" }),
+                el("th", { text: "Action" }),
+              ]),
+            ]),
+            el("tbody", {}, txRows),
+          ]),
+        ]),
+      ],
+      [
+        el("a", {
+          class: "btn btn-sm",
+          href: `/api/v1/interop/payments.csv?date=${encodeURIComponent(rep.business_date)}`,
+          text: "Download Payments CSV",
+        }),
+        el("button", { class: "btn btn-primary", type: "button", text: "Close", onClick: closeModal }),
+      ],
+      { wide: true }
+    );
+  } catch (err) {
+    if (!handleAdminAuthError(err)) toast(`Reconciliation failed: ${err.message}`, true);
+  }
+}
+
+function openRefundPaymentModal(tx, reconDate) {
+  const sym = state.settings.currency_symbol;
+  const remaining = tx.amount_cents - tx.refunded_cents;
+  const amtInput = el("input", {
+    class: "input num",
+    type: "number",
+    step: "0.01",
+    min: "0.01",
+    max: (remaining / 100).toFixed(2),
+    value: (remaining / 100).toFixed(2),
+  });
+  const reasonInput = el("input", {
+    class: "input",
+    type: "text",
+    maxlength: "240",
+    placeholder: "Mandatory refund reason (e.g. damaged produce / customer return)",
+  });
+
+  openModal(
+    `Refund Payment #${tx.id} (${tx.queue_number || "Order #" + tx.order_id})`,
+    [
+      el("p", {
+        style: "margin: 0; font-size: 13px; color: var(--ui-ink-secondary);",
+        text: `Provider: ${tx.provider.toUpperCase()} (${tx.payment_method}) • Refundable balance: ${formatMoney(remaining, sym)}`,
+      }),
+      el("div", {}, [el("label", { class: "label", text: `Refund Amount (${sym})` }), amtInput]),
+      el("div", {}, [el("label", { class: "label", text: "Reason (Required)" }), reasonInput]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Back", onClick: () => openPaymentReconciliationModal(reconDate) }),
+      el("button", {
+        class: "btn btn-danger",
+        type: "button",
+        text: "Confirm Refund",
         onClick: async () => {
-          const tenderedCents = parseDecimalToCents(tenderedInput.value);
-          if (tenderedCents < totalCents) {
-            toast("Amount tendered is less than order total", true);
+          const cents = parseDecimalToCents(amtInput.value);
+          const reason = reasonInput.value.trim();
+          if (!reason) {
+            toast("Refund reason is required", true);
             return;
           }
-          if (mode === "draft") {
-            await submitDraftOrder({
-              method: methodSelect.value,
-              ref: refInput.value.trim(),
-              tenderedCents,
-              completeImmediately: completeCheck.checked,
-              showReceipt: completeCheck.checked,
+          if (cents <= 0 || cents > remaining) {
+            toast("Refund amount out of range", true);
+            return;
+          }
+          try {
+            await api.refundPayment(tx.id, {
+              client_request_id: makeIdempotencyKey(),
+              amount_cents: cents,
+              reason,
             });
-          } else {
-            try {
-              const updated = await api.payOrder(order.id, {
-                expected_version: order.version,
-                payment_method: methodSelect.value,
-                payment_ref: refInput.value.trim(),
-                amount_tendered_cents: tenderedCents,
-                complete_after_pay: completeCheck.checked,
-                actor: "pickup-window",
-              });
-              closeModal();
-              toast(`${updated.queue_number} paid (${formatMoney(updated.change_cents, sym)} change)`);
-              await syncAll();
-              openReceiptModal(updated.id);
-            } catch (err) {
-              toast(err.message, true);
-              if (err.status === 409) await syncAll();
-            }
+            toast(`Refunded ${formatMoney(cents, sym)}`);
+            await syncAll();
+            openPaymentReconciliationModal(reconDate);
+          } catch (err) {
+            if (!handleAdminAuthError(err)) toast(err.message, true);
           }
         },
       }),
     ]
   );
-  tenderedInput.focus();
-  tenderedInput.select();
+  reasonInput.focus();
 }
 
 async function openReceiptModal(orderId) {
@@ -1537,6 +1939,9 @@ async function loadDailyReport() {
   if (!dateInput.value) dateInput.value = todayLocalISO();
   const date = dateInput.value;
   $("link-export-report-csv").href = `/api/v1/interop/orders.csv?date=${encodeURIComponent(date)}`;
+  if ($("link-export-payments-csv")) {
+    $("link-export-payments-csv").href = `/api/v1/interop/payments.csv?date=${encodeURIComponent(date)}`;
+  }
 
   try {
     const rep = await api.dailyReport(date);
@@ -2158,6 +2563,7 @@ function renderCatalogTable() {
   const importLbl = $("label-import-csv");
   const staffBtn = $("btn-manage-staff");
   const auditBtn = $("btn-security-audit");
+  const offlinePayBtn = $("btn-offline-payments");
   const canEdit = canManageCatalog();
   const isAdmin = isAdminRole();
 
@@ -2166,6 +2572,12 @@ function renderCatalogTable() {
   if (importLbl) importLbl.classList.toggle("hidden", !canEdit);
   if (staffBtn) staffBtn.classList.toggle("hidden", !isAdmin);
   if (auditBtn) auditBtn.classList.toggle("hidden", !canEdit);
+  if (offlinePayBtn) {
+    offlinePayBtn.classList.toggle("hidden", !canEdit);
+    const isOff = Boolean(state.paymentConfig && state.paymentConfig.offline_mode);
+    offlinePayBtn.textContent = isOff ? "Offline Cash-Only: ON" : "Online Payments: ON";
+    offlinePayBtn.classList.toggle("btn-danger", isOff);
+  }
 
   const hiddenCount = state.allProducts.filter((p) => !p.active).length;
   if (bar) {
@@ -2886,6 +3298,22 @@ function bindEvents() {
   if ($("btn-verify-db")) $("btn-verify-db").addEventListener("click", () => requireAdminAction(() => handleVerifyDB(), ["ADMIN"]));
   $("btn-add-product").addEventListener("click", () => requireAdminAction(() => openProductModal(null), ["ADMIN", "MANAGER"]));
   $("btn-load-report").addEventListener("click", loadDailyReport);
+  if ($("btn-payment-reconcile")) $("btn-payment-reconcile").addEventListener("click", () => openPaymentReconciliationModal());
+  if ($("btn-offline-payments")) {
+    $("btn-offline-payments").addEventListener("click", () =>
+      requireAdminAction(async () => {
+        const nextOffline = !(state.paymentConfig && state.paymentConfig.offline_mode);
+        try {
+          const res = await api.setPaymentOfflineMode(nextOffline);
+          state.paymentConfig = res;
+          renderCatalogTable();
+          toast(nextOffline ? "Switched to Offline Cash-Only Mode (online gateways disabled)" : "Online Payment Gateways re-enabled");
+        } catch (err) {
+          if (!handleAdminAuthError(err)) toast(err.message, true);
+        }
+      }, ["ADMIN", "MANAGER"])
+    );
+  }
   $("btn-download-backup").addEventListener("click", () =>
     requireAdminAction(async () => {
       try {

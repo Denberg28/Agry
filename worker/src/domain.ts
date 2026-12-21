@@ -12,7 +12,7 @@ export const MAX_TAX_RATE_BPS = 5000;
 export const MAX_DISCOUNT_BPS = 10000;
 export const MAX_BATCH_STOCK_ITEMS = 200;
 
-export const VALID_PAYMENT_METHODS = new Set(["CASH", "EWALLET", "CARD", "VOUCHER"]);
+export const VALID_PAYMENT_METHODS = new Set(["CASH", "GCASH", "QRPH", "EWALLET", "CARD", "VOUCHER"]);
 export const VALID_USER_ROLES = new Set<UserRole>(["ADMIN", "MANAGER", "CASHIER", "PACKING"]);
 
 const COMMON_WEAK_PASSWORDS = new Set([

@@ -241,7 +241,7 @@ func TestMultiStationLiveSSESyncAndVerifyDB(t *testing.T) {
 	expectEvents("Station A", stationA)
 	expectEvents("Station B", stationB)
 
-	// Verify DB integrity endpoint returns full healthy schema v4 + auto-backup report.
+	// Verify DB integrity endpoint returns full healthy schema v5 + auto-backup report.
 	vReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/verify-db", nil)
 	vReq.Header.Set("X-Agry-Admin-Token", adminToken)
 	vResp, err := http.DefaultClient.Do(vReq)
@@ -251,7 +251,7 @@ func TestMultiStationLiveSSESyncAndVerifyDB(t *testing.T) {
 	var dbRep domain.DBIntegrityReport
 	_ = json.NewDecoder(vResp.Body).Decode(&dbRep)
 	vResp.Body.Close()
-	if !dbRep.OK || dbRep.IntegrityCheck != "ok" || dbRep.ForeignKeyIssues != 0 || dbRep.SchemaVersion != 4 {
+	if !dbRep.OK || dbRep.IntegrityCheck != "ok" || dbRep.ForeignKeyIssues != 0 || dbRep.SchemaVersion != 5 {
 		t.Fatalf("unexpected verify-db report: %+v", dbRep)
 	}
 }

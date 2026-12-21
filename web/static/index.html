@@ -262,7 +262,10 @@
               <div class="pill-row">
                 <input id="report-date" class="input" type="date" style="width: 155px; min-height: 30px;" />
                 <button id="btn-load-report" class="btn btn-sm" type="button">Load Report</button>
-                <a id="link-export-report-csv" class="btn btn-sm btn-primary" href="/api/v1/interop/orders.csv">Export Date CSV</a>
+                <button id="btn-payment-reconcile" class="btn btn-sm btn-info" type="button">Payment Reconciliation</button>
+                <button id="btn-offline-payments" class="btn btn-sm hidden" type="button">Online Payments: ON</button>
+                <a id="link-export-report-csv" class="btn btn-sm btn-primary" href="/api/v1/interop/orders.csv">Export Orders CSV</a>
+                <a id="link-export-payments-csv" class="btn btn-sm" href="/api/v1/interop/payments.csv">Payments CSV</a>
               </div>
             </div>
             <div id="report-kpis" class="kpi-row"></div>

@@ -43,6 +43,20 @@ import {
   voidOrder,
 } from "./orders";
 import {
+  applyPaymentOutcome,
+  createPaymentSession,
+  exportPaymentsCSV,
+  getPaymentTransaction,
+  handleSandboxWebhookOrSimulate,
+  listOrderPayments,
+  listPaymentProviders,
+  paymentReconciliation,
+  refundPayment,
+  renderPaymentQRSVG,
+  setOfflineMode,
+  simulateSandboxPayment,
+} from "./payments";
+import {
   createProduct,
   deleteProduct,
   getSettings,
@@ -88,11 +102,12 @@ function isPublicApiRoute(method: string, pathname: string): boolean {
   if (pathname === "/api/v1/preorder/orders" && method === "POST") return true;
   if (/^\/api\/v1\/preorder\/orders\/\d+$/.test(pathname) && method === "GET") return true;
   if (pathname === "/api/v1/interop/preorder-qr.svg" && method === "GET") return true;
+  if (pathname.startsWith("/api/v1/webhooks/payments/") && method === "POST") return true;
   return false;
 }
 
 function enforceCSRF(req: Request, url: URL, env: Env): Response | null {
-  if (!url.pathname.startsWith("/api/") || !isMutating(req.method)) return null;
+  if (!url.pathname.startsWith("/api/") || !isMutating(req.method) || url.pathname.startsWith("/api/v1/webhooks/")) return null;
 
   const secFetchSite = (req.headers.get("Sec-Fetch-Site") || "").trim().toLowerCase();
   if (secFetchSite === "cross-site") {
@@ -153,7 +168,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       db: {
         db_path: "cloudflare-d1",
         journal_mode: "d1-replicated",
-        schema_version: 4,
+        schema_version: 5,
         product_count: Number((prodRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
         active_order_count: Number((activeRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
         pending_preorder_count: Number((preRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
@@ -439,6 +454,120 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     return jsonResponse({ events: await listAudit(env.DB, parsePathId(auditMatch[1])) });
   }
 
+  const orderPayListMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/payments$/);
+  if (orderPayListMatch && method === "GET") {
+    return jsonResponse({ payments: await listOrderPayments(env.DB, parsePathId(orderPayListMatch[1])) });
+  }
+  const orderPaySessMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/payments\/session$/);
+  if (orderPaySessMatch && method === "POST") {
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const { payment, order, created } = await createPaymentSession(
+      env,
+      parsePathId(orderPaySessMatch[1]),
+      body as never,
+      actor.id > 0 ? actor.username : "cashier"
+    );
+    return jsonResponse({ payment, order }, created ? 201 : 200);
+  }
+
+  // Provider-independent payment endpoints
+  if (pathname === "/api/v1/payments/providers" && method === "GET") {
+    return jsonResponse(await listPaymentProviders(env));
+  }
+  if (pathname === "/api/v1/payments/offline-mode" && method === "POST") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const body = await readJsonBody<{ offline_mode?: boolean }>(req);
+    await setOfflineMode(env, Boolean(body.offline_mode));
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "PAYMENT_OFFLINE_MODE_UPDATED",
+      target_type: "payments",
+      target_id: "registry",
+      detail: `offline_mode=${Boolean(body.offline_mode)}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(await listPaymentProviders(env));
+  }
+  if (pathname === "/api/v1/payments/reconciliation" && method === "GET") {
+    if (url.search.includes(";")) throw new HttpError(400, "malformed query string");
+    const date = parseOptionalDate(url.searchParams.get("date"));
+    return jsonResponse(await paymentReconciliation(env.DB, date));
+  }
+  if (pathname === "/api/v1/payments/webhooks" && method === "GET") {
+    await requireRoles(req, env, "ADMIN", "MANAGER");
+    const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "50", 10) || 50, 1), 200);
+    const res = await env.DB.prepare("SELECT * FROM payment_webhook_events ORDER BY id DESC LIMIT ?;").bind(limit).all();
+    return jsonResponse({ events: res.results || [] });
+  }
+  if (pathname === "/api/v1/payments/sandbox/simulate" && method === "POST") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    const body = await readJsonBody<{ payment_id?: number; outcome?: string; reason?: string }>(req);
+    return jsonResponse(
+      await simulateSandboxPayment(env, Math.trunc(Number(body.payment_id) || 0), String(body.outcome || ""), String(body.reason || ""), ip)
+    );
+  }
+  const payGetMatch = pathname.match(/^\/api\/v1\/payments\/(\d+)$/);
+  if (payGetMatch && method === "GET") {
+    return jsonResponse(await getPaymentTransaction(env.DB, parsePathId(payGetMatch[1])));
+  }
+  const payQRMatch = pathname.match(/^\/api\/v1\/payments\/(\d+)\/qr\.svg$/);
+  if (payQRMatch && method === "GET") {
+    const tx = await getPaymentTransaction(env.DB, parsePathId(payQRMatch[1]));
+    return new Response(renderPaymentQRSVG(tx), {
+      status: 200,
+      headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "no-store", ...securityHeaders() },
+    });
+  }
+  const payVerifyMatch = pathname.match(/^\/api\/v1\/payments\/(\d+)\/verify$/);
+  if (payVerifyMatch && method === "POST") {
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    const tx = await getPaymentTransaction(env.DB, parsePathId(payVerifyMatch[1]));
+    if (tx.expires_at && ["PENDING", "AWAITING_PAYMENT"].includes(tx.status) && Date.parse(tx.expires_at) <= Date.now()) {
+      const out = await applyPaymentOutcome(env.DB, tx.id, "EXPIRED", "", "payment session expired", actor.username || "verify-api", false);
+      return jsonResponse({ ...out, verified: false });
+    }
+    const ord = await getOrder(env.DB, tx.order_id);
+    return jsonResponse({ payment: tx, order: ord, verified: tx.status === "PAID" });
+  }
+  const payCancelMatch = pathname.match(/^\/api\/v1\/payments\/(\d+)\/cancel$/);
+  if (payCancelMatch && method === "POST") {
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    const body = await readJsonBody<{ reason?: string }>(req).catch(() => ({ reason: "" }));
+    const tx = await getPaymentTransaction(env.DB, parsePathId(payCancelMatch[1]));
+    if (["PAID", "REFUNDED", "PARTIALLY_REFUNDED"].includes(tx.status)) {
+      throw new HttpError(400, "paid transactions must be refunded, not cancelled");
+    }
+    return jsonResponse(
+      await applyPaymentOutcome(env.DB, tx.id, "CANCELLED", "", body.reason || "cancelled by cashier", actor.username || "cashier", false)
+    );
+  }
+  const payRefundMatch = pathname.match(/^\/api\/v1\/payments\/(\d+)\/refund$/);
+  if (payRefundMatch && method === "POST") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const body = await readJsonBody<{ client_request_id?: string; amount_cents?: number; reason?: string }>(req);
+    const out = await refundPayment(env, parsePathId(payRefundMatch[1]), body, actor.username);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "PAYMENT_REFUNDED",
+      target_type: "payment",
+      target_id: String(out.payment.id),
+      detail: `refund_id=${out.refund.id} amount_cents=${out.refund.amount_cents} reason=${out.refund.reason}`,
+      ip_addr: ip,
+    });
+    return jsonResponse({ refund: out.refund, payment: out.payment, order: out.order }, out.created ? 201 : 200);
+  }
+  const whMatch = pathname.match(/^\/api\/v1\/webhooks\/payments\/([a-z0-9_-]+)$/i);
+  if (whMatch && method === "POST") {
+    const rawBody = await req.text();
+    const res = await handleSandboxWebhookOrSimulate(env, whMatch[1], req.headers, rawBody, ip);
+    return jsonResponse(res);
+  }
+
   // Daily Z-Report
   if (pathname === "/api/v1/reports/daily" && method === "GET") {
     if (url.search.includes(";")) throw new HttpError(400, "malformed query string");
@@ -518,6 +647,20 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       },
     });
   }
+  if (pathname === "/api/v1/interop/payments.csv" && method === "GET") {
+    if (url.search.includes(";")) throw new HttpError(400, "malformed query string");
+    const date = parseOptionalDate(url.searchParams.get("date"));
+    const rep = await paymentReconciliation(env.DB, date);
+    return new Response(exportPaymentsCSV(rep.transactions), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="agry-payments-${rep.business_date}.csv"`,
+        "Cache-Control": "no-store",
+        ...securityHeaders(),
+      },
+    });
+  }
   if (pathname === "/api/v1/interop/preorder-qr.svg" && method === "GET") {
     const target = (url.searchParams.get("url") || "").trim() || `${url.origin}/preorder`;
     if (target.length > 256 || (!target.startsWith("http://") && !target.startsWith("https://"))) {
@@ -552,7 +695,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     });
     const stamp = nowUTC().replace(/[-:T]/g, "").slice(0, 14);
     return new Response(
-      JSON.stringify({ exported_at_utc: nowUTC(), schema_version: 4, settings, products, orders, movements }, null, 2),
+      JSON.stringify({ exported_at_utc: nowUTC(), schema_version: 5, settings, products, orders, movements }, null, 2),
       {
         status: 200,
         headers: {

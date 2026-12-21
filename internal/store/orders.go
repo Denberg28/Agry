@@ -209,6 +209,13 @@ func (s *Store) CreateOrder(ctx context.Context, in domain.CreateOrderInput) (do
 		items[i].ID, _ = r.LastInsertId()
 	}
 
+	if payStatus == domain.PaymentPaid {
+		idem := fmt.Sprintf("order-paynow-%d", orderID)
+		if err := insertDirectPaymentTx(ctx, tx, orderID, bizDate, idem, payMethod, payRef, settings.CurrencyCode, totals.TotalCents, tendered, change, actor, now); err != nil {
+			return domain.Order{}, false, err
+		}
+	}
+
 	auditDetail := fmt.Sprintf("queue=%s lane=%s status=%s payment=%s total_cents=%d", queueNumber, in.Lane, status, payStatus, totals.TotalCents)
 	if err := insertAuditTx(ctx, tx, orderID, "ORDER_CREATED", actor, auditDetail, now); err != nil {
 		return domain.Order{}, false, err
@@ -599,6 +606,11 @@ func (s *Store) PayOrder(ctx context.Context, id int64, in domain.PayOrderInput)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return domain.Order{}, domain.ErrConflict
+	}
+
+	payIdem := fmt.Sprintf("order-pay-%d-v%d", ord.ID, ord.Version)
+	if err := insertDirectPaymentTx(ctx, tx, ord.ID, ord.BusinessDate, payIdem, method, trimMax(in.PaymentRef, 80), "PHP", ord.TotalCents, tendered, change, in.Actor, now); err != nil {
+		return domain.Order{}, err
 	}
 
 	detail := fmt.Sprintf("method=%s total_cents=%d tendered=%d change=%d status=%s", method, ord.TotalCents, tendered, change, nextStatus)

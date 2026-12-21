@@ -6,10 +6,12 @@ import {
   computeOrderTotals,
   parseOptionalDate,
   sanitizePlainText,
+  validatePaymentMethod,
   validateStrongPassword,
   validateUserRole,
 } from "../src/domain";
 import { exportCatalogCSV, formatReceiptText, generateQRSVG, parseCatalogCSV } from "../src/interop";
+import { exportPaymentsCSV } from "../src/payments";
 import { defaultSettings } from "../src/domain";
 
 describe("Worker Exact Integer Pricing & State Machine", () => {
@@ -47,7 +49,12 @@ describe("Worker Exact Integer Pricing & State Machine", () => {
     expect(sanitizePlainText("Fresh\x00Roma\nTomatoes", 100)).toBe("FreshRoma Tomatoes");
   });
 
-  it("enforces RBAC role and strong password policy parity with Go", () => {
+  it("enforces RBAC role, payment methods (GCASH/QRPH), and strong password policy parity with Go", () => {
+    expect(validatePaymentMethod("gcash")).toBe("GCASH");
+    expect(validatePaymentMethod("qrph")).toBe("QRPH");
+    expect(validatePaymentMethod("cash")).toBe("CASH");
+    expect(() => validatePaymentMethod("CRYPTO")).toThrow();
+
     expect(validateUserRole("admin")).toBe("ADMIN");
     expect(validateUserRole("Manager")).toBe("MANAGER");
     expect(validateUserRole("cashier")).toBe("CASHIER");
@@ -58,6 +65,30 @@ describe("Worker Exact Integer Pricing & State Machine", () => {
       expect(() => validateStrongPassword("cashier1", weak)).toThrow();
     }
     expect(() => validateStrongPassword("admin", "Harvest2026!")).not.toThrow();
+
+    const payCsv = exportPaymentsCSV([
+      {
+        id: 1,
+        order_id: 1,
+        queue_number: "A-001",
+        business_date: "2026-12-21",
+        idempotency_key: "k1",
+        provider: "sandbox",
+        payment_method: "QRPH",
+        status: "PARTIALLY_REFUNDED",
+        amount_cents: 19000,
+        refunded_cents: 5000,
+        currency: "PHP",
+        amount_tendered_cents: 19000,
+        change_cents: 0,
+        provider_reference: "=EVIL()",
+        created_by: "cashier",
+        created_at: "2026-12-21T00:00:00Z",
+        updated_at: "2026-12-21T00:00:00Z",
+      },
+    ]);
+    expect(payCsv).toContain("190.00,50.00,140.00");
+    expect(payCsv).toContain("'=EVIL()");
   });
 });
 

@@ -25,6 +25,10 @@ var (
 	ErrPasswordChangeRequired = errors.New("initial password must be changed before continuing")
 	ErrAccountLocked          = errors.New("account temporarily locked due to too many failed logins")
 	ErrDuplicateUsername      = errors.New("username already exists")
+	ErrPaymentUnavailable     = errors.New("online payment provider is currently unavailable")
+	ErrInvalidSignature       = errors.New("invalid webhook signature")
+	ErrPaymentAlreadyPaid     = errors.New("order or payment is already settled")
+	ErrRefundExceedsPaid      = errors.New("refund amount exceeds remaining refundable balance")
 )
 
 // Security — Role and strong password validation
@@ -121,7 +125,7 @@ func IsActiveStatus(s OrderStatus) bool {
 func ValidatePaymentMethod(method string) (string, error) {
 	m := strings.ToUpper(strings.TrimSpace(method))
 	switch m {
-	case MethodCash, MethodEWallet, MethodCard, MethodVoucher:
+	case MethodCash, MethodGCash, MethodQRPh, MethodEWallet, MethodCard, MethodVoucher:
 		return m, nil
 	default:
 		return "", fmt.Errorf("%w: unsupported payment method %q", ErrInvalidInput, method)

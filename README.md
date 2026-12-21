@@ -89,9 +89,23 @@ go test -race -count=1 ./...
 
 ---
 
+## Payment Gateways & Offline Cash-Only Mode
+
+Agry integrates payments through a **provider-independent adapter layer** (`internal/payments/`):
+- **Offline Cash (`cash`)** is always enabled and never depends on internet connectivity.
+- **Local Sandbox (`sandbox`)** activates automatically when no live gateway keys are set, allowing safe offline testing of **Dynamic QR Ph**, **GCash**, **Card**, signed webhooks, failures, refunds, and **Daily Payment Reconciliation**.
+- **Live Philippine Gateways (Optional — configured via environment variables only, never stored in the UI):**
+  - **PayMongo:** `AGRY_PAYMONGO_SECRET_KEY`, `AGRY_PAYMONGO_WEBHOOK_SECRET`
+  - **Maya:** `AGRY_MAYA_PUBLIC_KEY`, `AGRY_MAYA_SECRET_KEY`, `AGRY_MAYA_WEBHOOK_SECRET`
+  - **Xendit:** `AGRY_XENDIT_SECRET_KEY`, `AGRY_XENDIT_CALLBACK_TOKEN`
+  - **Offline / Cash-Only Override:** `AGRY_OFFLINE_MODE=true` (or toggle **Offline Cash-Only** in **Catalog & Tools** as `ADMIN`/`MANAGER`).
+- **Payment Security Rule**: Agry never trusts browser redirects or customer screenshots as proof of payment and never stores raw card numbers or CVVs. Online payments settle strictly via server-side verification or cryptographically signed, idempotent webhooks (`POST /api/v1/webhooks/payments/{provider}`).
+
+---
+
 ## Optional Cloud Extension: Cloudflare Workers + D1
 
-Agry's **Go + SQLite Windows executable (`agry.exe`)** is the dependable offline-first local POS for daily sales. As an optional cloud extension (not required for offline counter sales), Agry also ships a **Cloudflare Workers (with Static Assets) + Cloudflare D1** TypeScript backend (`worker/src/*`, `migrations/0001_init.sql`, `migrations/0002_rbac_security.sql`) sharing the exact same `web/static/` frontend.
+Agry's **Go + SQLite Windows executable (`agry.exe`)** is the dependable offline-first local POS for daily sales. As an optional cloud extension (not required for offline counter sales), Agry also ships a **Cloudflare Workers (with Static Assets) + Cloudflare D1** TypeScript backend (`worker/src/*`, `migrations/0001_init.sql`..`0003_payments.sql`) sharing the exact same `web/static/` frontend.
 
 1. **Create D1 database:**
    ```bash
@@ -127,7 +141,7 @@ Agry's **Go + SQLite Windows executable (`agry.exe`)** is the dependable offline
 
 ## Compliance & Release Status Notice
 
-- **Test Candidate (`v0.4.0-rc.1`)**: Automated Go (`-race`), TypeScript/Vitest, and D1 migration gates pass, and Windows x64 binaries are built in CI. Physical Windows 10/11 hardware-in-the-loop (HIL) validation (thermal printer, USB scale/scanner, multi-laptop Wi-Fi soak) remains required before promoting to a stable release.
+- **Test Candidate (`v0.5.0-rc.1`)**: Automated Go (`-race`), payment adapter & webhook tests, TypeScript/Vitest, and D1 migration gates pass, and Windows x64 binaries are built in CI. Physical Windows 10/11 hardware-in-the-loop (HIL) validation (thermal printer, USB scale/scanner, multi-laptop Wi-Fi soak, and live merchant gateway credentials) remains required before promoting to a stable release.
 - **Philippine BIR Notice**: Agry generates internal operational receipts and Philippine Standard Time (`UTC+8`) sales reports for drive-thru operations. It is **not** a BIR-accredited POS or Official Receipt / Sales Invoice system; merchants subject to Philippine BIR invoicing and POS accreditation rules must complete formal BIR Permit-to-Use (PTU) / accreditation review before issuing official tax invoices.
 
 ---
