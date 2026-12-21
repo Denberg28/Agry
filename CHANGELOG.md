@@ -2,6 +2,18 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.3.0-rc.1] — 2026-12-21 (Test Candidate — Cloudflare Workers + D1 & Full Offline/PWA Cloud Readiness)
+
+### Added
+- **Cloudflare Workers (with Static Assets) + Cloudflare D1 Backend (`worker/src/*`, `migrations/0001_init.sql`, `wrangler.jsonc`, `package.json`)**:
+  - Full TypeScript port of Agry's `/api/v1/*` contract backed by Cloudflare D1 (`DB.batch()` atomic writes, single-query `order_items` hydration eliminating N+1 row reads, extra indexes `idx_products_active_cat_name` and `idx_orders_claim_code`, and atomic `stock_milli >= qty_milli` preorder oversell protection).
+  - Stateless Web Crypto PBKDF2-HMAC-SHA256 + HMAC-SHA256 signed Admin sessions (`AGRY_SESSION_SECRET`) with D1 `admin_password_version` revocation across edge isolates, plus strict `AGRY_STAFF_PIN` enforcement across all non-public staff routes.
+  - Serves `web/static/` directly via Cloudflare Workers Static Assets with edge security headers (`web/static/_headers`) and zero changes to the offline Go/Windows `agry.exe` binary.
+- **Full Android PWA Installability & Windows POS Cloud-Outage Resilience**:
+  - Added `192×192` and `512×512` PNG app icons (`web/static/icons/`), updated `manifest.webmanifest`, and added an app-shell Service Worker (`web/static/sw.js`) that never caches `/api/*`.
+  - Added smart SSE-vs-polling detection (`sync_mode: "poll"` on Cloudflare Workers vs live SSE on local `agry.exe`), terminal-status polling stop on Android tracker, cached offline catalog (`localStorage`), and an idempotent **Offline Sale Sync Queue** that queues sales during internet drops and replays them automatically on reconnect.
+- **CI & Automated Tests**: Added Vitest unit tests (`worker/test/worker.test.ts`) and a `verify-cloudflare-worker` CI job running `npm ci`, `npm run typecheck`, `npm test`, `npm run db:migrate:local`, and `npm run build` alongside existing Linux & Windows Go checks.
+
 ## [0.2.0-rc.4] — 2026-12-15 (Test Candidate — Left-Aligned POS Entry, Batch Stock Acceptance & Power-Loss Fail-Safes)
 
 ### Changed

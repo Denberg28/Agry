@@ -121,10 +121,34 @@ jobs:
             dist/agry-v*-windows-amd64.zip
             dist/SHA256SUMS.txt
 
+  verify-cloudflare-worker:
+    name: Verify Cloudflare Worker & D1 Migrations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Worker dependencies
+        run: npm ci
+
+      - name: Typecheck & run Worker unit tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Verify D1 local migrations & Wrangler bundle dry-run
+        run: |
+          npm run db:migrate:local
+          npm run build
+
   publish-release:
     name: Publish GitHub Release (Verified Windows Package)
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [verify-linux, verify-windows]
+    needs: [verify-linux, verify-windows, verify-cloudflare-worker]
     runs-on: ubuntu-latest
     permissions:
       contents: write

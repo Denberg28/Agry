@@ -424,9 +424,15 @@ try {
 } catch (_) {}
 
 loadCatalog();
-// Lightweight background refresh when customer is watching their live tracker
+// Lightweight background refresh when customer is watching an active (non-terminal) order
 setInterval(() => {
-  if (state.view === "tracker" && state.activeTrack) {
-    refreshTracker();
-  }
-}, 5000);
+  if (state.view !== "tracker" || !state.activeTrack) return;
+  if (document.visibilityState !== "visible") return;
+  const st = state.trackedOrder && state.trackedOrder.status;
+  if (st === "COMPLETED" || st === "CANCELLED" || st === "VOIDED") return;
+  refreshTracker();
+}, 6000);
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}

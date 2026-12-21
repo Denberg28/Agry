@@ -199,23 +199,109 @@ function reconcileDraftWithCatalog() {
 }
 
 // ==========================================================================
+// Reliability — Offline Catalog Cache & Offline Sale Sync Queue (Cloud Outage)
+// Lets Windows cashiers keep ringing up produce even if store internet drops
+// while connected to Cloudflare Workers; queued sales replay idempotently on reconnect.
+// ==========================================================================
+const CACHED_CATALOG_KEY = "agry_cached_catalog_v1";
+const OFFLINE_QUEUE_KEY = "agry_offline_order_queue_v1";
+let flushingOfflineQueue = false;
+let promptedStaffPin = false;
+
+function saveCachedCatalog() {
+  try {
+    localStorage.setItem(
+      CACHED_CATALOG_KEY,
+      JSON.stringify({
+        savedAt: Date.now(),
+        settings: state.settings,
+        allProducts: state.allProducts,
+      })
+    );
+  } catch (_) {}
+}
+
+function restoreCachedCatalog() {
+  try {
+    const raw = localStorage.getItem(CACHED_CATALOG_KEY);
+    if (!raw) return;
+    const cached = JSON.parse(raw);
+    if (!cached || typeof cached !== "object") return;
+    if (cached.settings && typeof cached.settings === "object") {
+      state.settings = { ...state.settings, ...cached.settings };
+    }
+    if (Array.isArray(cached.allProducts) && cached.allProducts.length) {
+      state.allProducts = cached.allProducts;
+      state.products = state.allProducts.filter((p) => p.active);
+    }
+  } catch (_) {}
+}
+
+function getOfflineQueue() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function setOfflineQueue(items) {
+  try {
+    if (!items || !items.length) localStorage.removeItem(OFFLINE_QUEUE_KEY);
+    else localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(items));
+  } catch (_) {}
+}
+
+function enqueueOfflineOrder(payload) {
+  const queue = getOfflineQueue();
+  queue.push({ queued_at: new Date().toISOString(), payload });
+  setOfflineQueue(queue);
+  renderHeaderAndBadges();
+  return queue.length;
+}
+
+async function flushOfflineOrderQueue() {
+  if (flushingOfflineQueue || navigator.onLine === false) return 0;
+  const queue = getOfflineQueue();
+  if (!queue.length) return 0;
+  flushingOfflineQueue = true;
+  let synced = 0;
+  try {
+    const remaining = [];
+    for (let i = 0; i < queue.length; i++) {
+      try {
+        await api.createOrder(queue[i].payload);
+        synced++;
+      } catch (err) {
+        if (err && typeof err.status === "number" && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 408 && err.status !== 429) {
+          // Drop permanently invalid payload rather than blocking subsequent valid orders
+          toast(`Skipped invalid queued order: ${err.message}`, true);
+        } else {
+          remaining.push(...queue.slice(i));
+          break;
+        }
+      }
+    }
+    setOfflineQueue(remaining);
+    if (synced > 0) {
+      toast(`Synced ${synced} offline queued order${synced === 1 ? "" : "s"}`);
+    }
+  } finally {
+    flushingOfflineQueue = false;
+    renderHeaderAndBadges();
+  }
+  return synced;
+}
+
+// ==========================================================================
 // Sync — Load backend data & refresh active station views
 // ==========================================================================
 async function syncAll() {
   try {
-    const today = todayLocalISO();
-    const [health, settings, adminStatus, prodRes, activeRes, preorderRes, todayRes] = await Promise.all([
-      api.health(),
-      api.getSettings(),
-      api.adminStatus(),
-      api.listProducts(true),
-      api.listOrders({ active: true }),
-      api.listOrders({ status: "PREORDER", limit: 100 }),
-      api.listOrders({ date: today, limit: 100 }),
-    ]);
-
+    const [health, adminStatus] = await Promise.all([api.health(), api.adminStatus()]);
     state.health = health;
-    state.settings = settings;
     state.admin = {
       authenticated: Boolean(adminStatus && adminStatus.authenticated),
       username: (adminStatus && adminStatus.username) || "admin",
@@ -224,12 +310,24 @@ async function syncAll() {
     if (!state.admin.authenticated && getAdminToken()) {
       setAdminToken("");
     }
+
+    const today = todayLocalISO();
+    const [settings, prodRes, activeRes, preorderRes, todayRes] = await Promise.all([
+      api.getSettings(),
+      api.listProducts(true),
+      api.listOrders({ active: true }),
+      api.listOrders({ status: "PREORDER", limit: 100 }),
+      api.listOrders({ date: today, limit: 100 }),
+    ]);
+
+    state.settings = settings;
     state.allProducts = prodRes.products || [];
     state.products = state.allProducts.filter((p) => p.active);
     state.activeOrders = activeRes.orders || [];
     state.pendingPreorders = preorderRes.orders || [];
     state.todayOrders = todayRes.orders || [];
 
+    saveCachedCatalog();
     reconcileDraftWithCatalog();
 
     if (!state.settings.lanes.includes(state.draft.lane) && state.settings.lanes.length > 0) {
@@ -238,8 +336,21 @@ async function syncAll() {
 
     renderHeaderAndBadges();
     renderCurrentView();
+    if (getOfflineQueue().length > 0) {
+      const flushed = await flushOfflineOrderQueue();
+      if (flushed > 0) await syncAll();
+    }
   } catch (err) {
-    toast(`Sync failed: ${err.message}`, true);
+    renderHeaderAndBadges();
+    renderCurrentView();
+    if (err && err.status === 401 && state.health && state.health.lan_pin_required) {
+      if (!promptedStaffPin) {
+        promptedStaffPin = true;
+        openLanPinModal();
+      }
+      return;
+    }
+    toast(`Sync failed (using cached catalog): ${err.message}`, true);
   }
 }
 
@@ -261,7 +372,12 @@ function renderHeaderAndBadges() {
     $("sidebar-catalog-meta").textContent = `${state.products.length} items`;
   }
 
-  if (state.health && state.health.lan_exposed) {
+  const queuedOffline = getOfflineQueue().length;
+  if (queuedOffline > 0) {
+    $("lan-banner").classList.remove("hidden");
+    $("lan-banner-text").textContent = `Offline Queue: ${queuedOffline} order${queuedOffline === 1 ? "" : "s"} waiting to sync automatically when online`;
+    $("lan-banner-clients").textContent = "Click Sync to retry";
+  } else if (state.health && state.health.lan_exposed) {
     $("lan-banner").classList.remove("hidden");
     $("lan-banner-text").textContent = `LAN Multi-Station Active (${state.health.listen_addr})${state.health.lan_pin_required ? " • Write PIN Enabled" : ""}`;
     $("lan-banner-clients").textContent = `Live screens: ${state.health.sse_clients}`;
@@ -280,7 +396,7 @@ function renderHeaderAndBadges() {
 
   if (state.health && state.health.lan_pin_required) {
     $("btn-lan-pin").classList.remove("hidden");
-    $("btn-lan-pin").textContent = getStoredPin() ? "LAN PIN ✓" : "Set LAN PIN";
+    $("btn-lan-pin").textContent = getStoredPin() ? "Staff PIN ✓" : "Set Staff PIN";
   } else {
     $("btn-lan-pin").classList.add("hidden");
   }
@@ -691,29 +807,30 @@ async function submitDraftOrder(paymentOptions = null) {
   if (!state.draft.items.length || state.submitting) return;
   state.submitting = true;
   renderTicket();
-  try {
-    const payload = {
-      client_request_id: state.draft.requestKey,
-      lane: state.draft.lane,
-      vehicle_tag: state.draft.vehicleTag.trim(),
-      notes: state.draft.notes.trim(),
-      discount_type: state.draft.discountType,
-      discount_value: state.draft.discountValue,
-      actor: "order-window",
-      items: state.draft.items.map((it) => ({
-        product_id: it.product_id,
-        qty_milli: it.qty_milli,
-        notes: it.notes || "",
-      })),
-    };
-    if (paymentOptions) {
-      payload.pay_now = true;
-      payload.payment_method = paymentOptions.method;
-      payload.payment_ref = paymentOptions.ref;
-      payload.amount_tendered_cents = paymentOptions.tenderedCents;
-      payload.complete_immediately = paymentOptions.completeImmediately;
-    }
 
+  const payload = {
+    client_request_id: state.draft.requestKey,
+    lane: state.draft.lane,
+    vehicle_tag: state.draft.vehicleTag.trim(),
+    notes: state.draft.notes.trim(),
+    discount_type: state.draft.discountType,
+    discount_value: state.draft.discountValue,
+    actor: "order-window",
+    items: state.draft.items.map((it) => ({
+      product_id: it.product_id,
+      qty_milli: it.qty_milli,
+      notes: it.notes || "",
+    })),
+  };
+  if (paymentOptions) {
+    payload.pay_now = true;
+    payload.payment_method = paymentOptions.method;
+    payload.payment_ref = paymentOptions.ref;
+    payload.amount_tendered_cents = paymentOptions.tenderedCents;
+    payload.complete_immediately = paymentOptions.completeImmediately;
+  }
+
+  try {
     const created = await api.createOrder(payload);
     closeModal();
     resetDraft();
@@ -723,7 +840,15 @@ async function submitDraftOrder(paymentOptions = null) {
       openReceiptModal(created.id);
     }
   } catch (err) {
-    toast(err.message, true);
+    const isNetworkErr = navigator.onLine === false || (err && typeof err.status !== "number");
+    if (isNetworkErr) {
+      const count = enqueueOfflineOrder(payload);
+      closeModal();
+      resetDraft();
+      toast(`Offline: Order queued locally (${count} pending) — auto-syncs when online`);
+    } else {
+      toast(err.message, true);
+    }
   } finally {
     state.submitting = false;
     renderTicket();
@@ -1345,10 +1470,23 @@ function openLanPinModal() {
     class: "input",
     type: "password",
     value: getStoredPin(),
-    placeholder: "Enter station LAN write PIN",
+    placeholder: "Enter Staff / LAN station PIN",
+  });
+  const savePin = () => {
+    setStoredPin(input.value.trim());
+    closeModal();
+    renderHeaderAndBadges();
+    toast("Staff PIN saved for this session");
+    syncAll();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      savePin();
+    }
   });
   openModal(
-    "LAN Station Write PIN",
+    "Station Staff / LAN PIN",
     [
       el("p", {
         style: "margin: 0; font-size: 14px; color: var(--ui-ink-muted);",
@@ -1365,19 +1503,14 @@ function openLanPinModal() {
           setStoredPin("");
           closeModal();
           renderHeaderAndBadges();
-          toast("LAN PIN cleared");
+          toast("Staff PIN cleared");
         },
       }),
       el("button", {
         class: "btn btn-primary",
         type: "button",
         text: "Save PIN",
-        onClick: () => {
-          setStoredPin(input.value.trim());
-          closeModal();
-          renderHeaderAndBadges();
-          toast("LAN PIN saved for this session");
-        },
+        onClick: savePin,
       }),
     ]
   );
@@ -1626,6 +1759,7 @@ function openChangePasswordModal() {
     }
     try {
       const res = await api.changeAdminPassword(cur, next);
+      if (res && res.token) setAdminToken(res.token);
       state.admin.using_default_password = Boolean(res.using_default_password);
       closeModal();
       renderCurrentView();
@@ -2484,28 +2618,46 @@ setInterval(() => {
 }, 1000);
 
 initTheme();
+restoreCachedCatalog();
 restoreDraftFromStorage();
 bindEvents();
-syncAll();
+
+window.addEventListener("online", () => {
+  toast("Internet restored — syncing hub & queued orders");
+  syncAll();
+});
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
 
 let sseWasOffline = false;
-connectEvents({
-  onEvent: (evtName) => {
-    if (evtName === "preorder.created") {
-      toast("New Android customer preorder received!");
-    }
-    syncAll();
-  },
-  onStatus: (online) => {
-    const pill = $("sync-status");
-    pill.classList.toggle("offline", !online);
-    $("sync-status-label").textContent = online ? "Live Sync" : "Reconnecting...";
-    if (online && sseWasOffline) {
-      sseWasOffline = false;
-      toast("Connection restored — syncing latest hub state");
+syncAll().finally(() => {
+  const syncMode = state.health && state.health.sync_mode === "poll" ? "poll" : "sse";
+  connectEvents({
+    syncMode,
+    pollIntervalMs: 8000,
+    onEvent: (evtName) => {
+      if (evtName === "preorder.created") {
+        toast("New Android customer preorder received!");
+      }
       syncAll();
-    } else if (!online) {
-      sseWasOffline = true;
-    }
-  },
+    },
+    onStatus: (online) => {
+      const pill = $("sync-status");
+      pill.classList.toggle("offline", !online);
+      $("sync-status-label").textContent = online
+        ? syncMode === "poll"
+          ? "Cloud Sync"
+          : "Live Sync"
+        : "Offline";
+      if (online && sseWasOffline) {
+        sseWasOffline = false;
+        toast("Connection restored — syncing latest hub state");
+        syncAll();
+      } else if (!online) {
+        sseWasOffline = true;
+      }
+    },
+  });
 });

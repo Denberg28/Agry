@@ -49,8 +49,17 @@ updateClock();
 setInterval(updateClock, 1000);
 refresh();
 
-connectEvents({
-  onEvent: () => refresh(),
-  onStatus: () => {},
-});
-setInterval(refresh, 15000);
+api
+  .health()
+  .then((h) => {
+    const syncMode = h && h.sync_mode === "poll" ? "poll" : "sse";
+    connectEvents({
+      syncMode,
+      pollIntervalMs: 10000,
+      onEvent: () => refresh(),
+      onStatus: () => {},
+    });
+  })
+  .catch(() => {
+    setInterval(refresh, 12000);
+  });

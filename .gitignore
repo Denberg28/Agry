@@ -13,6 +13,16 @@
 /data/
 *.log
 agry.local.json
+*.sqlite
+*.sqlite3
+
+# Cloudflare Workers & Node.js build/secret hygiene
+.dev.vars
+.env
+.env.*
+!.dev.vars.example
+.wrangler/
+node_modules/
 
 # OS and editor noise
 .DS_Store

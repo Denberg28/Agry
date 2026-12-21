@@ -85,6 +85,34 @@ go test -race -count=1 ./...
 
 ---
 
+## Cloudflare Workers + D1 Deployment (GitHub Auto-Deploy)
+
+Agry also ships a **Cloudflare Workers (with Static Assets) + Cloudflare D1** TypeScript backend (`worker/src/*` + `migrations/0001_init.sql`) sharing the exact same `web/static/` frontend alongside the offline Windows `agry.exe` binary.
+
+1. **Create D1 database:**
+   ```bash
+   npx wrangler d1 create agry-db
+   ```
+   Copy the returned `database_id` into `wrangler.jsonc` (replacing `REPLACE_WITH_YOUR_D1_DATABASE_ID`).
+2. **Apply D1 migrations:**
+   ```bash
+   npm ci
+   npm run db:migrate:remote
+   ```
+3. **Set production secrets (required for public Internet safety):**
+   ```bash
+   npx wrangler secret put AGRY_STAFF_PIN
+   npx wrangler secret put AGRY_SESSION_SECRET
+   # Optional: override initial admin password instead of default local "admin"
+   npx wrangler secret put AGRY_ADMIN_PASSWORD
+   ```
+4. **Connect GitHub → Cloudflare Workers Builds:**
+   - **Build command:** `npm run build`
+   - **Deploy command:** `npx wrangler deploy`
+   - **Local dev test:** copy `.dev.vars.example` → `.dev.vars`, run `npm run db:migrate:local && npm run dev`.
+
+---
+
 ## Upgrade & Rollback Procedure
 
 1. **Before upgrading**: Click **Download SQLite Backup (.db)** under **Catalog & Tools** (or stop Agry and copy `%LOCALAPPDATA%\Agry\agry.db`). Retain the previous `agry.exe` binary.

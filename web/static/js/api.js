@@ -105,6 +105,8 @@ export const api = {
     const headers = new Headers();
     const pin = getStoredPin();
     if (pin) headers.set("X-Agry-Pin", pin);
+    const adminToken = getAdminToken();
+    if (adminToken) headers.set("X-Agry-Admin-Token", adminToken);
     const res = await fetch("/api/v1/interop/backup.db", { headers });
     if (!res.ok) {
       let msg = `Backup failed (${res.status})`;
@@ -127,11 +129,37 @@ export const api = {
     }),
 };
 
-// Connection — SSE live sync with bounded reconnect backoff
-export function connectEvents({ onEvent, onStatus }) {
+// Connection — Live SSE on local Windows hub, smart visibility-aware polling on Cloudflare Workers
+export function connectEvents({ onEvent, onStatus, syncMode = "sse", pollIntervalMs = 8000 }) {
   let source = null;
+  let pollTimer = null;
   let retryDelay = 1000;
   let stopped = false;
+
+  if (syncMode === "poll") {
+    onStatus(navigator.onLine !== false);
+    const tick = () => {
+      if (stopped) return;
+      if (navigator.onLine === false) {
+        onStatus(false);
+        return;
+      }
+      if (document.visibilityState === "visible") {
+        onStatus(true);
+        onEvent("poll.tick", {});
+      }
+    };
+    pollTimer = setInterval(tick, Math.max(4000, pollIntervalMs));
+    const onVis = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      stopped = true;
+      if (pollTimer) clearInterval(pollTimer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }
 
   function open() {
     if (stopped) return;

@@ -1,0 +1,32 @@
+{
+  // Cloudflare Workers + Static Assets + D1 Configuration for Agry POS
+  // Replace `database_id` with the UUID returned by `npx wrangler d1 create agry-db`
+  // before deploying to Cloudflare Workers Builds.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agry-pos",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2025-04-01",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "./web/static",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*",
+      "/favicon.ico"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "agry-db",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "migrations_dir": "./migrations"
+    }
+  ],
+  "vars": {
+    "AGRY_DEPLOYMENT_MODE": "cloudflare",
+    "AGRY_ALLOWED_ORIGINS": ""
+  }
+}

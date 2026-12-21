@@ -1,0 +1,226 @@
+// Worker — Shared Cloudflare Env bindings, API types, and HTTP helpers
+
+export interface Env {
+  DB: D1Database;
+  ASSETS: Fetcher;
+  AGRY_STAFF_PIN?: string;
+  AGRY_SESSION_SECRET?: string;
+  AGRY_ADMIN_PASSWORD?: string;
+  AGRY_DEPLOYMENT_MODE?: string;
+  AGRY_ALLOWED_ORIGINS?: string;
+}
+
+export interface Product {
+  id: number;
+  sku: string;
+  name: string;
+  category: string;
+  unit: string;
+  price_cents: number;
+  weighted: boolean;
+  stock_milli: number;
+  low_stock_milli: number;
+  active: boolean;
+  updated_at: string;
+}
+
+export interface OrderItem {
+  id: number;
+  order_id: number;
+  product_id: number;
+  sku: string;
+  product_name: string;
+  unit: string;
+  weighted: boolean;
+  unit_price_cents: number;
+  qty_milli: number;
+  line_total_cents: number;
+  notes: string;
+}
+
+export interface Order {
+  id: number;
+  queue_number: string;
+  business_date: string;
+  client_request_id: string;
+  source: string;
+  customer_name: string;
+  customer_phone: string;
+  pickup_slot: string;
+  claim_code: string;
+  tracker_token?: string;
+  lane: string;
+  vehicle_tag: string;
+  notes: string;
+  status: string;
+  payment_status: string;
+  payment_method: string;
+  payment_ref: string;
+  subtotal_cents: number;
+  discount_type: string;
+  discount_value: number;
+  discount_cents: number;
+  tax_rate_bps: number;
+  tax_cents: number;
+  total_cents: number;
+  amount_tendered_cents: number;
+  change_cents: number;
+  void_reason: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  packing_at: string;
+  ready_at: string;
+  completed_at: string;
+  items: OrderItem[];
+}
+
+export interface AuditEvent {
+  id: number;
+  order_id: number;
+  action: string;
+  actor: string;
+  detail: string;
+  created_at: string;
+}
+
+export interface Settings {
+  store_name: string;
+  store_address: string;
+  currency_code: string;
+  currency_symbol: string;
+  tax_rate_bps: number;
+  sla_warn_sec: number;
+  sla_crit_sec: number;
+  receipt_footer: string;
+  lanes: string[];
+  preorders_enabled: boolean;
+  pickup_slots: string[];
+}
+
+export interface StockReceiveItem {
+  product_id: number;
+  mode: string;
+  qty_milli: number;
+}
+
+export interface StockReceiveInput {
+  client_request_id?: string;
+  batch_ref?: string;
+  supplier?: string;
+  notes?: string;
+  actor?: string;
+  items: StockReceiveItem[];
+}
+
+export interface StockMovement {
+  id: number;
+  batch_id: number;
+  batch_ref: string;
+  supplier: string;
+  notes: string;
+  actor: string;
+  product_id: number;
+  sku: string;
+  product_name: string;
+  unit: string;
+  mode: string;
+  delta_milli: number;
+  before_milli: number;
+  after_milli: number;
+  created_at: string;
+}
+
+export interface StockReceiveResult {
+  batch_id: number;
+  batch_ref: string;
+  supplier: string;
+  notes: string;
+  actor: string;
+  item_count: number;
+  created_at: string;
+  movements: StockMovement[];
+}
+
+export class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export const APP_VERSION = "0.3.0-rc.1";
+export const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
+
+export function securityHeaders(): Record<string, string> {
+  return {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy":
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'",
+  };
+}
+
+export function withSecurityHeaders(res: Response): Response {
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(securityHeaders())) {
+    if (!headers.has(k)) headers.set(k, v);
+  }
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
+export function jsonResponse(
+  payload: unknown,
+  status = 200,
+  extraHeaders: Record<string, string> = {}
+): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...securityHeaders(),
+      ...extraHeaders,
+    },
+  });
+}
+
+export function errorResponse(status: number, message: string): Response {
+  return jsonResponse({ error: message }, status);
+}
+
+export async function readJsonBody<T>(req: Request): Promise<T> {
+  const text = await req.text();
+  if (text.length > MAX_REQUEST_BYTES) {
+    throw new HttpError(413, "request payload too large");
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new HttpError(400, "invalid JSON request body");
+  }
+}
+
+export function parsePathId(raw: string): number {
+  const id = Number(raw);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new HttpError(400, "invalid numeric id");
+  }
+  return id;
+}
+
+export function nowUTC(): string {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+export function businessDateUTC(): string {
+  // Default Philippines business date (UTC+8) when running on Cloudflare edge
+  const phMs = Date.now() + 8 * 60 * 60 * 1000;
+  return new Date(phMs).toISOString().slice(0, 10);
+}

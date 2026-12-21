@@ -1,0 +1,11 @@
+# Local Cloudflare Workers development secrets (copy to .dev.vars; never commit .dev.vars)
+# In production, set these using: npx wrangler secret put <NAME>
+
+# Required in production: shared cashier/packing/pickup station PIN (sent as X-Agry-Pin)
+AGRY_STAFF_PIN=1234
+
+# Required in production: secret key (>= 32 random chars) for HMAC-SHA256 admin session signing
+AGRY_SESSION_SECRET=change-this-to-a-long-random-secret-string-for-production
+
+# Optional bootstrap override: initial admin password seeded on first run (defaults to "admin" in local dev only)
+AGRY_ADMIN_PASSWORD=admin
