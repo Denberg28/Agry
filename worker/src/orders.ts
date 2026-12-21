@@ -44,6 +44,13 @@ interface OrderRow {
   amount_tendered_cents: number;
   change_cents: number;
   void_reason: string;
+  assigned_packer: string;
+  assigned_at: string;
+  pickup_verified_by: string;
+  pickup_verified_at: string;
+  pickup_verification_method: string;
+  abandoned_at: string;
+  exception_type: string;
   version: number;
   created_at: string;
   updated_at: string;
@@ -61,7 +68,9 @@ interface OrderItemRow {
   unit: string;
   weighted: number;
   unit_price_cents: number;
+  ordered_qty_milli: number;
   qty_milli: number;
+  weight_verified: number;
   line_total_cents: number;
   notes: string;
 }
@@ -73,7 +82,10 @@ const ORDER_SELECT_BASE = `
          status, payment_status, payment_method, payment_ref,
          subtotal_cents, discount_type, discount_value, discount_cents,
          tax_rate_bps, tax_cents, total_cents, amount_tendered_cents, change_cents,
-         void_reason, version, created_at, updated_at, packing_at, ready_at, completed_at
+         void_reason, assigned_packer, assigned_at,
+         pickup_verified_by, pickup_verified_at, pickup_verification_method,
+         abandoned_at, exception_type,
+         version, created_at, updated_at, packing_at, ready_at, completed_at
   FROM orders
 `;
 
@@ -105,6 +117,13 @@ function mapOrder(r: OrderRow, items: OrderItem[] = [], includeToken = false): O
     amount_tendered_cents: Number(r.amount_tendered_cents),
     change_cents: Number(r.change_cents),
     void_reason: r.void_reason,
+    ...(r.assigned_packer ? { assigned_packer: r.assigned_packer } : {}),
+    ...(r.assigned_at ? { assigned_at: r.assigned_at } : {}),
+    ...(r.pickup_verified_by ? { pickup_verified_by: r.pickup_verified_by } : {}),
+    ...(r.pickup_verified_at ? { pickup_verified_at: r.pickup_verified_at } : {}),
+    ...(r.pickup_verification_method ? { pickup_verification_method: r.pickup_verification_method } : {}),
+    ...(r.abandoned_at ? { abandoned_at: r.abandoned_at } : {}),
+    ...(r.exception_type ? { exception_type: r.exception_type } : {}),
     version: Number(r.version),
     created_at: r.created_at,
     updated_at: r.updated_at,
@@ -118,6 +137,8 @@ function mapOrder(r: OrderRow, items: OrderItem[] = [], includeToken = false): O
 }
 
 function mapOrderItem(r: OrderItemRow): OrderItem {
+  const qty = Number(r.qty_milli);
+  const ordered = Number(r.ordered_qty_milli) || qty;
   return {
     id: Number(r.id),
     order_id: Number(r.order_id),
@@ -127,7 +148,9 @@ function mapOrderItem(r: OrderItemRow): OrderItem {
     unit: r.unit,
     weighted: Number(r.weighted) !== 0,
     unit_price_cents: Number(r.unit_price_cents),
-    qty_milli: Number(r.qty_milli),
+    ordered_qty_milli: ordered,
+    qty_milli: qty,
+    weight_verified: Number(r.weight_verified) !== 0,
     line_total_cents: Number(r.line_total_cents),
     notes: r.notes,
   };
@@ -169,7 +192,7 @@ export async function getOrder(db: D1Database, id: number, includeToken = false)
     db
       .prepare(
         `SELECT id, order_id, product_id, sku, product_name, unit, weighted,
-                unit_price_cents, qty_milli, line_total_cents, notes
+                unit_price_cents, ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
          FROM order_items WHERE order_id = ? ORDER BY id ASC;`
       )
       .bind(id),
@@ -191,7 +214,7 @@ async function getOrderByRequestId(db: D1Database, reqId: string, includeToken =
 
 export async function listOrders(
   db: D1Database,
-  filter: { businessDate?: string; activeOnly?: boolean; status?: string; limit?: number }
+  filter: { businessDate?: string; activeOnly?: boolean; status?: string; lane?: string; query?: string; limit?: number }
 ): Promise<Order[]> {
   const where: string[] = [];
   const args: unknown[] = [];
@@ -205,6 +228,15 @@ export async function listOrders(
   } else if (filter.status) {
     where.push("status = ?");
     args.push(filter.status.toUpperCase());
+  }
+  if (filter.lane && filter.lane.trim()) {
+    where.push("lane = ?");
+    args.push(filter.lane.trim());
+  }
+  if (filter.query && filter.query.trim()) {
+    const like = `%${filter.query.trim().toLowerCase()}%`;
+    where.push("(LOWER(queue_number) LIKE ? OR LOWER(vehicle_tag) LIKE ? OR LOWER(claim_code) LIKE ? OR LOWER(customer_name) LIKE ?)");
+    args.push(like, like, like, like);
   }
 
   let sql = ORDER_SELECT_BASE;
@@ -223,7 +255,7 @@ export async function listOrders(
   const itemsRes = await db
     .prepare(
       `SELECT id, order_id, product_id, sku, product_name, unit, weighted,
-              unit_price_cents, qty_milli, line_total_cents, notes
+              unit_price_cents, ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
        FROM order_items WHERE order_id IN (${ph}) ORDER BY id ASC;`
     )
     .bind(...ids)
@@ -308,14 +340,17 @@ export async function createOrder(
 
     const unitPrice = Number(prod.price_cents);
     const lineTotal = computeLineTotalCents(unitPrice, qtyMilli);
+    const isWeighted = Number(prod.weighted) !== 0;
     return {
       product_id: pid,
       sku: prod.sku,
       product_name: prod.name,
       unit: prod.unit,
-      weighted: Number(prod.weighted) !== 0,
+      weighted: isWeighted,
       unit_price_cents: unitPrice,
+      ordered_qty_milli: qtyMilli,
       qty_milli: qtyMilli,
+      weight_verified: !isWeighted,
       line_total_cents: lineTotal,
       notes: sanitizePlainText(spec.notes, 120),
     };
@@ -411,8 +446,10 @@ export async function createOrder(
     batchStmts.push(
       db
         .prepare(
-          `INSERT INTO order_items (order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, qty_milli, line_total_cents, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
+          `INSERT INTO order_items (
+             order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+             ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
         )
         .bind(
           orderId,
@@ -422,9 +459,39 @@ export async function createOrder(
           it.unit,
           it.weighted ? 1 : 0,
           it.unit_price_cents,
+          it.ordered_qty_milli,
           it.qty_milli,
+          it.weight_verified ? 1 : 0,
           it.line_total_cents,
           it.notes
+        )
+    );
+  }
+  if (payStatus === "PAID") {
+    batchStmts.push(
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO payment_transactions (
+             order_id, business_date, idempotency_key, provider, payment_method, status,
+             amount_cents, refunded_cents, currency, amount_tendered_cents, change_cents,
+             provider_reference, paid_at, created_by, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, 'PAID', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?);`
+        )
+        .bind(
+          orderId,
+          bizDate,
+          `order-paynow-${orderId}`,
+          payMethod === "CASH" || payMethod === "VOUCHER" ? "cash" : "counter",
+          payMethod,
+          totals.total_cents,
+          settings.currency_code || "PHP",
+          tendered,
+          change,
+          payRef || `COUNTER-${orderId}`,
+          now,
+          actor,
+          now,
+          now
         )
     );
   }
@@ -469,23 +536,28 @@ export async function transitionOrderStatus(
   const packingAt = to === "PACKING" && !ord.packing_at ? now : ord.packing_at;
   const readyAt = to === "READY" && !ord.ready_at ? now : ord.ready_at;
   const completedAt = to === "COMPLETED" ? now : ord.completed_at;
-  const voidReason = to === "CANCELLED" ? sanitizePlainText(reason, 240) : ord.void_reason;
+  const voidReason = to === "CANCELLED" || to === "ABANDONED" ? sanitizePlainText(reason, 240) : ord.void_reason;
+  const assignedPacker = to === "PACKING" && !ord.assigned_packer && actor.trim() ? sanitizePlainText(actor, 48) : (ord.assigned_packer || "");
+  const assignedAt = to === "PACKING" && !ord.assigned_packer && actor.trim() ? now : (ord.assigned_at || "");
+  const abandonedAt = to === "ABANDONED" ? now : (ord.abandoned_at || "");
+  const exceptionType = to === "ABANDONED" ? (ord.exception_type || "ABANDONED") : (ord.exception_type || "");
 
   const upd = await db
     .prepare(
       `UPDATE orders
        SET status = ?, packing_at = ?, ready_at = ?, completed_at = ?, void_reason = ?,
+           assigned_packer = ?, assigned_at = ?, abandoned_at = ?, exception_type = ?,
            version = version + 1, updated_at = ?
        WHERE id = ? AND version = ?;`
     )
-    .bind(to, packingAt, readyAt, completedAt, voidReason, now, ord.id, ord.version)
+    .bind(to, packingAt, readyAt, completedAt, voidReason, assignedPacker, assignedAt, abandonedAt, exceptionType, now, ord.id, ord.version)
     .run();
   if (!upd.meta.changes) {
     throw new HttpError(409, "version conflict: record was modified by another station");
   }
 
   const postStmts: D1PreparedStatement[] = [];
-  if (to === "CANCELLED") {
+  if (to === "CANCELLED" || to === "ABANDONED") {
     for (const it of ord.items) {
       postStmts.push(
         db
@@ -570,7 +642,7 @@ export async function updateOrderItemWeight(
   const delta = qty - oldQty;
   const stmts: D1PreparedStatement[] = [
     db
-      .prepare("UPDATE order_items SET qty_milli = ?, line_total_cents = ? WHERE id = ? AND order_id = ?;")
+      .prepare("UPDATE order_items SET qty_milli = ?, line_total_cents = ?, weight_verified = 1 WHERE id = ? AND order_id = ?;")
       .bind(qty, newLineTotal, itemId, orderId),
   ];
   if (delta !== 0) {
@@ -608,7 +680,7 @@ export async function payOrder(
   if (expectedVer > 0 && ord.version !== expectedVer) {
     throw new HttpError(409, "version conflict: record was modified by another station");
   }
-  if (ord.status === "CANCELLED" || ord.status === "VOIDED") {
+  if (ord.status === "CANCELLED" || ord.status === "VOIDED" || ord.status === "ABANDONED") {
     throw new HttpError(400, `cannot settle ${ord.status} order`);
   }
 
@@ -622,6 +694,7 @@ export async function payOrder(
   const nextStatus = input.complete_after_pay ? "COMPLETED" : ord.status;
   const completedAt = input.complete_after_pay ? now : ord.completed_at;
   const payRef = sanitizePlainText(input.payment_ref, 80);
+  const actorName = normalizeActor(input.actor, "pickup-window");
 
   const upd = await db
     .prepare(
@@ -638,10 +711,34 @@ export async function payOrder(
   }
 
   const detail = `method=${method} tendered=${tendered} change=${change} status=${nextStatus}`;
-  await db
-    .prepare("INSERT INTO audit_events (order_id, action, actor, detail, created_at) VALUES (?, 'PAYMENT_SETTLED', ?, ?, ?);")
-    .bind(ord.id, normalizeActor(input.actor, "pickup-window"), detail, now)
-    .run();
+  await db.batch([
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO payment_transactions (
+           order_id, business_date, idempotency_key, provider, payment_method, status,
+           amount_cents, refunded_cents, currency, amount_tendered_cents, change_cents,
+           provider_reference, paid_at, created_by, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, 'PAID', ?, 0, 'PHP', ?, ?, ?, ?, ?, ?, ?);`
+      )
+      .bind(
+        ord.id,
+        ord.business_date,
+        `order-pay-${ord.id}-v${ord.version}`,
+        method === "CASH" || method === "VOUCHER" ? "cash" : "counter",
+        method,
+        ord.total_cents,
+        tendered,
+        change,
+        payRef || `COUNTER-${ord.id}`,
+        now,
+        actorName,
+        now,
+        now
+      ),
+    db
+      .prepare("INSERT INTO audit_events (order_id, action, actor, detail, created_at) VALUES (?, 'PAYMENT_SETTLED', ?, ?, ?);")
+      .bind(ord.id, actorName, detail, now),
+  ]);
   return getOrder(db, ord.id);
 }
 
@@ -733,6 +830,7 @@ export async function dailyReport(db: D1Database, dateStr: string) {
     active_orders: 0,
     cancelled_orders: 0,
     voided_orders: 0,
+    abandoned_orders: 0,
     gross_sales_cents: 0,
     discounts_cents: 0,
     tax_cents: 0,
@@ -782,6 +880,8 @@ export async function dailyReport(db: D1Database, dateStr: string) {
     } else if (r.status === "VOIDED") {
       rep.voided_orders++;
       rep.voided_sales_cents += total;
+    } else if (r.status === "ABANDONED") {
+      rep.abandoned_orders++;
     }
   }
   return rep;
@@ -986,8 +1086,10 @@ export async function createPreorder(
       ...items.map((it) =>
         db
           .prepare(
-            `INSERT INTO order_items (order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, qty_milli, line_total_cents, notes)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
+            `INSERT INTO order_items (
+               order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+               ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
           )
           .bind(
             orderId,
@@ -998,6 +1100,8 @@ export async function createPreorder(
             it.weighted ? 1 : 0,
             it.unit_price_cents,
             it.qty_milli,
+            it.qty_milli,
+            it.weighted ? 0 : 1,
             it.line_total_cents,
             it.notes
           )

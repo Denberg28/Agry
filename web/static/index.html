@@ -20,6 +20,7 @@
       <div class="titlebar-tools">
         <a class="tb-btn" href="/preorder" target="_blank" rel="noopener" title="Open Android Customer Preorder Storefront">Android Preorder</a>
         <a class="tb-btn" href="/customer" target="_blank" rel="noopener" title="Open Customer Queue Display">Customer Display</a>
+        <button id="btn-cashier-shift" class="tb-btn" type="button" title="Cashier Shift &amp; Cash Drawer Reconciliation (F8)">Shift: Closed</button>
         <button id="btn-admin-auth" class="tb-btn" type="button" title="Staff sign-in (Admin, Manager, Cashier, Packing)">Sign In</button>
         <button id="btn-lan-pin" class="tb-btn hidden" type="button">LAN PIN</button>
         <button id="btn-theme-toggle" class="tb-btn" type="button" title="Toggle Light / Night theme">Night</button>
@@ -76,6 +77,7 @@
           </div>
           <div class="shortcut-hint">
             <span><kbd>F2</kbd> Scan</span>
+            <span><kbd>F8</kbd> Shift</span>
             <span><kbd>F9</kbd> Pack</span>
             <span><kbd>F10</kbd> Pay</span>
           </div>
@@ -194,6 +196,10 @@
 
         <!-- Station 2: Packing & Weighing Bay Queue (KDS) -->
         <section id="view-packing" class="view-panel hidden" aria-label="Packing and Weighing Queue">
+          <div class="section-header" style="margin-bottom: 10px; gap: 10px; flex-wrap: wrap;">
+            <div id="packing-lane-strip" class="lane-strip" role="tablist" aria-label="Filter Packing Queue by Lane"></div>
+            <input id="packing-search" class="input" type="search" placeholder="Match queue #, plate, claim code, or packer..." style="max-width: 280px; min-height: 30px;" autocomplete="off" />
+          </div>
           <div class="kds-board">
             <div class="kds-col">
               <div class="kds-col-head">
@@ -223,15 +229,20 @@
 
         <!-- Station 3: Pickup & Cashier Window -->
         <section id="view-window" class="view-panel hidden" aria-label="Pickup and Cashier Window">
-          <div class="section-header">
+          <div class="section-header" style="gap: 10px; flex-wrap: wrap;">
             <h2>Ready &amp; Approaching Vehicles</h2>
-            <button id="btn-refresh-window" class="btn btn-sm" type="button">Refresh Queue</button>
+            <div class="pill-row" style="gap: 8px; flex-wrap: wrap;">
+              <div id="window-lane-strip" class="lane-strip" role="tablist" aria-label="Filter Pickup Window by Lane"></div>
+              <input id="window-search" class="input" type="search" placeholder="Match vehicle plate, queue #, or claim code..." style="max-width: 260px; min-height: 30px;" autocomplete="off" />
+              <button id="btn-window-shift" class="btn btn-sm btn-info" type="button">Cashier Shift</button>
+              <button id="btn-refresh-window" class="btn btn-sm" type="button">Refresh Queue</button>
+            </div>
           </div>
           <div id="window-ready-grid" class="window-grid"></div>
 
           <div class="card">
             <div class="section-header">
-              <h2>Today's Completed &amp; Voided Orders</h2>
+              <h2>Today's Completed, Voided &amp; Abandoned Orders</h2>
               <div class="pill-row">
                 <a id="link-export-orders-today" class="btn btn-sm" href="/api/v1/interop/orders.csv">Export Orders CSV</a>
               </div>
@@ -262,10 +273,12 @@
               <div class="pill-row">
                 <input id="report-date" class="input" type="date" style="width: 155px; min-height: 30px;" />
                 <button id="btn-load-report" class="btn btn-sm" type="button">Load Report</button>
+                <button id="btn-open-shifts-report" class="btn btn-sm" type="button">Cashier Shifts</button>
                 <button id="btn-payment-reconcile" class="btn btn-sm btn-info" type="button">Payment Reconciliation</button>
                 <button id="btn-offline-payments" class="btn btn-sm hidden" type="button">Online Payments: ON</button>
                 <a id="link-export-report-csv" class="btn btn-sm btn-primary" href="/api/v1/interop/orders.csv">Export Orders CSV</a>
                 <a id="link-export-payments-csv" class="btn btn-sm" href="/api/v1/interop/payments.csv">Payments CSV</a>
+                <a id="link-export-shifts-csv" class="btn btn-sm" href="/api/v1/interop/shifts.csv">Shifts CSV</a>
               </div>
             </div>
             <div id="report-kpis" class="kpi-row"></div>

@@ -42,11 +42,17 @@ Designed for budget Windows 10/11 PCs and laptops: **single standalone executabl
    - **Android Customer Preorder Storefront (PWA):** `http://<MAIN-PC-IP>:8787/preorder` *(or scan the offline QR code inside the **Preorders** tab on Windows; tap "Add to Home Screen" in Android Chrome for an app icon!)*
    - **Customer Drive-Thru Monitor:** `http://<MAIN-PC-IP>:8787/customer`
 
-### Keyboard Shortcuts (Order POS)
+### Keyboard Shortcuts (Order POS & Station Controls)
 - `F2` — Focus search / barcode & scale input (`SKU` or `SKU*WEIGHT` + `Enter`)
+- `F8` — Open **Cashier Shift & Cash Drawer Reconciliation** modal (works from any view)
 - `F9` — Send unpaid ticket directly to Packing Queue
 - `F10` — Open Pay & Send modal
 - `Esc` — Close active modal
+
+### Drive-Through Operations & Cashier Shifts
+- **Multi-Lane Monitoring & Vehicle Matching**: Configure lanes under **Catalog & Tools → Store Settings**, filter **Packing Queue**, **Pickup Window**, and **`/customer?lane=...`** by lane, and search by plate, queue number, claim code, or assigned packer.
+- **Packing Assignment, Scale Verification & Recall**: Assign packers or re-route lanes, verify actual scale weights (**Needs Scale** → **Weighed ✓** with exact centavo recalculation), recall ready tickets with a mandatory audit reason, verify customer pickup (**Claim Code / Vehicle Tag / Order #**), and flag no-show/abandoned orders with stock restoration control.
+- **Cashier Shift & Cash Drawer Reconciliation**: Open shifts with an opening float, record `PAID_IN` / `PAID_OUT` / `CASH_DROP` movements, track real-time expected cash drawer balance, close shifts with physical cash count & Over/Short variance, and export **Shifts CSV** (`/api/v1/interop/shifts.csv`).
 
 ### Staff Accounts, RBAC & Batch Stock Acceptance
 - Agry uses individual staff accounts with **Role-Based Access Control (RBAC)**:

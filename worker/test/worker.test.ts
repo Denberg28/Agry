@@ -11,6 +11,7 @@ import {
   validateUserRole,
 } from "../src/domain";
 import { exportCatalogCSV, formatReceiptText, generateQRSVG, parseCatalogCSV } from "../src/interop";
+import { exportShiftsCSV } from "../src/operations";
 import { exportPaymentsCSV } from "../src/payments";
 import { defaultSettings } from "../src/domain";
 
@@ -32,12 +33,14 @@ describe("Worker Exact Integer Pricing & State Machine", () => {
     expect(totals.total_cents).toBe(311153);
   });
 
-  it("enforces authoritative drive-thru order state transitions", () => {
+  it("enforces authoritative drive-thru order state transitions including ABANDONED", () => {
     expect(canTransition("PREORDER", "QUEUED")).toBe(true);
     expect(canTransition("PREORDER", "COMPLETED")).toBe(false);
     expect(canTransition("QUEUED", "PACKING")).toBe(true);
     expect(canTransition("PACKING", "READY")).toBe(true);
     expect(canTransition("READY", "COMPLETED")).toBe(true);
+    expect(canTransition("READY", "ABANDONED")).toBe(true);
+    expect(canTransition("ABANDONED", "QUEUED")).toBe(false);
     expect(canTransition("COMPLETED", "VOIDED")).toBe(true);
     expect(canTransition("VOIDED", "QUEUED")).toBe(false);
   });
@@ -89,6 +92,36 @@ describe("Worker Exact Integer Pricing & State Machine", () => {
     ]);
     expect(payCsv).toContain("190.00,50.00,140.00");
     expect(payCsv).toContain("'=EVIL()");
+
+    const shiftCsv = exportShiftsCSV([
+      {
+        id: 1,
+        business_date: "2026-12-21",
+        station_name: "Window 1",
+        lane: "Lane 1",
+        cashier_user_id: 2,
+        cashier_username: "cashier1",
+        status: "CLOSED",
+        opening_float_cents: 200000,
+        cash_sales_cents: 45000,
+        cash_refunds_cents: 5000,
+        non_cash_sales_cents: 19000,
+        paid_in_cents: 10000,
+        paid_out_cents: 2000,
+        cash_drop_cents: 50000,
+        expected_cash_cents: 198000,
+        counted_cash_cents: 197500,
+        variance_cents: -500,
+        order_count: 3,
+        opening_notes: "Morning shift",
+        closing_notes: "=HYPERLINK()",
+        opened_at: "2026-12-21T00:00:00Z",
+        closed_at: "2026-12-21T08:00:00Z",
+        closed_by: "cashier1",
+      },
+    ]);
+    expect(shiftCsv).toContain("2000.00,450.00,50.00,190.00,100.00,20.00,500.00,1980.00,1975.00,-5.00");
+    expect(shiftCsv).toContain("'=HYPERLINK()");
   });
 });
 
@@ -176,7 +209,9 @@ describe("Worker CSV Interop, Receipt & Offline QR", () => {
             unit: "kg",
             weighted: true,
             unit_price_cents: 9500,
+            ordered_qty_milli: 1000,
             qty_milli: 1000,
+            weight_verified: true,
             line_total_cents: 9500,
             notes: "",
           },

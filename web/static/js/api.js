@@ -65,7 +65,8 @@ async function request(path, options = {}) {
 
 export const api = {
   health: () => request("/api/v1/health"),
-  displayQueue: () => request("/api/v1/display/queue"),
+  displayQueue: (lane = "") =>
+    request(lane ? `/api/v1/display/queue?lane=${encodeURIComponent(lane)}` : "/api/v1/display/queue"),
   getSettings: () => request("/api/v1/settings"),
   updateSettings: (payload) => request("/api/v1/settings", { method: "PUT", body: payload }),
 
@@ -98,11 +99,17 @@ export const api = {
     if (params.active) qs.set("active", "1");
     if (params.date) qs.set("date", params.date);
     if (params.status) qs.set("status", params.status);
+    if (params.lane) qs.set("lane", params.lane);
+    if (params.q) qs.set("q", params.q);
     if (params.limit) qs.set("limit", String(params.limit));
     return request(`/api/v1/orders?${qs.toString()}`);
   },
   createOrder: (payload) => request("/api/v1/orders", { method: "POST", body: payload }),
   transitionOrder: (id, payload) => request(`/api/v1/orders/${id}/status`, { method: "POST", body: payload }),
+  assignOrder: (id, payload) => request(`/api/v1/orders/${id}/assign`, { method: "POST", body: payload }),
+  recallOrder: (id, payload) => request(`/api/v1/orders/${id}/recall`, { method: "POST", body: payload }),
+  verifyPickup: (id, payload) => request(`/api/v1/orders/${id}/verify-pickup`, { method: "POST", body: payload }),
+  abandonOrder: (id, payload) => request(`/api/v1/orders/${id}/abandon`, { method: "POST", body: payload }),
   updateWeight: (orderId, itemId, payload) =>
     request(`/api/v1/orders/${orderId}/items/${itemId}/weight`, { method: "POST", body: payload }),
   payOrder: (id, payload) => request(`/api/v1/orders/${id}/pay`, { method: "POST", body: payload }),
@@ -110,6 +117,15 @@ export const api = {
   getReceipt: (id, width = 42) => request(`/api/v1/orders/${id}/receipt?width=${width}`),
   listAudit: (id) => request(`/api/v1/orders/${id}/audit`),
   dailyReport: (date) => request(`/api/v1/reports/daily?date=${encodeURIComponent(date)}`),
+
+  currentShift: () => request("/api/v1/shifts/current"),
+  listShifts: (date = "") =>
+    request(date ? `/api/v1/shifts?date=${encodeURIComponent(date)}` : "/api/v1/shifts"),
+  openShift: (payload) => request("/api/v1/shifts/open", { method: "POST", body: payload }),
+  recordDrawerMovement: (shiftId, payload) =>
+    request(`/api/v1/shifts/${shiftId}/movements`, { method: "POST", body: payload }),
+  closeShift: (shiftId, payload) =>
+    request(`/api/v1/shifts/${shiftId}/close`, { method: "POST", body: payload }),
 
   paymentProviders: () => request("/api/v1/payments/providers"),
   setPaymentOfflineMode: (offline_mode) =>

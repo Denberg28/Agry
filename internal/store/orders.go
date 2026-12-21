@@ -15,6 +15,8 @@ type OrderFilter struct {
 	BusinessDate string
 	ActiveOnly   bool
 	Status       domain.OrderStatus
+	Lane         string
+	Query        string
 	Limit        int
 }
 
@@ -100,15 +102,17 @@ func (s *Store) CreateOrder(ctx context.Context, in domain.CreateOrderInput) (do
 		}
 
 		items = append(items, domain.OrderItem{
-			ProductID:      prod.ID,
-			SKU:            prod.SKU,
-			ProductName:    prod.Name,
-			Unit:           prod.Unit,
-			Weighted:       prod.Weighted,
-			UnitPriceCents: prod.PriceCents,
-			QtyMilli:       spec.QtyMilli,
-			LineTotalCents: lineTotal,
-			Notes:          trimMax(spec.Notes, 120),
+			ProductID:       prod.ID,
+			SKU:             prod.SKU,
+			ProductName:     prod.Name,
+			Unit:            prod.Unit,
+			Weighted:        prod.Weighted,
+			UnitPriceCents:  prod.PriceCents,
+			OrderedQtyMilli: spec.QtyMilli,
+			QtyMilli:        spec.QtyMilli,
+			WeightVerified:  !prod.Weighted,
+			LineTotalCents:  lineTotal,
+			Notes:           trimMax(spec.Notes, 120),
 		})
 	}
 
@@ -188,8 +192,10 @@ func (s *Store) CreateOrder(ctx context.Context, in domain.CreateOrderInput) (do
 	}
 
 	itemStmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO order_items (order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, qty_milli, line_total_cents, notes)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+		INSERT INTO order_items (
+			order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+			ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`)
 	if err != nil {
 		return domain.Order{}, false, err
@@ -201,7 +207,8 @@ func (s *Store) CreateOrder(ctx context.Context, in domain.CreateOrderInput) (do
 		r, err := itemStmt.ExecContext(
 			ctx, orderID, items[i].ProductID, items[i].SKU, items[i].ProductName,
 			items[i].Unit, boolToInt(items[i].Weighted), items[i].UnitPriceCents,
-			items[i].QtyMilli, items[i].LineTotalCents, items[i].Notes,
+			items[i].OrderedQtyMilli, items[i].QtyMilli, boolToInt(items[i].WeightVerified),
+			items[i].LineTotalCents, items[i].Notes,
 		)
 		if err != nil {
 			return domain.Order{}, false, err
@@ -288,6 +295,15 @@ func (s *Store) ListOrders(ctx context.Context, f OrderFilter) ([]domain.Order, 
 		where = append(where, "status = ?")
 		args = append(args, string(f.Status))
 	}
+	if l := strings.TrimSpace(f.Lane); l != "" {
+		where = append(where, "lane = ?")
+		args = append(args, l)
+	}
+	if q := strings.TrimSpace(f.Query); q != "" {
+		like := "%" + strings.ToLower(q) + "%"
+		where = append(where, "(LOWER(queue_number) LIKE ? OR LOWER(vehicle_tag) LIKE ? OR LOWER(claim_code) LIKE ? OR LOWER(customer_name) LIKE ?)")
+		args = append(args, like, like, like, like)
+	}
 
 	query := orderSelectBase
 	if len(where) > 0 {
@@ -334,7 +350,8 @@ func (s *Store) ListOrders(ctx context.Context, f OrderFilter) ([]domain.Order, 
 		itemArgs[i] = orders[i].ID
 	}
 	itemRows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
-		SELECT id, order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, qty_milli, line_total_cents, notes
+		SELECT id, order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+		       ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
 		FROM order_items WHERE order_id IN (%s) ORDER BY id ASC;
 	`, strings.Join(placeholders, ",")), itemArgs...)
 	if err != nil {
@@ -391,11 +408,19 @@ func (s *Store) TransitionOrderStatus(ctx context.Context, id int64, target doma
 	readyAt := ord.ReadyAt
 	completedAt := ord.CompletedAt
 	voidReason := ord.VoidReason
+	assignedPacker := ord.AssignedPacker
+	assignedAt := ord.AssignedAt
+	abandonedAt := ord.AbandonedAt
+	exceptionType := ord.ExceptionType
 
 	switch target {
 	case domain.StatusPacking:
 		if packingAt == "" {
 			packingAt = now
+		}
+		if assignedPacker == "" && strings.TrimSpace(actor) != "" {
+			assignedPacker = trimMax(actor, 48)
+			assignedAt = now
 		}
 	case domain.StatusReady:
 		if readyAt == "" {
@@ -408,14 +433,26 @@ func (s *Store) TransitionOrderStatus(ctx context.Context, id int64, target doma
 		if err := restoreOrderStockTx(ctx, tx, ord.ID, now); err != nil {
 			return domain.Order{}, err
 		}
+	case domain.StatusAbandoned:
+		voidReason = trimMax(reason, domain.MaxVoidReasonLen)
+		abandonedAt = now
+		if exceptionType == "" {
+			exceptionType = domain.ExceptionAbandoned
+		}
+		if err := restoreOrderStockTx(ctx, tx, ord.ID, now); err != nil {
+			return domain.Order{}, err
+		}
 	}
 
 	res, err := tx.ExecContext(ctx, `
 		UPDATE orders
 		SET status = ?, packing_at = ?, ready_at = ?, completed_at = ?, void_reason = ?,
+		    assigned_packer = ?, assigned_at = ?, abandoned_at = ?, exception_type = ?,
 		    version = version + 1, updated_at = ?
 		WHERE id = ? AND version = ?;
-	`, string(target), packingAt, readyAt, completedAt, voidReason, now, ord.ID, ord.Version)
+	`, string(target), packingAt, readyAt, completedAt, voidReason,
+		assignedPacker, assignedAt, abandonedAt, exceptionType,
+		now, ord.ID, ord.Version)
 	if err != nil {
 		return domain.Order{}, err
 	}
@@ -504,7 +541,7 @@ func (s *Store) UpdateOrderItemWeight(ctx context.Context, orderID, itemID, newQ
 
 	now := s.nowUTC()
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE order_items SET qty_milli = ?, line_total_cents = ? WHERE id = ? AND order_id = ?;
+		UPDATE order_items SET qty_milli = ?, line_total_cents = ?, weight_verified = 1 WHERE id = ? AND order_id = ?;
 	`, newQtyMilli, newLineTotal, itemID, orderID); err != nil {
 		return domain.Order{}, err
 	}
@@ -749,6 +786,8 @@ func (s *Store) DailyReport(ctx context.Context, businessDate string) (domain.Da
 		case domain.StatusVoided:
 			rep.VoidedOrders++
 			rep.VoidedSalesCents += total
+		case domain.StatusAbandoned:
+			rep.AbandonedOrders++
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -809,7 +848,10 @@ const orderSelectBase = `
 	       status, payment_status, payment_method, payment_ref,
 	       subtotal_cents, discount_type, discount_value, discount_cents,
 	       tax_rate_bps, tax_cents, total_cents, amount_tendered_cents, change_cents,
-	       void_reason, version, created_at, updated_at, packing_at, ready_at, completed_at
+	       void_reason, assigned_packer, assigned_at,
+	       pickup_verified_by, pickup_verified_at, pickup_verification_method,
+	       abandoned_at, exception_type,
+	       version, created_at, updated_at, packing_at, ready_at, completed_at
 	FROM orders
 `
 
@@ -823,7 +865,10 @@ func scanOrder(r rowScanner) (domain.Order, error) {
 		&status, &payStatus, &o.PaymentMethod, &o.PaymentRef,
 		&o.SubtotalCents, &o.DiscountType, &o.DiscountValue, &o.DiscountCents,
 		&o.TaxRateBps, &o.TaxCents, &o.TotalCents, &o.AmountTenderedCents, &o.ChangeCents,
-		&o.VoidReason, &o.Version, &o.CreatedAt, &o.UpdatedAt, &o.PackingAt, &o.ReadyAt, &o.CompletedAt,
+		&o.VoidReason, &o.AssignedPacker, &o.AssignedAt,
+		&o.PickupVerifiedBy, &o.PickupVerifiedAt, &o.PickupVerificationMethod,
+		&o.AbandonedAt, &o.ExceptionType,
+		&o.Version, &o.CreatedAt, &o.UpdatedAt, &o.PackingAt, &o.ReadyAt, &o.CompletedAt,
 	)
 	o.Status = domain.OrderStatus(status)
 	o.PaymentStatus = domain.PaymentStatus(payStatus)
@@ -832,7 +877,8 @@ func scanOrder(r rowScanner) (domain.Order, error) {
 
 func (s *Store) listOrderItems(ctx context.Context, orderID int64) ([]domain.OrderItem, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, qty_milli, line_total_cents, notes
+		SELECT id, order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+		       ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
 		FROM order_items WHERE order_id = ? ORDER BY id ASC;
 	`, orderID)
 	if err != nil {
@@ -844,7 +890,8 @@ func (s *Store) listOrderItems(ctx context.Context, orderID int64) ([]domain.Ord
 
 func listOrderItemsTx(ctx context.Context, tx *sql.Tx, orderID int64) ([]domain.OrderItem, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, qty_milli, line_total_cents, notes
+		SELECT id, order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+		       ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
 		FROM order_items WHERE order_id = ? ORDER BY id ASC;
 	`, orderID)
 	if err != nil {
@@ -858,14 +905,19 @@ func scanOrderItems(rows *sql.Rows) ([]domain.OrderItem, error) {
 	items := make([]domain.OrderItem, 0, 8)
 	for rows.Next() {
 		var it domain.OrderItem
-		var weighted int
+		var weighted, verified int
 		if err := rows.Scan(
 			&it.ID, &it.OrderID, &it.ProductID, &it.SKU, &it.ProductName, &it.Unit,
-			&weighted, &it.UnitPriceCents, &it.QtyMilli, &it.LineTotalCents, &it.Notes,
+			&weighted, &it.UnitPriceCents, &it.OrderedQtyMilli, &it.QtyMilli,
+			&verified, &it.LineTotalCents, &it.Notes,
 		); err != nil {
 			return nil, err
 		}
 		it.Weighted = weighted != 0
+		it.WeightVerified = verified != 0
+		if it.OrderedQtyMilli == 0 {
+			it.OrderedQtyMilli = it.QtyMilli
+		}
 		items = append(items, it)
 	}
 	return items, rows.Err()

@@ -43,7 +43,9 @@ export interface OrderItem {
   unit: string;
   weighted: boolean;
   unit_price_cents: number;
+  ordered_qty_milli: number;
   qty_milli: number;
+  weight_verified: boolean;
   line_total_cents: number;
   notes: string;
 }
@@ -76,6 +78,13 @@ export interface Order {
   amount_tendered_cents: number;
   change_cents: number;
   void_reason: string;
+  assigned_packer?: string;
+  assigned_at?: string;
+  pickup_verified_by?: string;
+  pickup_verified_at?: string;
+  pickup_verification_method?: string;
+  abandoned_at?: string;
+  exception_type?: string;
   version: number;
   created_at: string;
   updated_at: string;
@@ -83,6 +92,43 @@ export interface Order {
   ready_at: string;
   completed_at: string;
   items: OrderItem[];
+}
+
+export interface CashDrawerMovement {
+  id: number;
+  shift_id: number;
+  movement_type: string;
+  amount_cents: number;
+  reason: string;
+  actor: string;
+  created_at: string;
+}
+
+export interface CashierShift {
+  id: number;
+  business_date: string;
+  station_name: string;
+  lane: string;
+  cashier_user_id: number;
+  cashier_username: string;
+  status: string;
+  opening_float_cents: number;
+  cash_sales_cents: number;
+  cash_refunds_cents: number;
+  non_cash_sales_cents: number;
+  paid_in_cents: number;
+  paid_out_cents: number;
+  cash_drop_cents: number;
+  expected_cash_cents: number;
+  counted_cash_cents: number;
+  variance_cents: number;
+  order_count: number;
+  opening_notes: string;
+  closing_notes: string;
+  opened_at: string;
+  closed_at?: string;
+  closed_by?: string;
+  movements?: CashDrawerMovement[];
 }
 
 export interface AuditEvent {
@@ -192,7 +238,7 @@ export class HttpError extends Error {
   }
 }
 
-export const APP_VERSION = "0.5.0-rc.1";
+export const APP_VERSION = "0.6.0-rc.1";
 export const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 
 export function securityHeaders(isHTTPS = false): Record<string, string> {

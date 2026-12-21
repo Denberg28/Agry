@@ -47,6 +47,11 @@ const state = {
     offline_mode: false,
     providers: [],
   },
+  currentShift: null,
+  packingLane: "All",
+  packingSearch: "",
+  windowLane: "All",
+  windowSearch: "",
   selectedCategory: "All",
   searchQuery: "",
 
@@ -322,17 +327,19 @@ async function syncAll() {
     }
 
     const today = todayLocalISO();
-    const [settings, prodRes, activeRes, preorderRes, todayRes, payProv] = await Promise.all([
+    const [settings, prodRes, activeRes, preorderRes, todayRes, payProv, shiftRes] = await Promise.all([
       api.getSettings(),
       api.listProducts(true),
       api.listOrders({ active: true }),
       api.listOrders({ status: "PREORDER", limit: 100 }),
       api.listOrders({ date: today, limit: 100 }),
       api.paymentProviders().catch(() => state.paymentConfig),
+      api.currentShift().catch(() => ({ shift: null })),
     ]);
 
     state.settings = settings;
     state.paymentConfig = payProv && Array.isArray(payProv.providers) ? payProv : state.paymentConfig;
+    state.currentShift = shiftRes && shiftRes.shift ? shiftRes.shift : null;
     state.allProducts = prodRes.products || [];
     state.products = state.allProducts.filter((p) => p.active);
     state.activeOrders = activeRes.orders || [];
@@ -395,6 +402,19 @@ function renderHeaderAndBadges() {
     $("lan-banner-clients").textContent = `Live screens: ${state.health.sse_clients}`;
   } else {
     $("lan-banner").classList.add("hidden");
+  }
+
+  if ($("btn-cashier-shift")) {
+    const sh = state.currentShift;
+    const sym = state.settings.currency_symbol || "₱";
+    const btn = $("btn-cashier-shift");
+    if (sh && sh.status === "OPEN") {
+      btn.textContent = `Shift: ${sh.cashier_username} (${formatMoney(sh.expected_cash_cents, sym)})`;
+      btn.classList.add("tb-admin-active");
+    } else {
+      btn.textContent = "Shift: Closed";
+      btn.classList.remove("tb-admin-active");
+    }
   }
 
   if ($("btn-admin-auth")) {
@@ -927,12 +947,61 @@ function openCustomWeightModal(product) {
 }
 
 // ==========================================================================
-// Station 2: Packing & Weighing Bay Queue (KDS)
+// Station 2: Packing & Weighing Bay Queue (KDS) — Lane-Filtered & Assigned
 // ==========================================================================
+function matchesOrderQuery(ord, q) {
+  if (!q) return true;
+  const needle = q.trim().toLowerCase();
+  if (!needle) return true;
+  return (
+    String(ord.queue_number || "").toLowerCase().includes(needle) ||
+    String(ord.vehicle_tag || "").toLowerCase().includes(needle) ||
+    String(ord.claim_code || "").toLowerCase().includes(needle) ||
+    String(ord.customer_name || "").toLowerCase().includes(needle) ||
+    String(ord.assigned_packer || "").toLowerCase().includes(needle) ||
+    String(ord.lane || "").toLowerCase().includes(needle)
+  );
+}
+
+function renderLaneFilterStrip(container, activeLane, orders, onSelect) {
+  if (!container) return;
+  const configured = state.settings.lanes || ["Lane 1", "Lane 2", "Walk-up"];
+  const allLanes = [...new Set([...configured, ...orders.map((o) => o.lane).filter(Boolean)])];
+  const counts = new Map();
+  for (const o of orders) {
+    counts.set(o.lane, (counts.get(o.lane) || 0) + 1);
+  }
+  const pills = [
+    el("button", {
+      type: "button",
+      class: `lane-btn ${activeLane === "All" ? "active" : ""}`,
+      text: `All Lanes (${orders.length})`,
+      onClick: () => onSelect("All"),
+    }),
+    ...allLanes.map((lane) =>
+      el("button", {
+        type: "button",
+        class: `lane-btn ${activeLane === lane ? "active" : ""}`,
+        text: `${lane} (${counts.get(lane) || 0})`,
+        onClick: () => onSelect(lane),
+      })
+    ),
+  ];
+  container.replaceChildren(...pills);
+}
+
 function renderPackingBoard() {
-  const queued = state.activeOrders.filter((o) => o.status === "QUEUED");
-  const packing = state.activeOrders.filter((o) => o.status === "PACKING");
-  const ready = state.activeOrders.filter((o) => o.status === "READY");
+  renderLaneFilterStrip($("packing-lane-strip"), state.packingLane, state.activeOrders, (lane) => {
+    state.packingLane = lane;
+    renderPackingBoard();
+  });
+
+  const filtered = state.activeOrders.filter(
+    (o) => (state.packingLane === "All" || o.lane === state.packingLane) && matchesOrderQuery(o, state.packingSearch)
+  );
+  const queued = filtered.filter((o) => o.status === "QUEUED");
+  const packing = filtered.filter((o) => o.status === "PACKING");
+  const ready = filtered.filter((o) => o.status === "READY");
 
   $("count-queued").textContent = String(queued.length);
   $("count-packing").textContent = String(packing.length);
@@ -954,24 +1023,37 @@ function renderKDSColumn(container, orders, stage) {
     ...orders.map((ord) => {
       const secs = elapsedSeconds(ord.created_at);
       const timerClass = secs >= state.settings.sla_crit_sec ? "crit" : secs >= state.settings.sla_warn_sec ? "warn" : "";
+      const unweighedCount = (ord.items || []).filter((it) => it.weighted && !it.weight_verified).length;
 
-      const itemRows = (ord.items || []).map((it) =>
-        el("li", {}, [
+      const itemRows = (ord.items || []).map((it) => {
+        const weightDiff =
+          it.ordered_qty_milli && it.ordered_qty_milli !== it.qty_milli
+            ? ` (ord ${formatMilli(it.ordered_qty_milli)})`
+            : "";
+        return el("li", {}, [
           el("span", {}, [
             el("strong", { class: "num", text: `${formatMilli(it.qty_milli)} ${it.unit} ` }),
             it.product_name,
+            weightDiff ? el("span", { style: "font-size: 11px; color: var(--ui-ink-muted);", text: weightDiff }) : null,
+            it.weighted
+              ? el("span", {
+                  class: `badge ${it.weight_verified ? "badge-paid" : "badge-unpaid"}`,
+                  style: "margin-left: 6px; font-size: 10px;",
+                  text: it.weight_verified ? "Weighed ✓" : "Needs Scale",
+                })
+              : null,
           ]),
           stage !== "READY"
             ? el("button", {
-                class: "btn btn-sm",
+                class: `btn btn-sm ${it.weighted && !it.weight_verified ? "btn-info" : ""}`,
                 type: "button",
-                text: "Weigh",
-                title: "Adjust actual weighed produce quantity",
+                text: it.weight_verified ? "Re-weigh" : "Weigh",
+                title: "Verify or adjust actual scale weight",
                 onClick: () => openAdjustItemWeightModal(ord, it),
               })
             : el("span", { class: "money", text: formatMoney(it.line_total_cents, sym) }),
-        ])
-      );
+        ]);
+      });
 
       const actionBtns = [];
       if (stage === "QUEUED") {
@@ -981,6 +1063,12 @@ function renderKDSColumn(container, orders, stage) {
             type: "button",
             text: "Start Packing",
             onClick: () => transitionOrder(ord, "PACKING"),
+          }),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: ord.assigned_packer ? "Reassign" : "Assign / Lane",
+            onClick: () => openAssignOrderModal(ord),
           })
         );
       } else if (stage === "PACKING") {
@@ -988,14 +1076,20 @@ function renderKDSColumn(container, orders, stage) {
           el("button", {
             class: "btn btn-primary",
             type: "button",
-            text: "Mark Ready",
+            text: unweighedCount > 0 ? `Mark Ready (${unweighedCount} unweighed)` : "Mark Ready",
             onClick: () => transitionOrder(ord, "READY"),
           }),
           el("button", {
             class: "btn btn-sm",
             type: "button",
+            text: "Assign / Lane",
+            onClick: () => openAssignOrderModal(ord),
+          }),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
             text: "Recall",
-            onClick: () => transitionOrder(ord, "QUEUED"),
+            onClick: () => openRecallOrderModal(ord, "QUEUED"),
           })
         );
       } else if (stage === "READY") {
@@ -1003,8 +1097,8 @@ function renderKDSColumn(container, orders, stage) {
           el("button", {
             class: "btn btn-sm",
             type: "button",
-            text: "Back to Packing",
-            onClick: () => transitionOrder(ord, "PACKING"),
+            text: "Recall to Packing",
+            onClick: () => openRecallOrderModal(ord, "PACKING"),
           }),
           el("button", {
             class: "btn btn-sm btn-primary",
@@ -1014,6 +1108,15 @@ function renderKDSColumn(container, orders, stage) {
           })
         );
       }
+      actionBtns.push(
+        el("button", {
+          class: "btn btn-sm btn-ghost",
+          type: "button",
+          text: "Abandon",
+          title: "Flag no-show, incomplete, or abandoned order",
+          onClick: () => openAbandonOrderModal(ord),
+        })
+      );
 
       return el("article", { class: "order-card", "data-order-id": ord.id }, [
         el("div", { class: "order-card-head" }, [
@@ -1022,6 +1125,9 @@ function renderKDSColumn(container, orders, stage) {
             el("div", { class: "pill-row", style: "margin-top: 4px;" }, [
               ord.source === "PREORDER" ? el("span", { class: "badge badge-preorder", text: `PREORDER • ${ord.claim_code || ""}` }) : null,
               el("span", { class: "badge badge-lane", text: ord.lane }),
+              ord.assigned_packer
+                ? el("span", { class: "badge", style: "background: var(--green-100); color: var(--green-950);", text: `Packer: ${ord.assigned_packer}` })
+                : null,
               el("span", {
                 class: `badge ${ord.payment_status === "PAID" ? "badge-paid" : "badge-unpaid"}`,
                 text: `${ord.payment_status} • ${formatMoney(ord.total_cents, sym)}`,
@@ -1046,7 +1152,7 @@ async function transitionOrder(ord, status, reason = "") {
     await api.transitionOrder(ord.id, {
       status,
       expected_version: ord.version,
-      actor: state.view === "packing" ? "packing-bay" : state.view === "preorders" ? "preorder-desk" : "pickup-window",
+      actor: state.admin.authenticated ? state.admin.username : state.view === "packing" ? "packing-bay" : state.view === "preorders" ? "preorder-desk" : "pickup-window",
       reason,
     });
     toast(`${ord.queue_number} -> ${status}`);
@@ -1055,6 +1161,274 @@ async function transitionOrder(ord, status, reason = "") {
     toast(err.message, true);
     if (err.status === 409) await syncAll();
   }
+}
+
+function openAssignOrderModal(ord) {
+  const lanes = state.settings.lanes || ["Lane 1", "Lane 2", "Walk-up"];
+  const packerInput = el("input", {
+    class: "input",
+    type: "text",
+    maxlength: "48",
+    value: ord.assigned_packer || (state.admin.authenticated ? state.admin.username : ""),
+    placeholder: "Packer name / username (leave blank to keep)",
+  });
+  const laneSelect = el(
+    "select",
+    { class: "select" },
+    [...new Set([...lanes, ord.lane].filter(Boolean))].map((l) =>
+      el("option", { value: l, text: l, ...(l === ord.lane ? { selected: "selected" } : {}) })
+    )
+  );
+  const vehicleInput = el("input", {
+    class: "input",
+    type: "text",
+    maxlength: "80",
+    value: ord.vehicle_tag || "",
+    placeholder: "Vehicle plate / color (e.g. White Pickup ABC-123)",
+  });
+
+  openModal(
+    `Assign Packer / Route Lane — ${ord.queue_number}`,
+    [
+      el("div", {}, [el("label", { class: "label", text: "Assigned Packer" }), packerInput]),
+      el("div", {}, [el("label", { class: "label", text: "Drive-Thru Lane" }), laneSelect]),
+      el("div", {}, [el("label", { class: "label", text: "Vehicle Identification" }), vehicleInput]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      ord.assigned_packer
+        ? el("button", {
+            class: "btn btn-ghost",
+            type: "button",
+            text: "Unassign Packer",
+            onClick: async () => {
+              try {
+                await api.assignOrder(ord.id, {
+                  expected_version: ord.version,
+                  clear_packer: true,
+                  lane: laneSelect.value,
+                  vehicle_tag: vehicleInput.value.trim(),
+                });
+                closeModal();
+                toast(`${ord.queue_number} packer unassigned`);
+                await syncAll();
+              } catch (err) {
+                toast(err.message, true);
+                if (err.status === 409) await syncAll();
+              }
+            },
+          })
+        : null,
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Save Assignment",
+        onClick: async () => {
+          try {
+            await api.assignOrder(ord.id, {
+              expected_version: ord.version,
+              assigned_packer: packerInput.value.trim(),
+              lane: laneSelect.value,
+              vehicle_tag: vehicleInput.value.trim(),
+            });
+            closeModal();
+            toast(`${ord.queue_number} assignment updated`);
+            await syncAll();
+          } catch (err) {
+            toast(err.message, true);
+            if (err.status === 409) await syncAll();
+          }
+        },
+      }),
+    ].filter(Boolean)
+  );
+  packerInput.focus();
+}
+
+function openRecallOrderModal(ord, defaultTarget = "PACKING") {
+  const lanes = state.settings.lanes || ["Lane 1", "Lane 2", "Walk-up"];
+  const targetSelect = el("select", { class: "select" }, [
+    ord.status === "READY" ? el("option", { value: "PACKING", text: "Back to Packing & Weighing", ...(defaultTarget === "PACKING" ? { selected: "selected" } : {}) }) : null,
+    el("option", { value: "QUEUED", text: "Back to Queued", ...(defaultTarget === "QUEUED" || ord.status === "PACKING" ? { selected: "selected" } : {}) }),
+  ].filter(Boolean));
+  const laneSelect = el(
+    "select",
+    { class: "select" },
+    [...new Set([...lanes, ord.lane].filter(Boolean))].map((l) =>
+      el("option", { value: l, text: l, ...(l === ord.lane ? { selected: "selected" } : {}) })
+    )
+  );
+  const packerInput = el("input", {
+    class: "input",
+    type: "text",
+    maxlength: "48",
+    value: ord.assigned_packer || "",
+    placeholder: "Reassign packer (optional)",
+  });
+  const reasonInput = el("input", {
+    class: "input",
+    type: "text",
+    maxlength: "240",
+    placeholder: "Mandatory reason (e.g. re-weigh damaged tomatoes, missing egg tray)",
+  });
+
+  openModal(
+    `Recall Order ${ord.queue_number}`,
+    [
+      el("div", {}, [el("label", { class: "label", text: "Recall Stage" }), targetSelect]),
+      el("div", {}, [el("label", { class: "label", text: "Lane Routing" }), laneSelect]),
+      el("div", {}, [el("label", { class: "label", text: "Assigned Packer (optional)" }), packerInput]),
+      el("div", {}, [el("label", { class: "label", text: "Mandatory Recall Reason" }), reasonInput]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Confirm Recall",
+        onClick: async () => {
+          const reason = reasonInput.value.trim();
+          if (!reason) {
+            toast("Recall reason is required for audit trail", true);
+            reasonInput.focus();
+            return;
+          }
+          try {
+            await api.recallOrder(ord.id, {
+              expected_version: ord.version,
+              target_status: targetSelect.value,
+              lane: laneSelect.value,
+              assigned_packer: packerInput.value.trim(),
+              reason,
+            });
+            closeModal();
+            toast(`${ord.queue_number} recalled to ${targetSelect.value}`);
+            await syncAll();
+          } catch (err) {
+            toast(err.message, true);
+            if (err.status === 409) await syncAll();
+          }
+        },
+      }),
+    ]
+  );
+  reasonInput.focus();
+}
+
+function openVerifyPickupModal(ord) {
+  const defaultMethod = ord.claim_code ? "CLAIM_CODE" : ord.vehicle_tag ? "VEHICLE_TAG" : "ORDER_NO";
+  const methodSelect = el("select", { class: "select" }, [
+    el("option", { value: "CLAIM_CODE", text: `Preorder Claim Code${ord.claim_code ? ` (${ord.claim_code})` : ""}`, ...(defaultMethod === "CLAIM_CODE" ? { selected: "selected" } : {}) }),
+    el("option", { value: "VEHICLE_TAG", text: `Vehicle Tag / Plate${ord.vehicle_tag ? ` (${ord.vehicle_tag})` : ""}`, ...(defaultMethod === "VEHICLE_TAG" ? { selected: "selected" } : {}) }),
+    el("option", { value: "ORDER_NO", text: `Queue Number (${ord.queue_number})`, ...(defaultMethod === "ORDER_NO" ? { selected: "selected" } : {}) }),
+  ]);
+  const codeInput = el("input", {
+    class: "input",
+    type: "text",
+    value: defaultMethod === "ORDER_NO" ? ord.queue_number : defaultMethod === "VEHICLE_TAG" ? (ord.vehicle_tag || "") : "",
+    placeholder: defaultMethod === "CLAIM_CODE" ? "Enter customer claim code (e.g. AG-XXXX)" : "Enter plate or queue #",
+  });
+  const completeCheck = el("input", {
+    type: "checkbox",
+    ...(ord.payment_status === "PAID" && (ord.status === "READY" || ord.status === "QUEUED") ? { checked: "checked" } : { disabled: "disabled" }),
+  });
+
+  openModal(
+    `Verify Customer Pickup — ${ord.queue_number}`,
+    [
+      el("div", { style: "font-size: 13px; color: var(--ui-ink-secondary);", text: `Lane: ${ord.lane} • Payment: ${ord.payment_status} • Status: ${ord.status}` }),
+      el("div", {}, [el("label", { class: "label", text: "Verification Method" }), methodSelect]),
+      el("div", {}, [el("label", { class: "label", text: "Customer Confirmation Value" }), codeInput]),
+      el("label", { style: "display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;" }, [
+        completeCheck,
+        ord.payment_status === "PAID" ? "Complete Handoff Immediately" : "Order must be PAID before completing handoff",
+      ]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Confirm Pickup",
+        onClick: async () => {
+          try {
+            const updated = await api.verifyPickup(ord.id, {
+              expected_version: ord.version,
+              method: methodSelect.value,
+              code: codeInput.value.trim(),
+              complete_order: completeCheck.checked && !completeCheck.disabled,
+            });
+            closeModal();
+            toast(`${updated.queue_number} pickup verified (${updated.status})`);
+            await syncAll();
+          } catch (err) {
+            toast(err.message, true);
+            if (err.status === 409) await syncAll();
+          }
+        },
+      }),
+    ]
+  );
+  codeInput.focus();
+}
+
+function openAbandonOrderModal(ord) {
+  const typeSelect = el("select", { class: "select" }, [
+    el("option", { value: "ABANDONED", text: "Abandoned in Drive-Thru" }),
+    el("option", { value: "NO_SHOW", text: "Customer No-Show (Preorder / Pickup)" }),
+    el("option", { value: "INCOMPLETE", text: "Incomplete / Unfulfilled Exception" }),
+  ]);
+  const reasonInput = el("input", {
+    class: "input",
+    type: "text",
+    maxlength: "240",
+    placeholder: "Mandatory reason (e.g. car drove off before window, no-show > 30 mins)",
+  });
+  const restoreCheck = el("input", { type: "checkbox", checked: "checked" });
+
+  openModal(
+    `Flag Order Exception — ${ord.queue_number}`,
+    [
+      el("div", { style: "font-size: 13px; color: var(--ui-ink-secondary);", text: `Current stage: ${ord.status} • Lane: ${ord.lane} • Payment: ${ord.payment_status}` }),
+      el("div", {}, [el("label", { class: "label", text: "Exception Type" }), typeSelect]),
+      el("div", {}, [el("label", { class: "label", text: "Mandatory Audit Reason" }), reasonInput]),
+      el("label", { style: "display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;" }, [
+        restoreCheck,
+        "Restore intact stock to inventory (uncheck for spoiled / unrecoverable perishables)",
+      ]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        class: "btn btn-danger",
+        type: "button",
+        text: "Mark Abandoned",
+        onClick: async () => {
+          const reason = reasonInput.value.trim();
+          if (!reason) {
+            toast("Reason is required", true);
+            reasonInput.focus();
+            return;
+          }
+          try {
+            await api.abandonOrder(ord.id, {
+              expected_version: ord.version,
+              exception_type: typeSelect.value,
+              reason,
+              restore_stock: restoreCheck.checked,
+            });
+            closeModal();
+            toast(`${ord.queue_number} marked ${typeSelect.value}`);
+            await syncAll();
+          } catch (err) {
+            toast(err.message, true);
+            if (err.status === 409) await syncAll();
+          }
+        },
+      }),
+    ]
+  );
+  reasonInput.focus();
 }
 
 function openAdjustItemWeightModal(ord, item) {
@@ -1071,6 +1445,7 @@ function openAdjustItemWeightModal(ord, item) {
     `Actual Scale Weight — ${ord.queue_number}`,
     [
       el("div", { text: `${item.product_name} (${formatMoney(item.unit_price_cents, state.settings.currency_symbol)} / ${item.unit})` }),
+      el("div", { style: "font-size: 12px; color: var(--ui-ink-muted);", text: `Original ordered: ${formatMilli(item.ordered_qty_milli || item.qty_milli)} ${item.unit} • Status: ${item.weight_verified ? "Verified" : "Pending Scale"}` }),
       el("div", {}, [
         el("label", { class: "label", text: `Weighed quantity (${item.unit})` }),
         input,
@@ -1081,7 +1456,7 @@ function openAdjustItemWeightModal(ord, item) {
       el("button", {
         class: "btn btn-primary",
         type: "button",
-        text: "Save Weight & Recalculate",
+        text: "Save Weight & Verify",
         onClick: async () => {
           const milli = parseDecimalToMilli(input.value);
           if (milli <= 0) {
@@ -1092,10 +1467,10 @@ function openAdjustItemWeightModal(ord, item) {
             const updated = await api.updateWeight(ord.id, item.id, {
               qty_milli: milli,
               expected_version: ord.version,
-              actor: "packing-bay",
+              actor: state.admin.authenticated ? state.admin.username : "packing-bay",
             });
             closeModal();
-            toast(`${ord.queue_number} updated to ${formatMilli(milli)} ${item.unit} (${formatMoney(updated.total_cents, state.settings.currency_symbol)})`);
+            toast(`${ord.queue_number} verified at ${formatMilli(milli)} ${item.unit} (${formatMoney(updated.total_cents, state.settings.currency_symbol)})`);
             await syncAll();
           } catch (err) {
             toast(err.message, true);
@@ -1110,18 +1485,26 @@ function openAdjustItemWeightModal(ord, item) {
 }
 
 // ==========================================================================
-// Station 3: Pickup & Cashier Window
+// Station 3: Pickup & Cashier Window — Lane-Filtered & Verified Handoff
 // ==========================================================================
 function renderPickupWindow() {
+  renderLaneFilterStrip($("window-lane-strip"), state.windowLane, state.activeOrders, (lane) => {
+    state.windowLane = lane;
+    renderPickupWindow();
+  });
+
   const readyGrid = $("window-ready-grid");
   const sym = state.settings.currency_symbol;
-  const sorted = [...state.activeOrders].sort((a, b) => {
+  const filtered = state.activeOrders.filter(
+    (o) => (state.windowLane === "All" || o.lane === state.windowLane) && matchesOrderQuery(o, state.windowSearch)
+  );
+  const sorted = [...filtered].sort((a, b) => {
     const rank = { READY: 0, PACKING: 1, QUEUED: 2 };
     return (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || a.id - b.id;
   });
 
   if (!sorted.length) {
-    readyGrid.replaceChildren(el("div", { class: "card", text: "No active drive-thru orders waiting for pickup." }));
+    readyGrid.replaceChildren(el("div", { class: "card", text: "No active drive-thru orders matching current lane/filter." }));
   } else {
     readyGrid.replaceChildren(
       ...sorted.map((ord) => {
@@ -1140,13 +1523,24 @@ function renderPickupWindow() {
             el("button", {
               class: "btn btn-primary",
               type: "button",
-              text: "Complete Handoff",
-              onClick: () => transitionOrder(ord, "COMPLETED"),
+              text: "Verify & Complete",
+              onClick: () => openVerifyPickupModal(ord),
+            })
+          );
+        }
+        if (ord.status === "READY" || ord.status === "PACKING") {
+          actions.push(
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Recall",
+              onClick: () => openRecallOrderModal(ord, "PACKING"),
             })
           );
         }
         actions.push(
           el("button", { class: "btn btn-sm", type: "button", text: "Receipt", onClick: () => openReceiptModal(ord.id) }),
+          el("button", { class: "btn btn-sm btn-ghost", type: "button", text: "Abandon", onClick: () => openAbandonOrderModal(ord) }),
           el("button", { class: "btn btn-sm btn-ghost", type: "button", text: "Cancel", onClick: () => openReasonModal(ord, "cancel") })
         );
 
@@ -1157,6 +1551,12 @@ function renderPickupWindow() {
               el("div", { class: "pill-row", style: "margin-top: 4px;" }, [
                 ord.source === "PREORDER" ? el("span", { class: "badge badge-preorder", text: `CLAIM ${ord.claim_code || ""}` }) : null,
                 el("span", { class: "badge badge-lane", text: ord.lane }),
+                ord.assigned_packer
+                  ? el("span", { class: "badge", style: "background: var(--green-100); color: var(--green-950);", text: `Packer: ${ord.assigned_packer}` })
+                  : null,
+                ord.pickup_verified_at
+                  ? el("span", { class: "badge badge-paid", text: `Verified (${ord.pickup_verification_method})` })
+                  : null,
                 el("span", {
                   class: `badge ${ord.payment_status === "PAID" ? "badge-paid" : "badge-unpaid"}`,
                   text: ord.payment_status,
@@ -1184,9 +1584,11 @@ function renderPickupWindow() {
     );
   }
 
-  // History table (Completed / Voided / Cancelled today)
+  // History table (Completed / Voided / Cancelled / Abandoned today)
   const historyBody = $("window-history-body");
-  const finished = state.todayOrders.filter((o) => o.status === "COMPLETED" || o.status === "VOIDED" || o.status === "CANCELLED");
+  const finished = state.todayOrders.filter(
+    (o) => o.status === "COMPLETED" || o.status === "VOIDED" || o.status === "CANCELLED" || o.status === "ABANDONED"
+  );
   $("link-export-orders-today").href = `/api/v1/interop/orders.csv?date=${todayLocalISO()}`;
 
   if (!finished.length) {
@@ -1204,7 +1606,7 @@ function renderPickupWindow() {
         el("td", {}, [
           el("span", {
             class: `badge ${ord.status === "COMPLETED" ? "badge-paid" : "badge-void"}`,
-            text: ord.status,
+            text: ord.exception_type ? `${ord.status} (${ord.exception_type})` : ord.status,
           }),
         ]),
         el("td", { text: ord.payment_method || ord.payment_status }),
@@ -1220,6 +1622,233 @@ function renderPickupWindow() {
         ]),
       ])
     )
+  );
+}
+
+// ==========================================================================
+// Cashier Shift Management & Cash Drawer Reconciliation Modal (Phase 3)
+// ==========================================================================
+async function openCashierShiftModal() {
+  const sym = state.settings.currency_symbol || "₱";
+  let curShift = null;
+  let shifts = [];
+  try {
+    const [curRes, listRes] = await Promise.all([
+      api.currentShift(),
+      api.listShifts(todayLocalISO()).catch(() => ({ shifts: [] })),
+    ]);
+    curShift = curRes && curRes.shift ? curRes.shift : null;
+    state.currentShift = curShift;
+    shifts = (listRes && listRes.shifts) || [];
+    renderHeaderAndBadges();
+  } catch (err) {
+    toast(err.message, true);
+    return;
+  }
+
+  const body = [];
+
+  if (!curShift) {
+    const lanes = state.settings.lanes || ["Lane 1", "Lane 2", "Walk-up"];
+    const stationInput = el("input", { class: "input", type: "text", value: "Window 1", maxlength: "64" });
+    const laneSelect = el("select", { class: "select" }, lanes.map((l) => el("option", { value: l, text: l })));
+    const floatInput = el("input", { class: "input num", type: "number", step: "0.01", min: "0", value: "2000.00" });
+    const notesInput = el("input", { class: "input", type: "text", placeholder: "Opening float count note (optional)", maxlength: "400" });
+
+    body.push(
+      el("div", { class: "card", style: "padding: 12px;" }, [
+        el("h4", { style: "margin: 0 0 8px 0;", text: "Open Cashier Shift" }),
+        el("div", { class: "form-grid" }, [
+          el("div", {}, [el("label", { class: "label", text: "Station / Register" }), stationInput]),
+          el("div", {}, [el("label", { class: "label", text: "Primary Lane" }), laneSelect]),
+          el("div", {}, [el("label", { class: "label", text: `Opening Cash Float (${sym})` }), floatInput]),
+          el("div", {}, [el("label", { class: "label", text: "Opening Notes" }), notesInput]),
+        ]),
+        el("div", { style: "margin-top: 10px; display: flex; justify-content: flex-end;" }, [
+          el("button", {
+            class: "btn btn-primary",
+            type: "button",
+            text: "Open Shift",
+            onClick: async () => {
+              const floatCents = parseDecimalToCents(floatInput.value);
+              if (floatCents < 0) {
+                toast("Opening float must be >= 0", true);
+                return;
+              }
+              try {
+                await api.openShift({
+                  station_name: stationInput.value.trim() || "Window 1",
+                  lane: laneSelect.value,
+                  opening_float_cents: floatCents,
+                  opening_notes: notesInput.value.trim(),
+                });
+                toast("Cashier shift opened");
+                await syncAll();
+                openCashierShiftModal();
+              } catch (err) {
+                toast(err.message, true);
+              }
+            },
+          }),
+        ]),
+      ])
+    );
+  } else {
+    const netMov = curShift.paid_in_cents - curShift.paid_out_cents - curShift.cash_drop_cents;
+    body.push(
+      el("div", { class: "kpi-row" }, [
+        el("div", { class: "kpi" }, [el("div", { class: "kpi-label", text: "Opening Float" }), el("div", { class: "kpi-val money", text: formatMoney(curShift.opening_float_cents, sym) })]),
+        el("div", { class: "kpi" }, [el("div", { class: "kpi-label", text: "Cash Sales" }), el("div", { class: "kpi-val money", text: formatMoney(curShift.cash_sales_cents, sym) })]),
+        el("div", { class: "kpi" }, [el("div", { class: "kpi-label", text: "Cash Refunds" }), el("div", { class: "kpi-val money", text: `-${formatMoney(curShift.cash_refunds_cents, sym)}` })]),
+        el("div", { class: "kpi" }, [el("div", { class: "kpi-label", text: "Drawer Moves" }), el("div", { class: "kpi-val money", text: `${netMov >= 0 ? "+" : "-"}${formatMoney(Math.abs(netMov), sym)}` })]),
+        el("div", { class: "kpi" }, [el("div", { class: "kpi-label", text: "Expected Cash Drawer" }), el("div", { class: "kpi-val money", style: "color: var(--green-900);", text: formatMoney(curShift.expected_cash_cents, sym) })]),
+      ])
+    );
+
+    const movTypeSelect = el("select", { class: "select" }, [
+      el("option", { value: "CASH_DROP", text: "Cash Drop (to Safe)" }),
+      el("option", { value: "PAID_IN", text: "Paid In (Add Change Fund)" }),
+      el("option", { value: "PAID_OUT", text: "Paid Out (Petty Cash Expense)" }),
+    ]);
+    const movAmountInput = el("input", { class: "input num", type: "number", step: "0.01", min: "0.01", placeholder: "0.00" });
+    const movReasonInput = el("input", { class: "input", type: "text", maxlength: "240", placeholder: "Mandatory reason (e.g. midday safe drop)" });
+
+    body.push(
+      el("div", { class: "card", style: "padding: 12px;" }, [
+        el("h4", { style: "margin: 0 0 8px 0;", text: `Drawer Movement — ${curShift.cashier_username} (${curShift.station_name} • ${curShift.lane})` }),
+        el("div", { class: "form-grid" }, [
+          el("div", {}, [el("label", { class: "label", text: "Type" }), movTypeSelect]),
+          el("div", {}, [el("label", { class: "label", text: `Amount (${sym})` }), movAmountInput]),
+          el("div", { style: "grid-column: 1 / -1;" }, [el("label", { class: "label", text: "Reason" }), movReasonInput]),
+        ]),
+        el("div", { style: "margin-top: 8px; display: flex; justify-content: flex-end;" }, [
+          el("button", {
+            class: "btn btn-sm btn-info",
+            type: "button",
+            text: "Record Drawer Movement",
+            onClick: async () => {
+              const cents = parseDecimalToCents(movAmountInput.value);
+              const reason = movReasonInput.value.trim();
+              if (cents <= 0 || !reason) {
+                toast("Enter amount > 0 and mandatory reason", true);
+                return;
+              }
+              try {
+                await api.recordDrawerMovement(curShift.id, {
+                  movement_type: movTypeSelect.value,
+                  amount_cents: cents,
+                  reason,
+                });
+                toast(`${movTypeSelect.value} recorded`);
+                await syncAll();
+                openCashierShiftModal();
+              } catch (err) {
+                toast(err.message, true);
+              }
+            },
+          }),
+        ]),
+      ])
+    );
+
+    const countedInput = el("input", {
+      class: "input num",
+      type: "number",
+      step: "0.01",
+      min: "0",
+      value: (curShift.expected_cash_cents / 100).toFixed(2),
+    });
+    const variancePreview = el("div", { style: "font-size: 13px; font-weight: 700; margin-top: 4px;", text: "Variance: ₱0.00 (Exact)" });
+    const updateVar = () => {
+      const counted = parseDecimalToCents(countedInput.value);
+      const diff = counted - curShift.expected_cash_cents;
+      const label = diff === 0 ? "Exact" : diff > 0 ? "OVER" : "SHORT";
+      variancePreview.textContent = `Variance: ${diff >= 0 ? "+" : "-"}${formatMoney(Math.abs(diff), sym)} (${label})`;
+      variancePreview.style.color = diff === 0 ? "var(--green-900)" : "var(--status-crit)";
+    };
+    countedInput.addEventListener("input", updateVar);
+    const closeNotesInput = el("input", { class: "input", type: "text", maxlength: "400", placeholder: "Closing count notes / variance explanation" });
+
+    body.push(
+      el("div", { class: "card", style: "padding: 12px;" }, [
+        el("h4", { style: "margin: 0 0 8px 0;", text: "Close Shift & Reconcile Cash Drawer" }),
+        el("div", { class: "form-grid" }, [
+          el("div", {}, [el("label", { class: "label", text: `Physical Counted Cash (${sym})` }), countedInput, variancePreview]),
+          el("div", {}, [el("label", { class: "label", text: "Closing Notes" }), closeNotesInput]),
+        ]),
+        el("div", { style: "margin-top: 10px; display: flex; justify-content: flex-end;" }, [
+          el("button", {
+            class: "btn btn-danger",
+            type: "button",
+            text: "Close Shift & Lock Count",
+            onClick: async () => {
+              const counted = parseDecimalToCents(countedInput.value);
+              if (counted < 0) {
+                toast("Counted cash must be >= 0", true);
+                return;
+              }
+              try {
+                const closed = await api.closeShift(curShift.id, {
+                  counted_cash_cents: counted,
+                  closing_notes: closeNotesInput.value.trim(),
+                });
+                toast(`Shift #${closed.id} closed (variance ${closed.variance_cents >= 0 ? "+" : "-"}${formatMoney(Math.abs(closed.variance_cents), sym)})`);
+                await syncAll();
+                openCashierShiftModal();
+              } catch (err) {
+                toast(err.message, true);
+              }
+            },
+          }),
+        ]),
+      ])
+    );
+  }
+
+  if (shifts.length) {
+    body.push(
+      el("div", { class: "table-wrap", style: "margin-top: 8px;" }, [
+        el("table", { class: "data-table" }, [
+          el("thead", {}, [
+            el("tr", {}, [
+              el("th", { text: "Shift" }),
+              el("th", { text: "Cashier / Lane" }),
+              el("th", { text: "Status" }),
+              el("th", { text: "Expected Cash" }),
+              el("th", { text: "Counted" }),
+              el("th", { text: "Variance" }),
+            ]),
+          ]),
+          el(
+            "tbody",
+            {},
+            shifts.map((s) =>
+              el("tr", {}, [
+                el("td", { class: "num", text: `#${s.id}` }),
+                el("td", { text: `${s.cashier_username} • ${s.lane}` }),
+                el("td", {}, [el("span", { class: `badge ${s.status === "OPEN" ? "badge-paid" : "badge-lane"}`, text: s.status })]),
+                el("td", { class: "money", text: formatMoney(s.expected_cash_cents, sym) }),
+                el("td", { class: "money", text: s.status === "CLOSED" ? formatMoney(s.counted_cash_cents, sym) : "—" }),
+                el("td", {
+                  class: "money",
+                  text: s.status === "CLOSED" ? `${s.variance_cents >= 0 ? "+" : "-"}${formatMoney(Math.abs(s.variance_cents), sym)}` : "—",
+                }),
+              ])
+            )
+          ),
+        ]),
+      ])
+    );
+  }
+
+  openModal(
+    "Cashier Shift & Cash Drawer Reconciliation",
+    body,
+    [
+      el("a", { class: "btn btn-sm", href: `/api/v1/interop/shifts.csv?date=${todayLocalISO()}`, text: "Export Shifts CSV" }),
+      el("button", { class: "btn", type: "button", text: "Close", onClick: closeModal }),
+    ],
+    { wide: true }
   );
 }
 
@@ -3275,6 +3904,21 @@ function bindEvents() {
   $("btn-clear-ticket").addEventListener("click", resetDraft);
   $("btn-refresh-pos").addEventListener("click", syncAll);
   $("btn-refresh-window").addEventListener("click", syncAll);
+  if ($("btn-cashier-shift")) $("btn-cashier-shift").addEventListener("click", openCashierShiftModal);
+  if ($("btn-window-shift")) $("btn-window-shift").addEventListener("click", openCashierShiftModal);
+  if ($("btn-open-shifts-report")) $("btn-open-shifts-report").addEventListener("click", openCashierShiftModal);
+  if ($("packing-search")) {
+    $("packing-search").addEventListener("input", (e) => {
+      state.packingSearch = e.target.value;
+      renderPackingBoard();
+    });
+  }
+  if ($("window-search")) {
+    $("window-search").addEventListener("input", (e) => {
+      state.windowSearch = e.target.value;
+      renderPickupWindow();
+    });
+  }
   if ($("btn-refresh-preorders")) $("btn-refresh-preorders").addEventListener("click", syncAll);
   if ($("btn-copy-preorder-url")) {
     $("btn-copy-preorder-url").addEventListener("click", async () => {
@@ -3388,7 +4032,13 @@ function bindEvents() {
       closeModal();
       return;
     }
-    if (state.view !== "pos" || !$("modal-backdrop").classList.contains("hidden")) return;
+    if (!$("modal-backdrop").classList.contains("hidden")) return;
+    if (e.key === "F8") {
+      e.preventDefault();
+      openCashierShiftModal();
+      return;
+    }
+    if (state.view !== "pos") return;
     if (e.key === "F2") {
       e.preventDefault();
       $("pos-search").focus();

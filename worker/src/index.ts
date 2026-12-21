@@ -29,6 +29,18 @@ import {
   parseCatalogCSV,
 } from "./interop";
 import {
+  abandonOrder,
+  assignOrder,
+  closeCashierShift,
+  exportShiftsCSV,
+  getOpenShiftForCashier,
+  listCashierShifts,
+  openCashierShift,
+  recallOrder,
+  recordCashDrawerMovement,
+  verifyOrderPickup,
+} from "./operations";
+import {
   createOrder,
   createPreorder,
   dailyReport,
@@ -168,7 +180,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       db: {
         db_path: "cloudflare-d1",
         journal_mode: "d1-replicated",
-        schema_version: 5,
+        schema_version: 6,
         product_count: Number((prodRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
         active_order_count: Number((activeRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
         pending_preorder_count: Number((preRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
@@ -179,11 +191,40 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
 
   // Least-privilege public customer queue display (zero PII / financials)
   if (pathname === "/api/v1/display/queue" && method === "GET") {
+    const laneFilter = (url.searchParams.get("lane") || "").trim();
     const [cfg, entries] = await Promise.all([getSettings(env.DB), listDisplayQueue(env.DB)]);
+    const laneMap = new Map<string, { lane: string; queued: number; packing: number; ready: number; total: number }>();
+    for (const l of cfg.lanes) {
+      laneMap.set(l, { lane: l, queued: 0, packing: 0, ready: 0, total: 0 });
+    }
+    const filtered: typeof entries = [];
+    const preparing: typeof entries = [];
+    const ready: typeof entries = [];
+    for (const e of entries) {
+      let sum = laneMap.get(e.lane);
+      if (!sum) {
+        sum = { lane: e.lane, queued: 0, packing: 0, ready: 0, total: 0 };
+        laneMap.set(e.lane, sum);
+      }
+      sum.total++;
+      if (e.status === "QUEUED") sum.queued++;
+      else if (e.status === "PACKING") sum.packing++;
+      else if (e.status === "READY") sum.ready++;
+
+      if (laneFilter && e.lane.toLowerCase() !== laneFilter.toLowerCase()) continue;
+      filtered.push(e);
+      if (e.status === "READY") ready.push(e);
+      else preparing.push(e);
+    }
     return jsonResponse({
       store_name: cfg.store_name,
       store_address: cfg.store_address,
-      orders: entries,
+      lanes: cfg.lanes,
+      lane_filter: laneFilter,
+      lane_summary: [...laneMap.values()],
+      orders: filtered,
+      preparing,
+      ready,
     });
   }
 
@@ -329,11 +370,15 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     const date = parseOptionalDate(url.searchParams.get("date"));
     const active = url.searchParams.get("active");
     const status = (url.searchParams.get("status") || "").trim().toUpperCase();
+    const lane = (url.searchParams.get("lane") || "").trim();
+    const query = (url.searchParams.get("q") || "").trim();
     const limit = parseInt(url.searchParams.get("limit") || "0", 10) || 0;
     const orders = await listOrders(env.DB, {
       businessDate: date,
       activeOnly: active === "1" || active === "true",
       status,
+      lane,
+      query,
       limit,
     });
     return jsonResponse({ orders });
@@ -370,6 +415,143 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
         body.reason || ""
       )
     );
+  }
+
+  const assignMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/assign$/);
+  if (assignMatch && method === "POST") {
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    if (actor.id > 0) body.actor = actor.username;
+    return jsonResponse(await assignOrder(env.DB, parsePathId(assignMatch[1]), body as never));
+  }
+
+  const recallMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/recall$/);
+  if (recallMatch && method === "POST") {
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    if (actor.id > 0) body.actor = actor.username;
+    const recalled = await recallOrder(env.DB, parsePathId(recallMatch[1]), body as never);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.id > 0 ? actor.username : String(body.actor || "station"),
+      actor_role: actor.role || "",
+      action: "ORDER_RECALLED",
+      target_type: "order",
+      target_id: String(recalled.id),
+      detail: `queue=${recalled.queue_number} status=${recalled.status} lane=${recalled.lane} reason=${String(body.reason || "")}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(recalled);
+  }
+
+  const verifyPickupMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/verify-pickup$/);
+  if (verifyPickupMatch && method === "POST") {
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    if (actor.id > 0) body.actor = actor.username;
+    return jsonResponse(await verifyOrderPickup(env.DB, parsePathId(verifyPickupMatch[1]), body as never));
+  }
+
+  const abandonMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/abandon$/);
+  if (abandonMatch && method === "POST") {
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    if (actor.id > 0) body.actor = actor.username;
+    const abandoned = await abandonOrder(env.DB, parsePathId(abandonMatch[1]), body as never);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.id > 0 ? actor.username : String(body.actor || "station"),
+      actor_role: actor.role || "",
+      action: "ORDER_ABANDONED",
+      target_type: "order",
+      target_id: String(abandoned.id),
+      detail: `queue=${abandoned.queue_number} type=${abandoned.exception_type || "ABANDONED"} reason=${abandoned.void_reason}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(abandoned);
+  }
+
+  // Cashier Shift Management & Cash Drawer Reconciliation (Phase 3)
+  if (pathname === "/api/v1/shifts" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    if (url.search.includes(";")) throw new HttpError(400, "malformed query string");
+    const date = parseOptionalDate(url.searchParams.get("date"));
+    const status = (url.searchParams.get("status") || "").trim().toUpperCase();
+    const limit = parseInt(url.searchParams.get("limit") || "50", 10) || 50;
+    return jsonResponse({ shifts: await listCashierShifts(env.DB, date, status, limit) });
+  }
+  if (pathname === "/api/v1/shifts/current" && method === "GET") {
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    let username = (url.searchParams.get("cashier") || "").trim();
+    if (!username && actor.id > 0) username = actor.username;
+    let sh = await getOpenShiftForCashier(env.DB, username);
+    if (!sh && username) {
+      sh = await getOpenShiftForCashier(env.DB, "");
+    }
+    return jsonResponse({ shift: sh });
+  }
+  if (pathname === "/api/v1/shifts/open" && method === "POST") {
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const cashierName =
+      actor.id > 0 && (actor.role === "CASHIER" || !body.cashier_username)
+        ? actor.username
+        : String(body.cashier_username || "cashier");
+    const sh = await openCashierShift(env.DB, {
+      station_name: String(body.station_name || ""),
+      lane: String(body.lane || ""),
+      opening_float_cents: Number(body.opening_float_cents || 0),
+      opening_notes: String(body.opening_notes || ""),
+      cashier_user_id: actor.id,
+      cashier_username: cashierName,
+    });
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.id > 0 ? actor.username : sh.cashier_username,
+      actor_role: actor.role || "",
+      action: "SHIFT_OPENED",
+      target_type: "shift",
+      target_id: String(sh.id),
+      detail: `cashier=${sh.cashier_username} station=${sh.station_name} lane=${sh.lane} float_cents=${sh.opening_float_cents}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(sh, 201);
+  }
+  const shiftMovMatch = pathname.match(/^\/api\/v1\/shifts\/(\d+)\/movements$/);
+  if (shiftMovMatch && method === "POST") {
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    if (actor.id > 0) body.actor = actor.username;
+    const sh = await recordCashDrawerMovement(env.DB, parsePathId(shiftMovMatch[1]), body as never);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.id > 0 ? actor.username : String(body.actor || "cashier"),
+      actor_role: actor.role || "",
+      action: `DRAWER_${String(body.movement_type || "").toUpperCase()}`,
+      target_type: "shift",
+      target_id: String(sh.id),
+      detail: `amount_cents=${Number(body.amount_cents || 0)} reason=${String(body.reason || "")} expected=${sh.expected_cash_cents}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(sh);
+  }
+  const shiftCloseMatch = pathname.match(/^\/api\/v1\/shifts\/(\d+)\/close$/);
+  if (shiftCloseMatch && method === "POST") {
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    if (actor.id > 0) body.closed_by = actor.username;
+    const sh = await closeCashierShift(env.DB, parsePathId(shiftCloseMatch[1]), body as never);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.id > 0 ? actor.username : String(sh.closed_by || "cashier"),
+      actor_role: actor.role || "",
+      action: "SHIFT_CLOSED",
+      target_type: "shift",
+      target_id: String(sh.id),
+      detail: `cashier=${sh.cashier_username} expected=${sh.expected_cash_cents} counted=${sh.counted_cash_cents} variance=${sh.variance_cents}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(sh);
   }
 
   const weightMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/items\/(\d+)\/weight$/);
@@ -661,6 +843,22 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       },
     });
   }
+  if (pathname === "/api/v1/interop/shifts.csv" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    if (url.search.includes(";")) throw new HttpError(400, "malformed query string");
+    const date = parseOptionalDate(url.searchParams.get("date"));
+    const shifts = await listCashierShifts(env.DB, date, "", 200);
+    const name = date ? `agry-shifts-${date}.csv` : "agry-shifts.csv";
+    return new Response(exportShiftsCSV(shifts), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${name}"`,
+        "Cache-Control": "no-store",
+        ...securityHeaders(),
+      },
+    });
+  }
   if (pathname === "/api/v1/interop/preorder-qr.svg" && method === "GET") {
     const target = (url.searchParams.get("url") || "").trim() || `${url.origin}/preorder`;
     if (target.length > 256 || (!target.startsWith("http://") && !target.startsWith("https://"))) {
@@ -695,7 +893,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     });
     const stamp = nowUTC().replace(/[-:T]/g, "").slice(0, 14);
     return new Response(
-      JSON.stringify({ exported_at_utc: nowUTC(), schema_version: 5, settings, products, orders, movements }, null, 2),
+      JSON.stringify({ exported_at_utc: nowUTC(), schema_version: 6, settings, products, orders, movements }, null, 2),
       {
         status: 200,
         headers: {

@@ -271,6 +271,69 @@ func WritePaymentsCSV(w io.Writer, txs []domain.PaymentTransaction) error {
 	return cw.Error()
 }
 
+// WriteShiftsCSV exports cashier shift cash-drawer reconciliations for Excel/LibreOffice.
+func WriteShiftsCSV(w io.Writer, shifts []domain.CashierShift) error {
+	cw := csv.NewWriter(w)
+	header := []string{
+		"shift_id",
+		"business_date",
+		"station_name",
+		"lane",
+		"cashier_username",
+		"status",
+		"opening_float",
+		"cash_sales",
+		"cash_refunds",
+		"non_cash_sales",
+		"paid_in",
+		"paid_out",
+		"cash_drop",
+		"expected_cash",
+		"counted_cash",
+		"variance",
+		"order_count",
+		"opened_at",
+		"closed_at",
+		"closed_by",
+		"opening_notes",
+		"closing_notes",
+	}
+	if err := cw.Write(header); err != nil {
+		return err
+	}
+	for _, sh := range shifts {
+		row := []string{
+			strconv.FormatInt(sh.ID, 10),
+			sh.BusinessDate,
+			safeCSVText(sh.StationName),
+			safeCSVText(sh.Lane),
+			safeCSVText(sh.CashierUsername),
+			sh.Status,
+			FormatCentsPlain(sh.OpeningFloatCents),
+			FormatCentsPlain(sh.CashSalesCents),
+			FormatCentsPlain(sh.CashRefundsCents),
+			FormatCentsPlain(sh.NonCashSalesCents),
+			FormatCentsPlain(sh.PaidInCents),
+			FormatCentsPlain(sh.PaidOutCents),
+			FormatCentsPlain(sh.CashDropCents),
+			FormatCentsPlain(sh.ExpectedCashCents),
+			FormatCentsPlain(sh.CountedCashCents),
+			FormatCentsPlain(sh.VarianceCents),
+			strconv.Itoa(sh.OrderCount),
+			sh.OpenedAt,
+			sh.ClosedAt,
+			safeCSVText(sh.ClosedBy),
+			safeCSVText(sh.OpeningNotes),
+			safeCSVText(sh.ClosingNotes),
+		}
+		if err := cw.Write(row); err != nil {
+			return err
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
 // Interop — CSV formula injection protection
 // Neutralizes leading spreadsheet trigger characters (=, +, -, @, tab, CR) on text
 // fields so Windows Excel never executes untrusted vehicle notes or void reasons.

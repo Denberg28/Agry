@@ -80,11 +80,11 @@ export function canTransition(from: string, to: string): boolean {
     case "PREORDER":
       return to === "QUEUED" || to === "CANCELLED";
     case "QUEUED":
-      return to === "PACKING" || to === "READY" || to === "COMPLETED" || to === "CANCELLED";
+      return to === "PACKING" || to === "READY" || to === "COMPLETED" || to === "CANCELLED" || to === "ABANDONED";
     case "PACKING":
-      return to === "QUEUED" || to === "READY" || to === "CANCELLED";
+      return to === "QUEUED" || to === "READY" || to === "CANCELLED" || to === "ABANDONED";
     case "READY":
-      return to === "PACKING" || to === "COMPLETED" || to === "CANCELLED";
+      return to === "PACKING" || to === "COMPLETED" || to === "CANCELLED" || to === "ABANDONED";
     case "COMPLETED":
       return to === "VOIDED";
     default:

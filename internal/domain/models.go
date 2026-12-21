@@ -13,6 +13,7 @@ const (
 	StatusCompleted OrderStatus = "COMPLETED"
 	StatusCancelled OrderStatus = "CANCELLED"
 	StatusVoided    OrderStatus = "VOIDED"
+	StatusAbandoned OrderStatus = "ABANDONED"
 )
 
 const (
@@ -69,55 +70,64 @@ type Product struct {
 // OrderItem represents a single product line on a drive-thru ticket.
 // QtyMilli uses 1000 = 1.000 kg (or 1 piece/sack/tray) for exact integer weight math.
 type OrderItem struct {
-	ID             int64  `json:"id"`
-	OrderID        int64  `json:"order_id"`
-	ProductID      int64  `json:"product_id"`
-	SKU            string `json:"sku"`
-	ProductName    string `json:"product_name"`
-	Unit           string `json:"unit"`
-	Weighted       bool   `json:"weighted"`
-	UnitPriceCents int64  `json:"unit_price_cents"`
-	QtyMilli       int64  `json:"qty_milli"`
-	LineTotalCents int64  `json:"line_total_cents"`
-	Notes          string `json:"notes"`
+	ID              int64  `json:"id"`
+	OrderID         int64  `json:"order_id"`
+	ProductID       int64  `json:"product_id"`
+	SKU             string `json:"sku"`
+	ProductName     string `json:"product_name"`
+	Unit            string `json:"unit"`
+	Weighted        bool   `json:"weighted"`
+	UnitPriceCents  int64  `json:"unit_price_cents"`
+	OrderedQtyMilli int64  `json:"ordered_qty_milli"`
+	QtyMilli        int64  `json:"qty_milli"`
+	WeightVerified  bool   `json:"weight_verified"`
+	LineTotalCents  int64  `json:"line_total_cents"`
+	Notes           string `json:"notes"`
 }
 
 // Order represents a complete drive-thru order ticket with optimistic concurrency.
 type Order struct {
-	ID                  int64         `json:"id"`
-	QueueNumber         string        `json:"queue_number"`
-	BusinessDate        string        `json:"business_date"`
-	ClientRequestID     string        `json:"client_request_id,omitempty"`
-	Source              string        `json:"source"`
-	CustomerName        string        `json:"customer_name,omitempty"`
-	CustomerPhone       string        `json:"customer_phone,omitempty"`
-	PickupSlot          string        `json:"pickup_slot,omitempty"`
-	ClaimCode           string        `json:"claim_code,omitempty"`
-	TrackerToken        string        `json:"-"`
-	Lane                string        `json:"lane"`
-	VehicleTag          string        `json:"vehicle_tag"`
-	Notes               string        `json:"notes"`
-	Status              OrderStatus   `json:"status"`
-	PaymentStatus       PaymentStatus `json:"payment_status"`
-	PaymentMethod       string        `json:"payment_method"`
-	PaymentRef          string        `json:"payment_ref"`
-	SubtotalCents       int64         `json:"subtotal_cents"`
-	DiscountType        string        `json:"discount_type"`
-	DiscountValue       int64         `json:"discount_value"`
-	DiscountCents       int64         `json:"discount_cents"`
-	TaxRateBps          int64         `json:"tax_rate_bps"`
-	TaxCents            int64         `json:"tax_cents"`
-	TotalCents          int64         `json:"total_cents"`
-	AmountTenderedCents int64         `json:"amount_tendered_cents"`
-	ChangeCents         int64         `json:"change_cents"`
-	VoidReason          string        `json:"void_reason,omitempty"`
-	Version             int64         `json:"version"`
-	CreatedAt           string        `json:"created_at"`
-	UpdatedAt           string        `json:"updated_at"`
-	PackingAt           string        `json:"packing_at,omitempty"`
-	ReadyAt             string        `json:"ready_at,omitempty"`
-	CompletedAt         string        `json:"completed_at,omitempty"`
-	Items               []OrderItem   `json:"items"`
+	ID                       int64         `json:"id"`
+	QueueNumber              string        `json:"queue_number"`
+	BusinessDate             string        `json:"business_date"`
+	ClientRequestID          string        `json:"client_request_id,omitempty"`
+	Source                   string        `json:"source"`
+	CustomerName             string        `json:"customer_name,omitempty"`
+	CustomerPhone            string        `json:"customer_phone,omitempty"`
+	PickupSlot               string        `json:"pickup_slot,omitempty"`
+	ClaimCode                string        `json:"claim_code,omitempty"`
+	TrackerToken             string        `json:"-"`
+	Lane                     string        `json:"lane"`
+	VehicleTag               string        `json:"vehicle_tag"`
+	Notes                    string        `json:"notes"`
+	Status                   OrderStatus   `json:"status"`
+	PaymentStatus            PaymentStatus `json:"payment_status"`
+	PaymentMethod            string        `json:"payment_method"`
+	PaymentRef               string        `json:"payment_ref"`
+	SubtotalCents            int64         `json:"subtotal_cents"`
+	DiscountType             string        `json:"discount_type"`
+	DiscountValue            int64         `json:"discount_value"`
+	DiscountCents            int64         `json:"discount_cents"`
+	TaxRateBps               int64         `json:"tax_rate_bps"`
+	TaxCents                 int64         `json:"tax_cents"`
+	TotalCents               int64         `json:"total_cents"`
+	AmountTenderedCents      int64         `json:"amount_tendered_cents"`
+	ChangeCents              int64         `json:"change_cents"`
+	VoidReason               string        `json:"void_reason,omitempty"`
+	AssignedPacker           string        `json:"assigned_packer,omitempty"`
+	AssignedAt               string        `json:"assigned_at,omitempty"`
+	PickupVerifiedBy         string        `json:"pickup_verified_by,omitempty"`
+	PickupVerifiedAt         string        `json:"pickup_verified_at,omitempty"`
+	PickupVerificationMethod string        `json:"pickup_verification_method,omitempty"`
+	AbandonedAt              string        `json:"abandoned_at,omitempty"`
+	ExceptionType            string        `json:"exception_type,omitempty"`
+	Version                  int64         `json:"version"`
+	CreatedAt                string        `json:"created_at"`
+	UpdatedAt                string        `json:"updated_at"`
+	PackingAt                string        `json:"packing_at,omitempty"`
+	ReadyAt                  string        `json:"ready_at,omitempty"`
+	CompletedAt              string        `json:"completed_at,omitempty"`
+	Items                    []OrderItem   `json:"items"`
 }
 
 // Settings stores operator-editable store details, tax rate, preorder slots, and SLA targets.
@@ -221,6 +231,7 @@ type DailyReport struct {
 	ActiveOrders     int                `json:"active_orders"`
 	CancelledOrders  int                `json:"cancelled_orders"`
 	VoidedOrders     int                `json:"voided_orders"`
+	AbandonedOrders  int                `json:"abandoned_orders"`
 	GrossSalesCents  int64              `json:"gross_sales_cents"`
 	DiscountsCents   int64              `json:"discounts_cents"`
 	TaxCents         int64              `json:"tax_cents"`
@@ -482,6 +493,136 @@ type PaymentReconciliationReport struct {
 	UnmatchedOrders     int                         `json:"unmatched_orders"`
 	ByProviderMethod    []ProviderReconciliationRow `json:"by_provider_method"`
 	Transactions        []PaymentTransaction        `json:"transactions"`
+}
+
+// Domain — Drive-through operational mutations & cashier shifts (Phase 3)
+
+const (
+	VerifyMethodClaimCode  = "CLAIM_CODE"
+	VerifyMethodVehicleTag = "VEHICLE_TAG"
+	VerifyMethodOrderNo    = "ORDER_NO"
+
+	ExceptionAbandoned  = "ABANDONED"
+	ExceptionNoShow     = "NO_SHOW"
+	ExceptionIncomplete = "INCOMPLETE"
+
+	ShiftStatusOpen   = "OPEN"
+	ShiftStatusClosed = "CLOSED"
+
+	DrawerPaidIn   = "PAID_IN"
+	DrawerPaidOut  = "PAID_OUT"
+	DrawerCashDrop = "CASH_DROP"
+)
+
+// AssignOrderInput updates packing assignment, lane routing, or vehicle identification.
+type AssignOrderInput struct {
+	ExpectedVersion int64  `json:"expected_version"`
+	AssignedPacker  string `json:"assigned_packer"`
+	ClearPacker     bool   `json:"clear_packer"`
+	Lane            string `json:"lane"`
+	VehicleTag      string `json:"vehicle_tag"`
+	Actor           string `json:"actor"`
+}
+
+// RecallOrderInput returns a READY/PACKING order to an earlier stage with mandatory audit reason.
+type RecallOrderInput struct {
+	ExpectedVersion int64       `json:"expected_version"`
+	TargetStatus    OrderStatus `json:"target_status"` // PACKING or QUEUED
+	Lane            string      `json:"lane"`
+	AssignedPacker  string      `json:"assigned_packer"`
+	Reason          string      `json:"reason"`
+	Actor           string      `json:"actor"`
+}
+
+// VerifyPickupInput validates customer handoff via claim code, vehicle tag, or queue number.
+type VerifyPickupInput struct {
+	ExpectedVersion int64  `json:"expected_version"`
+	Method          string `json:"method"` // CLAIM_CODE, VEHICLE_TAG, ORDER_NO
+	Code            string `json:"code"`
+	CompleteOrder   bool   `json:"complete_order"`
+	Actor           string `json:"actor"`
+}
+
+// AbandonOrderInput handles abandoned, no-show, or incomplete drive-thru orders with stock choice.
+type AbandonOrderInput struct {
+	ExpectedVersion int64  `json:"expected_version"`
+	ExceptionType   string `json:"exception_type"` // ABANDONED, NO_SHOW, INCOMPLETE
+	Reason          string `json:"reason"`
+	RestoreStock    *bool  `json:"restore_stock"` // nil defaults to true
+	Actor           string `json:"actor"`
+}
+
+// LaneQueueSummary summarizes live queue depth per configured drive-through lane.
+type LaneQueueSummary struct {
+	Lane    string `json:"lane"`
+	Queued  int    `json:"queued"`
+	Packing int    `json:"packing"`
+	Ready   int    `json:"ready"`
+	Total   int    `json:"total"`
+}
+
+// CashDrawerMovement records one manual cash-in, payout, or safe drop within a cashier shift.
+type CashDrawerMovement struct {
+	ID           int64  `json:"id"`
+	ShiftID      int64  `json:"shift_id"`
+	MovementType string `json:"movement_type"` // PAID_IN, PAID_OUT, CASH_DROP
+	AmountCents  int64  `json:"amount_cents"`
+	Reason       string `json:"reason"`
+	Actor        string `json:"actor"`
+	CreatedAt    string `json:"created_at"`
+}
+
+// CashierShift tracks a cashier's drawer lifecycle and exact centavo cash reconciliation.
+type CashierShift struct {
+	ID                int64                `json:"id"`
+	BusinessDate      string               `json:"business_date"`
+	StationName       string               `json:"station_name"`
+	Lane              string               `json:"lane"`
+	CashierUserID     int64                `json:"cashier_user_id"`
+	CashierUsername   string               `json:"cashier_username"`
+	Status            string               `json:"status"` // OPEN, CLOSED
+	OpeningFloatCents int64                `json:"opening_float_cents"`
+	CashSalesCents    int64                `json:"cash_sales_cents"`
+	CashRefundsCents  int64                `json:"cash_refunds_cents"`
+	NonCashSalesCents int64                `json:"non_cash_sales_cents"`
+	PaidInCents       int64                `json:"paid_in_cents"`
+	PaidOutCents      int64                `json:"paid_out_cents"`
+	CashDropCents     int64                `json:"cash_drop_cents"`
+	ExpectedCashCents int64                `json:"expected_cash_cents"`
+	CountedCashCents  int64                `json:"counted_cash_cents"`
+	VarianceCents     int64                `json:"variance_cents"`
+	OrderCount        int                  `json:"order_count"`
+	OpeningNotes      string               `json:"opening_notes"`
+	ClosingNotes      string               `json:"closing_notes"`
+	OpenedAt          string               `json:"opened_at"`
+	ClosedAt          string               `json:"closed_at,omitempty"`
+	ClosedBy          string               `json:"closed_by,omitempty"`
+	Movements         []CashDrawerMovement `json:"movements,omitempty"`
+}
+
+// OpenShiftInput starts a new cashier drawer shift.
+type OpenShiftInput struct {
+	StationName       string `json:"station_name"`
+	Lane              string `json:"lane"`
+	OpeningFloatCents int64  `json:"opening_float_cents"`
+	OpeningNotes      string `json:"opening_notes"`
+	CashierUserID     int64  `json:"-"`
+	CashierUsername   string `json:"cashier_username"`
+}
+
+// CashDrawerMovementInput records a paid-in, paid-out, or cash drop on an open shift.
+type CashDrawerMovementInput struct {
+	MovementType string `json:"movement_type"` // PAID_IN, PAID_OUT, CASH_DROP
+	AmountCents  int64  `json:"amount_cents"`
+	Reason       string `json:"reason"`
+	Actor        string `json:"actor"`
+}
+
+// CloseShiftInput closes an open shift with physical counted cash and computes variance.
+type CloseShiftInput struct {
+	CountedCashCents int64  `json:"counted_cash_cents"`
+	ClosingNotes     string `json:"closing_notes"`
+	ClosedBy         string `json:"closed_by"`
 }
 
 // DefaultSettings returns the authoritative initial settings for a new installation.

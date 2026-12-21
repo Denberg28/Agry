@@ -29,6 +29,9 @@ var (
 	ErrInvalidSignature       = errors.New("invalid webhook signature")
 	ErrPaymentAlreadyPaid     = errors.New("order or payment is already settled")
 	ErrRefundExceedsPaid      = errors.New("refund amount exceeds remaining refundable balance")
+	ErrShiftAlreadyOpen       = errors.New("cashier already has an open shift")
+	ErrShiftClosed            = errors.New("cashier shift is already closed")
+	ErrPickupVerifyFailed     = errors.New("pickup verification code or vehicle mismatch")
 )
 
 // Security — Role and strong password validation
@@ -102,14 +105,14 @@ func CanTransition(from, to OrderStatus) bool {
 	case StatusPreorder:
 		return to == StatusQueued || to == StatusCancelled
 	case StatusQueued:
-		return to == StatusPacking || to == StatusReady || to == StatusCompleted || to == StatusCancelled
+		return to == StatusPacking || to == StatusReady || to == StatusCompleted || to == StatusCancelled || to == StatusAbandoned
 	case StatusPacking:
-		return to == StatusQueued || to == StatusReady || to == StatusCancelled
+		return to == StatusQueued || to == StatusReady || to == StatusCancelled || to == StatusAbandoned
 	case StatusReady:
-		return to == StatusPacking || to == StatusCompleted || to == StatusCancelled
+		return to == StatusPacking || to == StatusCompleted || to == StatusCancelled || to == StatusAbandoned
 	case StatusCompleted:
 		return to == StatusVoided
-	case StatusCancelled, StatusVoided:
+	case StatusCancelled, StatusVoided, StatusAbandoned:
 		return false
 	default:
 		return false

@@ -12,7 +12,7 @@ function csvSafeCell(val: string): string {
   return s;
 }
 
-function csvEscape(val: string): string {
+export function csvEscape(val: string): string {
   const safe = csvSafeCell(val);
   if (/[",\r\n]/.test(safe)) {
     return `"${safe.replace(/"/g, '""')}"`;
@@ -20,7 +20,7 @@ function csvEscape(val: string): string {
   return safe;
 }
 
-function formatMoneyPlain(cents: number): string {
+export function formatMoneyPlain(cents: number): string {
   const sign = cents < 0 ? "-" : "";
   const abs = Math.abs(Math.trunc(cents));
   return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;

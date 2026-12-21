@@ -147,10 +147,12 @@ func requiresLANPin(r *http.Request) bool {
 			strings.HasPrefix(r.URL.Path, "/api/v1/reports/"),
 			strings.HasPrefix(r.URL.Path, "/api/v1/audit/"),
 			strings.HasPrefix(r.URL.Path, "/api/v1/users"),
+			strings.HasPrefix(r.URL.Path, "/api/v1/shifts"),
 			r.URL.Path == "/api/v1/payments/reconciliation",
 			r.URL.Path == "/api/v1/payments/webhooks",
 			r.URL.Path == "/api/v1/interop/orders.csv",
 			r.URL.Path == "/api/v1/interop/payments.csv",
+			r.URL.Path == "/api/v1/interop/shifts.csv",
 			r.URL.Path == "/api/v1/interop/backup.db":
 			return true
 		default:
@@ -199,6 +201,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/orders", s.handleCreateOrder)
 	s.mux.HandleFunc("GET /api/v1/orders/{id}", s.handleGetOrder)
 	s.mux.HandleFunc("POST /api/v1/orders/{id}/status", s.handleTransitionStatus)
+	s.mux.HandleFunc("POST /api/v1/orders/{id}/assign", s.handleAssignOrder)
+	s.mux.HandleFunc("POST /api/v1/orders/{id}/recall", s.handleRecallOrder)
+	s.mux.HandleFunc("POST /api/v1/orders/{id}/verify-pickup", s.handleVerifyPickup)
+	s.mux.HandleFunc("POST /api/v1/orders/{id}/abandon", s.handleAbandonOrder)
 	s.mux.HandleFunc("POST /api/v1/orders/{id}/items/{itemId}/weight", s.handleUpdateItemWeight)
 	s.mux.HandleFunc("POST /api/v1/orders/{id}/pay", s.handlePayOrder)
 	s.mux.HandleFunc("POST /api/v1/orders/{id}/void", s.handleVoidOrder)
@@ -206,6 +212,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/orders/{id}/audit", s.handleListAudit)
 	s.mux.HandleFunc("GET /api/v1/orders/{id}/payments", s.handleListOrderPayments)
 	s.mux.HandleFunc("POST /api/v1/orders/{id}/payments/session", s.handleCreatePaymentSession)
+
+	// API — Cashier Shift & Cash Drawer Reconciliation (Phase 3)
+	s.mux.HandleFunc("GET /api/v1/shifts", s.handleListShifts)
+	s.mux.HandleFunc("GET /api/v1/shifts/current", s.handleCurrentShift)
+	s.mux.HandleFunc("POST /api/v1/shifts/open", s.handleOpenShift)
+	s.mux.HandleFunc("POST /api/v1/shifts/{id}/movements", s.handleShiftMovement)
+	s.mux.HandleFunc("POST /api/v1/shifts/{id}/close", s.handleCloseShift)
 
 	// API — Provider-independent Payment Gateway, Dynamic QR, Webhooks, Refunds & Reconciliation
 	s.mux.HandleFunc("GET /api/v1/payments/providers", s.handleListPaymentProviders)
@@ -232,6 +245,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/interop/catalog.csv", s.handleImportCatalogCSV)
 	s.mux.HandleFunc("GET /api/v1/interop/orders.csv", s.handleExportOrdersCSV)
 	s.mux.HandleFunc("GET /api/v1/interop/payments.csv", s.handleExportPaymentsCSV)
+	s.mux.HandleFunc("GET /api/v1/interop/shifts.csv", s.handleExportShiftsCSV)
 	s.mux.HandleFunc("GET /api/v1/interop/backup.db", s.handleDownloadBackup)
 	s.mux.HandleFunc("GET /api/v1/interop/preorder-qr.svg", s.handlePreorderQR)
 
@@ -325,13 +339,16 @@ func writeDomainError(w http.ResponseWriter, err error) {
 		errors.Is(err, domain.ErrDuplicateSKU),
 		errors.Is(err, domain.ErrDuplicateUsername),
 		errors.Is(err, domain.ErrOutOfStock),
-		errors.Is(err, domain.ErrPaymentAlreadyPaid):
+		errors.Is(err, domain.ErrPaymentAlreadyPaid),
+		errors.Is(err, domain.ErrShiftAlreadyOpen),
+		errors.Is(err, domain.ErrShiftClosed):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrInvalidInput),
 		errors.Is(err, domain.ErrInvalidTransition),
 		errors.Is(err, domain.ErrUnpaidOrder),
 		errors.Is(err, domain.ErrInsufficientPay),
-		errors.Is(err, domain.ErrRefundExceedsPaid):
+		errors.Is(err, domain.ErrRefundExceedsPaid),
+		errors.Is(err, domain.ErrPickupVerifyFailed):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, err.Error())

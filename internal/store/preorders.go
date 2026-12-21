@@ -189,8 +189,10 @@ func (s *Store) CreatePreorder(ctx context.Context, in domain.CreatePreorderInpu
 	}
 
 	itemStmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO order_items (order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, qty_milli, line_total_cents, notes)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+		INSERT INTO order_items (
+			order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+			ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`)
 	if err != nil {
 		return domain.PreorderTrackView{}, false, err
@@ -201,7 +203,8 @@ func (s *Store) CreatePreorder(ctx context.Context, in domain.CreatePreorderInpu
 		if _, err := itemStmt.ExecContext(
 			ctx, orderID, items[i].ProductID, items[i].SKU, items[i].ProductName,
 			items[i].Unit, boolToInt(items[i].Weighted), items[i].UnitPriceCents,
-			items[i].QtyMilli, items[i].LineTotalCents, items[i].Notes,
+			items[i].QtyMilli, items[i].QtyMilli, boolToInt(!items[i].Weighted),
+			items[i].LineTotalCents, items[i].Notes,
 		); err != nil {
 			return domain.PreorderTrackView{}, false, err
 		}

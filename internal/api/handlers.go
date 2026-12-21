@@ -83,35 +83,77 @@ func (s *Server) handleDisplayQueue(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	laneFilter := strings.TrimSpace(r.URL.Query().Get("lane"))
 	orders, err := s.store.ListOrders(r.Context(), store.OrderFilter{ActiveOnly: true, Limit: 100})
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
+
 	type displayItem struct {
 		QueueNumber string `json:"queue_number"`
 		Lane        string `json:"lane"`
 		VehicleTag  string `json:"vehicle_tag,omitempty"`
 		Status      string `json:"status"`
 	}
+
+	laneMap := make(map[string]*domain.LaneQueueSummary, len(cfg.Lanes))
+	laneOrder := make([]string, 0, len(cfg.Lanes)+2)
+	for _, l := range cfg.Lanes {
+		laneMap[l] = &domain.LaneQueueSummary{Lane: l}
+		laneOrder = append(laneOrder, l)
+	}
+
+	allEntries := make([]displayItem, 0, len(orders))
 	preparing := make([]displayItem, 0, len(orders))
 	ready := make([]displayItem, 0, len(orders))
+
 	for _, o := range orders {
+		sum, exists := laneMap[o.Lane]
+		if !exists {
+			sum = &domain.LaneQueueSummary{Lane: o.Lane}
+			laneMap[o.Lane] = sum
+			laneOrder = append(laneOrder, o.Lane)
+		}
+		sum.Total++
+		switch o.Status {
+		case domain.StatusQueued:
+			sum.Queued++
+		case domain.StatusPacking:
+			sum.Packing++
+		case domain.StatusReady:
+			sum.Ready++
+		}
+
+		if laneFilter != "" && !strings.EqualFold(o.Lane, laneFilter) {
+			continue
+		}
 		entry := displayItem{
 			QueueNumber: o.QueueNumber,
 			Lane:        o.Lane,
 			VehicleTag:  o.VehicleTag,
 			Status:      string(o.Status),
 		}
+		allEntries = append(allEntries, entry)
 		if o.Status == domain.StatusReady {
 			ready = append(ready, entry)
 		} else {
 			preparing = append(preparing, entry)
 		}
 	}
+
+	laneSummary := make([]domain.LaneQueueSummary, 0, len(laneOrder))
+	for _, l := range laneOrder {
+		laneSummary = append(laneSummary, *laneMap[l])
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"store_name":    cfg.StoreName,
 		"store_address": cfg.StoreAddress,
+		"lanes":         cfg.Lanes,
+		"lane_filter":   laneFilter,
+		"lane_summary":  laneSummary,
+		"orders":        allEntries,
 		"preparing":     preparing,
 		"ready":         ready,
 	})
@@ -275,6 +317,8 @@ func (s *Server) handleListOrders(w http.ResponseWriter, r *http.Request) {
 		BusinessDate: bizDate,
 		ActiveOnly:   q.Get("active") == "1" || q.Get("active") == "true",
 		Status:       domain.OrderStatus(strings.ToUpper(strings.TrimSpace(q.Get("status")))),
+		Lane:         strings.TrimSpace(q.Get("lane")),
+		Query:        strings.TrimSpace(q.Get("q")),
 	}
 	if rawLimit := q.Get("limit"); rawLimit != "" {
 		if n, err := strconv.Atoi(rawLimit); err == nil {

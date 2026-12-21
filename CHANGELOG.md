@@ -2,6 +2,24 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.6.0-rc.1] — 2026-12-21 (Test Candidate — Phase 3: Drive-Through Operational Improvements & Cashier Shifts)
+
+### Added
+- **Configurable Multi-Lane Queue Monitoring & Vehicle Matching**:
+  - Extended `/api/v1/orders` with `?lane=` and `?q=` filters (matching queue number, vehicle plate/tag, claim code, or customer name).
+  - Added compact **Lane Filter Strips** (with live per-lane active counts) and quick vehicle/order search bars across both **Packing Queue** and **Pickup Window**.
+  - Upgraded `/api/v1/display/queue` (public, zero-PII) and `/customer` (`web/static/customer.html`, `customer.js`) with lane filter pills (`?lane=...`), live per-lane queue counts (`lane_summary`), high-contrast lane badges, and unified Go/Worker response parity.
+- **Packing Assignment, Actual-Weight Verification, Controlled Recall & Pickup Verification (SQLite Schema v6 & D1 Migration `0004_operations.sql`)**:
+  - Added `POST /api/v1/orders/{id}/assign` (claim/assign/unassign packer, reassign lane or vehicle tag with optimistic concurrency `version`).
+  - Added `ordered_qty_milli` and `weight_verified` tracking on `order_items` so weighted produce displays **Needs Scale** vs **Weighed ✓** badges (and original ordered vs actual scale weight) in the Packing Queue.
+  - Added `POST /api/v1/orders/{id}/recall` requiring a mandatory audit reason to recall `READY` or `PACKING` tickets back to `PACKING`/`QUEUED` with optional lane/packer reassignment.
+  - Added `POST /api/v1/orders/{id}/verify-pickup` validating customer handoff via `CLAIM_CODE`, `VEHICLE_TAG`, or `ORDER_NO`, recording verification metadata, and optionally completing paid handoffs.
+  - Added `ABANDONED` order status and `POST /api/v1/orders/{id}/abandon` (`ABANDONED`, `NO_SHOW`, `INCOMPLETE`) with mandatory reason and explicit `restore_stock` toggle (restore intact inventory vs leave unrecoverable/spoiled perishables deducted), tracked in `DailyReport.abandoned_orders`.
+- **Cashier Shift Management & Cash Drawer Reconciliation**:
+  - Added `cashier_shifts` and `cash_drawer_movements` tables (SQLite v6 & D1 `0004_operations.sql`) plus `/api/v1/shifts/open`, `/api/v1/shifts/current`, `/api/v1/shifts`, `/api/v1/shifts/{id}/movements` (`PAID_IN`, `PAID_OUT`, `CASH_DROP` with mandatory reason), `/api/v1/shifts/{id}/close` (exact centavo `expected_cash_cents`, `counted_cash_cents`, and over/short `variance_cents`), and formula-safe `/api/v1/interop/shifts.csv`.
+  - Added live **Shift Status Pill** in the titlebar (`F8` shortcut) opening the **Cashier Shift & Cash Drawer Reconciliation** modal.
+- **Automated Tests**: Added `internal/api/operations_test.go` covering full Phase 3 Go E2E workflows and expanded `worker/test/worker.test.ts` with `ABANDONED` state-machine and `exportShiftsCSV` tests.
+
 ## [0.5.0-rc.1] — 2026-12-21 (Test Candidate — Phase 2: Provider-Independent Payment Gateway Architecture)
 
 ### Added
