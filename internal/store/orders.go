@@ -315,12 +315,39 @@ func (s *Store) ListOrders(ctx context.Context, f OrderFilter) ([]domain.Order, 
 		return nil, err
 	}
 
+	if len(orders) == 0 {
+		return orders, nil
+	}
+
+	// Single query to hydrate order_items across all matched orders (eliminates N+1 reads).
+	placeholders := make([]string, len(orders))
+	itemArgs := make([]any, len(orders))
 	for i := range orders {
-		items, err := s.listOrderItems(ctx, orders[i].ID)
-		if err != nil {
-			return nil, err
+		placeholders[i] = "?"
+		itemArgs[i] = orders[i].ID
+	}
+	itemRows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
+		SELECT id, order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, qty_milli, line_total_cents, notes
+		FROM order_items WHERE order_id IN (%s) ORDER BY id ASC;
+	`, strings.Join(placeholders, ",")), itemArgs...)
+	if err != nil {
+		return nil, err
+	}
+	defer itemRows.Close()
+
+	allItems, err := scanOrderItems(itemRows)
+	if err != nil {
+		return nil, err
+	}
+	byOrder := make(map[int64][]domain.OrderItem, len(orders))
+	for _, it := range allItems {
+		byOrder[it.OrderID] = append(byOrder[it.OrderID], it)
+	}
+	for i := range orders {
+		orders[i].Items = byOrder[orders[i].ID]
+		if orders[i].Items == nil {
+			orders[i].Items = []domain.OrderItem{}
 		}
-		orders[i].Items = items
 	}
 	return orders, nil
 }

@@ -6,6 +6,8 @@ import {
   computeOrderTotals,
   parseOptionalDate,
   sanitizePlainText,
+  validateStrongPassword,
+  validateUserRole,
 } from "../src/domain";
 import { exportCatalogCSV, formatReceiptText, generateQRSVG, parseCatalogCSV } from "../src/interop";
 import { defaultSettings } from "../src/domain";
@@ -43,6 +45,19 @@ describe("Worker Exact Integer Pricing & State Machine", () => {
     expect(() => parseOptionalDate("2026-02-30")).toThrow();
     expect(() => parseOptionalDate("2026-12-15;evil")).toThrow();
     expect(sanitizePlainText("Fresh\x00Roma\nTomatoes", 100)).toBe("FreshRoma Tomatoes");
+  });
+
+  it("enforces RBAC role and strong password policy parity with Go", () => {
+    expect(validateUserRole("admin")).toBe("ADMIN");
+    expect(validateUserRole("Manager")).toBe("MANAGER");
+    expect(validateUserRole("cashier")).toBe("CASHIER");
+    expect(validateUserRole("packing")).toBe("PACKING");
+    expect(() => validateUserRole("SUPERUSER")).toThrow();
+
+    for (const weak of ["1234", "admin", "admin123", "password", "onlyletters", "12345678", "cashier1"]) {
+      expect(() => validateStrongPassword("cashier1", weak)).toThrow();
+    }
+    expect(() => validateStrongPassword("admin", "Harvest2026!")).not.toThrow();
   });
 });
 

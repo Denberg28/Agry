@@ -434,7 +434,13 @@ export async function createOrder(
       .prepare("INSERT INTO audit_events (order_id, action, actor, detail, created_at) VALUES (?, 'ORDER_CREATED', ?, ?, ?);")
       .bind(orderId, actor, detail, now)
   );
-  await db.batch(batchStmts);
+  try {
+    await db.batch(batchStmts);
+  } catch (err) {
+    // Compensating cleanup prevents orphan header rows without items on D1 failure.
+    await db.prepare("DELETE FROM orders WHERE id = ?;").bind(orderId).run().catch(() => {});
+    throw err;
+  }
 
   return { order: await getOrder(db, orderId), created: true };
 }
@@ -975,30 +981,44 @@ export async function createPreorder(
   }
 
   const detail = `claim=${claimCode} customer=${customerName} slot=${pickupSlot} pref=${payPref} total_cents=${totals.total_cents}`;
-  await db.batch([
-    ...items.map((it) =>
+  try {
+    await db.batch([
+      ...items.map((it) =>
+        db
+          .prepare(
+            `INSERT INTO order_items (order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, qty_milli, line_total_cents, notes)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
+          )
+          .bind(
+            orderId,
+            it.product_id,
+            it.sku,
+            it.product_name,
+            it.unit,
+            it.weighted ? 1 : 0,
+            it.unit_price_cents,
+            it.qty_milli,
+            it.line_total_cents,
+            it.notes
+          )
+      ),
       db
-        .prepare(
-          `INSERT INTO order_items (order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, qty_milli, line_total_cents, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
-        )
-        .bind(
-          orderId,
-          it.product_id,
-          it.sku,
-          it.product_name,
-          it.unit,
-          it.weighted ? 1 : 0,
-          it.unit_price_cents,
-          it.qty_milli,
-          it.line_total_cents,
-          it.notes
-        )
-    ),
-    db
-      .prepare("INSERT INTO audit_events (order_id, action, actor, detail, created_at) VALUES (?, 'PREORDER_RECEIVED', 'android-customer', ?, ?);")
-      .bind(orderId, detail, now),
-  ]);
+        .prepare("INSERT INTO audit_events (order_id, action, actor, detail, created_at) VALUES (?, 'PREORDER_RECEIVED', 'android-customer', ?, ?);")
+        .bind(orderId, detail, now),
+    ]);
+  } catch (err) {
+    await db
+      .batch([
+        db.prepare("DELETE FROM orders WHERE id = ?;").bind(orderId),
+        ...reserved.map((r) =>
+          db
+            .prepare("UPDATE products SET stock_milli = stock_milli + ?, updated_at = ? WHERE id = ?;")
+            .bind(r.qty_milli, now, r.product_id)
+        ),
+      ])
+      .catch(() => {});
+    throw err;
+  }
 
   const saved = await getOrder(db, orderId, true);
   return { view: toPreorderTrackView(saved, true), created: true };
@@ -1012,4 +1032,30 @@ export async function getPreorderByToken(db: D1Database, orderId: number, token:
     throw new HttpError(403, "invalid or missing order tracker token");
   }
   return toPreorderTrackView(ord, false);
+}
+
+// Least-privilege customer queue display projection (zero PII / financials)
+export async function listDisplayQueue(db: D1Database) {
+  const res = await db
+    .prepare(
+      `SELECT queue_number, lane, vehicle_tag, status, updated_at
+       FROM orders
+       WHERE status IN ('QUEUED', 'PACKING', 'READY')
+       ORDER BY id ASC
+       LIMIT 60;`
+    )
+    .all<{
+      queue_number: string;
+      lane: string;
+      vehicle_tag: string;
+      status: string;
+      updated_at: string;
+    }>();
+  return (res.results || []).map((r) => ({
+    queue_number: r.queue_number,
+    lane: r.lane,
+    vehicle_tag: r.vehicle_tag,
+    status: r.status,
+    updated_at: r.updated_at,
+  }));
 }

@@ -32,6 +32,9 @@ const state = {
   admin: {
     authenticated: false,
     username: "admin",
+    display_name: "",
+    role: "",
+    must_change_password: false,
     using_default_password: true,
   },
   showHiddenProducts: false,
@@ -305,6 +308,9 @@ async function syncAll() {
     state.admin = {
       authenticated: Boolean(adminStatus && adminStatus.authenticated),
       username: (adminStatus && adminStatus.username) || "admin",
+      display_name: (adminStatus && adminStatus.user && adminStatus.user.display_name) || "",
+      role: (adminStatus && adminStatus.role) || "",
+      must_change_password: Boolean(adminStatus && adminStatus.must_change_password),
       using_default_password: Boolean(adminStatus && adminStatus.using_default_password),
     };
     if (!state.admin.authenticated && getAdminToken()) {
@@ -387,11 +393,15 @@ function renderHeaderAndBadges() {
 
   if ($("btn-admin-auth")) {
     const adminBtn = $("btn-admin-auth");
-    adminBtn.textContent = state.admin.authenticated ? "Admin ✓" : "Admin";
+    if (state.admin.authenticated) {
+      const roleTag = state.admin.role ? ` (${state.admin.role})` : "";
+      adminBtn.textContent = `${state.admin.username}${roleTag}`;
+      adminBtn.title = `Signed in as ${state.admin.username}${roleTag} — click for account, password, or staff options`;
+    } else {
+      adminBtn.textContent = "Sign In";
+      adminBtn.title = "Sign in with Staff / Manager / Admin account";
+    }
     adminBtn.classList.toggle("tb-admin-active", state.admin.authenticated);
-    adminBtn.title = state.admin.authenticated
-      ? `Signed in as ${state.admin.username} — click for Admin options`
-      : "Sign in with Admin account to add, edit, or remove products";
   }
 
   if (state.health && state.health.lan_pin_required) {
@@ -1452,7 +1462,9 @@ function openReasonModal(ord, action) {
               toast(`Order ${ord.queue_number} voided`);
               await syncAll();
             } catch (err) {
-              toast(err.message, true);
+              if (!handleAdminAuthError(err)) {
+                toast(err.message, true);
+              }
             }
           } else {
             closeModal();
@@ -1589,14 +1601,37 @@ function kpiCard(label, value) {
 }
 
 // ==========================================================================
-// Admin — Account Login, Password Change & Product Management Modals
+// RBAC — Staff Account Login, Mandatory Password Rotation, Staff CRUD & Audit
 // ==========================================================================
-function requireAdminAction(actionFn) {
-  if (state.admin.authenticated) {
-    actionFn();
+function isAdminRole() {
+  return state.admin.authenticated && !state.admin.must_change_password && state.admin.role === "ADMIN";
+}
+
+function canManageCatalog() {
+  return (
+    state.admin.authenticated &&
+    !state.admin.must_change_password &&
+    (state.admin.role === "ADMIN" || state.admin.role === "MANAGER")
+  );
+}
+
+function requireAdminAction(actionFn, roles = ["ADMIN", "MANAGER"]) {
+  if (!state.admin.authenticated) {
+    openAdminLoginModal(() => requireAdminAction(actionFn, roles));
     return;
   }
-  openAdminLoginModal(actionFn);
+  if (state.admin.must_change_password) {
+    openChangePasswordModal({
+      forced: true,
+      onSuccess: () => requireAdminAction(actionFn, roles),
+    });
+    return;
+  }
+  if (!roles.includes(state.admin.role)) {
+    toast(`Role ${state.admin.role || "GUEST"} cannot perform this action (requires ${roles.join(" or ")})`, true);
+    return;
+  }
+  actionFn();
 }
 
 function openAdminAccountMenu() {
@@ -1604,43 +1639,66 @@ function openAdminAccountMenu() {
     openAdminLoginModal();
     return;
   }
+  if (state.admin.must_change_password) {
+    openChangePasswordModal({ forced: true });
+    return;
+  }
+
+  const actions = [
+    el("button", {
+      class: "btn",
+      type: "button",
+      text: "Open Catalog",
+      onClick: () => {
+        closeModal();
+        switchView("catalog");
+      },
+    }),
+  ];
+  if (isAdminRole()) {
+    actions.push(
+      el("button", {
+        class: "btn btn-info",
+        type: "button",
+        text: "Manage Staff",
+        onClick: () => openStaffManagementModal(),
+      })
+    );
+  }
+  if (canManageCatalog()) {
+    actions.push(
+      el("button", {
+        class: "btn",
+        type: "button",
+        text: "Security Audit",
+        onClick: () => openSecurityAuditModal(),
+      })
+    );
+  }
+  actions.push(
+    el("button", {
+      class: "btn",
+      type: "button",
+      text: "Change Password",
+      onClick: () => openChangePasswordModal(),
+    }),
+    el("button", {
+      class: "btn btn-danger",
+      type: "button",
+      text: "Sign Out",
+      onClick: () => handleAdminLogout(),
+    })
+  );
+
   openModal(
-    `Admin Session (${state.admin.username})`,
+    `Staff Session — ${state.admin.username} (${state.admin.role})`,
     [
       el("p", {
         style: "margin: 0; font-size: 13.5px; color: var(--ui-ink-secondary);",
-        text: "Product add, text/price editing, removal, and CSV catalog import are unlocked in this browser tab.",
+        text: `Signed in as ${state.admin.display_name || state.admin.username} with role ${state.admin.role}. All privileged actions are attributed to this account in the security audit trail.`,
       }),
-      state.admin.using_default_password
-        ? el("p", {
-            style: "margin: 0; font-size: 12.5px; color: var(--ui-ink-muted);",
-            text: "Tip: Default password (admin) is currently active. You can change it anytime below.",
-          })
-        : null,
     ],
-    [
-      el("button", {
-        class: "btn",
-        type: "button",
-        text: "Open Catalog",
-        onClick: () => {
-          closeModal();
-          switchView("catalog");
-        },
-      }),
-      el("button", {
-        class: "btn",
-        type: "button",
-        text: "Change Password",
-        onClick: () => openChangePasswordModal(),
-      }),
-      el("button", {
-        class: "btn btn-danger",
-        type: "button",
-        text: "Lock Admin",
-        onClick: () => handleAdminLogout(),
-      }),
-    ]
+    actions
   );
 }
 
@@ -1649,14 +1707,15 @@ function openAdminLoginModal(onSuccess = null) {
     id: "admin-login-user",
     class: "input",
     type: "text",
-    value: state.admin.username || "admin",
+    value: state.admin.using_default_password ? "admin" : "",
+    placeholder: "e.g. admin, mgr_ana, cash_ben",
     autocomplete: "username",
   });
   const passInput = el("input", {
     id: "admin-login-pass",
     class: "input",
     type: "password",
-    placeholder: "Enter admin password",
+    placeholder: "Enter staff password",
     autocomplete: "current-password",
   });
 
@@ -1664,7 +1723,7 @@ function openAdminLoginModal(onSuccess = null) {
     const username = userInput.value.trim();
     const password = passInput.value;
     if (!username || !password) {
-      toast("Enter both admin username and password", true);
+      toast("Enter both username and password", true);
       return;
     }
     try {
@@ -1673,12 +1732,20 @@ function openAdminLoginModal(onSuccess = null) {
       state.admin = {
         authenticated: true,
         username: res.username || username,
+        display_name: (res.user && res.user.display_name) || res.username || username,
+        role: res.role || (res.user && res.user.role) || "",
+        must_change_password: Boolean(res.must_change_password),
         using_default_password: Boolean(res.using_default_password),
       };
       closeModal();
       renderHeaderAndBadges();
       renderCurrentView();
-      toast(`Admin unlocked (${state.admin.username})`);
+      if (state.admin.must_change_password) {
+        toast("First-run security: set a strong personal password to continue");
+        openChangePasswordModal({ forced: true, currentPassword: password, onSuccess });
+        return;
+      }
+      toast(`Signed in as ${state.admin.username} (${state.admin.role})`);
       if (typeof onSuccess === "function") onSuccess();
     } catch (err) {
       toast(err.message, true);
@@ -1700,12 +1767,13 @@ function openAdminLoginModal(onSuccess = null) {
     }
   });
 
+  const isLocalSetup = state.admin.using_default_password && !(state.health && state.health.deployment_mode === "cloudflare");
   openModal(
-    "Admin Sign-In — Product Management",
+    "Staff Sign-In — Agry POS",
     [
       el("p", {
         style: "margin: 0; font-size: 13px; color: var(--ui-ink-secondary);",
-        text: "Sign in with the local Admin account to add, edit product text/prices, remove items, or import CSV catalogs.",
+        text: "Sign in with your individual staff account (Admin, Manager, Cashier, or Packing). Accounts lock for 5 minutes after 5 failed attempts.",
       }),
       el("div", {}, [
         el("label", { class: "label", for: "admin-login-user", text: "Username" }),
@@ -1715,10 +1783,10 @@ function openAdminLoginModal(onSuccess = null) {
         el("label", { class: "label", for: "admin-login-pass", text: "Password" }),
         passInput,
       ]),
-      state.admin.using_default_password
+      isLocalSetup
         ? el("p", {
             style: "margin: 0; font-size: 12px; color: var(--ui-ink-muted);",
-            text: "Default local credentials: username admin / password admin",
+            text: "First-run local setup: sign in as admin / admin — you will be prompted immediately to set a strong password.",
           })
         : null,
     ],
@@ -1728,18 +1796,37 @@ function openAdminLoginModal(onSuccess = null) {
         id: "btn-admin-login-submit",
         class: "btn btn-primary",
         type: "button",
-        text: "Unlock Admin",
+        text: "Sign In",
         onClick: submitLogin,
       }),
     ]
   );
-  passInput.focus();
+  if (userInput.value) passInput.focus();
+  else userInput.focus();
 }
 
-function openChangePasswordModal() {
-  const curInput = el("input", { class: "input", type: "password", placeholder: "Current password" });
-  const newInput = el("input", { class: "input", type: "password", placeholder: "New password (min 4 characters)" });
-  const confirmInput = el("input", { class: "input", type: "password", placeholder: "Confirm new password" });
+function openChangePasswordModal(options = {}) {
+  const forced = Boolean(options && options.forced);
+  const onSuccess = options && typeof options.onSuccess === "function" ? options.onSuccess : null;
+  const curInput = el("input", {
+    id: "pw-current-input",
+    class: "input",
+    type: "password",
+    value: (options && options.currentPassword) || "",
+    placeholder: "Current password",
+  });
+  const newInput = el("input", {
+    id: "pw-new-input",
+    class: "input",
+    type: "password",
+    placeholder: "At least 8 characters with letter + number",
+  });
+  const confirmInput = el("input", {
+    id: "pw-confirm-input",
+    class: "input",
+    type: "password",
+    placeholder: "Confirm new password",
+  });
 
   async function submitPassword() {
     const cur = curInput.value;
@@ -1749,8 +1836,8 @@ function openChangePasswordModal() {
       toast("Enter current and new passwords", true);
       return;
     }
-    if (next.length < 4) {
-      toast("New password must be at least 4 characters", true);
+    if (next.length < 8 || !/[a-zA-Z]/.test(next) || !/[0-9]/.test(next)) {
+      toast("Password must be at least 8 characters and include a letter and a number", true);
       return;
     }
     if (next !== conf) {
@@ -1760,10 +1847,13 @@ function openChangePasswordModal() {
     try {
       const res = await api.changeAdminPassword(cur, next);
       if (res && res.token) setAdminToken(res.token);
-      state.admin.using_default_password = Boolean(res.using_default_password);
+      state.admin.must_change_password = false;
+      state.admin.using_default_password = false;
       closeModal();
+      renderHeaderAndBadges();
       renderCurrentView();
-      toast("Admin password updated");
+      toast("Password updated securely");
+      if (onSuccess) onSuccess();
     } catch (err) {
       toast(err.message, true);
     }
@@ -1777,18 +1867,251 @@ function openChangePasswordModal() {
   });
 
   openModal(
-    "Change Admin Password",
+    forced ? "Mandatory Password Update Required" : "Change Account Password",
     [
+      el("p", {
+        style: "margin: 0; font-size: 13px; color: var(--ui-ink-secondary);",
+        text: forced
+          ? "Default or temporary credentials cannot be used for POS operations. Set a strong personal password (min 8 characters, at least 1 letter and 1 number) to unlock your account."
+          : "Changing your password immediately signs out all other active tabs/stations for this account.",
+      }),
       el("div", {}, [el("label", { class: "label", text: "Current Password" }), curInput]),
-      el("div", {}, [el("label", { class: "label", text: "New Password" }), newInput]),
+      el("div", {}, [el("label", { class: "label", text: "New Strong Password" }), newInput]),
       el("div", {}, [el("label", { class: "label", text: "Confirm New Password" }), confirmInput]),
     ],
     [
-      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
-      el("button", { class: "btn btn-primary", type: "button", text: "Save Password", onClick: submitPassword }),
+      el("button", {
+        class: "btn",
+        type: "button",
+        text: forced ? "Sign Out" : "Cancel",
+        onClick: () => (forced ? handleAdminLogout() : closeModal()),
+      }),
+      el("button", {
+        id: "btn-save-password",
+        class: "btn btn-primary",
+        type: "button",
+        text: "Save Strong Password",
+        onClick: submitPassword,
+      }),
     ]
   );
-  curInput.focus();
+  if (curInput.value) newInput.focus();
+  else curInput.focus();
+}
+
+async function openStaffManagementModal() {
+  if (!isAdminRole()) {
+    requireAdminAction(() => openStaffManagementModal(), ["ADMIN"]);
+    return;
+  }
+
+  let users = [];
+  try {
+    const res = await api.listUsers();
+    users = res.users || [];
+  } catch (err) {
+    if (!handleAdminAuthError(err, () => openStaffManagementModal())) {
+      toast(`Failed to load staff accounts: ${err.message}`, true);
+    }
+    return;
+  }
+
+  const newUserIn = el("input", { class: "input", type: "text", placeholder: "username (e.g. cash_maria)" });
+  const newNameIn = el("input", { class: "input", type: "text", placeholder: "Display Name (e.g. Maria Santos)" });
+  const newRoleSel = el("select", { class: "select" }, [
+    el("option", { value: "CASHIER", text: "CASHIER — Orders & Payments" }),
+    el("option", { value: "PACKING", text: "PACKING — Weighing & Packing" }),
+    el("option", { value: "MANAGER", text: "MANAGER — Catalog, Stock, Settings, Voids, Audit" }),
+    el("option", { value: "ADMIN", text: "ADMIN — Full Access, Staff & Backups" }),
+  ]);
+  const newPassIn = el("input", { class: "input", type: "password", placeholder: "Temporary password (8+ chars, letter+number)" });
+
+  async function addStaffUser() {
+    try {
+      await api.createUser({
+        username: newUserIn.value.trim(),
+        display_name: newNameIn.value.trim(),
+        role: newRoleSel.value,
+        password: newPassIn.value,
+      });
+      toast(`Created staff account ${newUserIn.value.trim()} (must change password on first login)`);
+      openStaffManagementModal();
+    } catch (err) {
+      if (!handleAdminAuthError(err)) toast(err.message, true);
+    }
+  }
+
+  function openResetPassDialog(u) {
+    const tmpIn = el("input", { class: "input", type: "password", placeholder: "New temporary password (8+ chars, letter+number)" });
+    openModal(
+      `Reset Password — ${u.username}`,
+      [
+        el("p", {
+          style: "margin: 0; font-size: 13px; color: var(--ui-ink-secondary);",
+          text: "Resetting forces this user to choose a new personal password on next sign-in and revokes all active sessions.",
+        }),
+        el("div", {}, [el("label", { class: "label", text: "Temporary Password" }), tmpIn]),
+      ],
+      [
+        el("button", { class: "btn", type: "button", text: "Back", onClick: () => openStaffManagementModal() }),
+        el("button", {
+          class: "btn btn-primary",
+          type: "button",
+          text: "Reset Password",
+          onClick: async () => {
+            try {
+              await api.resetUserPassword(u.id, tmpIn.value);
+              toast(`Password reset for ${u.username}`);
+              openStaffManagementModal();
+            } catch (err) {
+              toast(err.message, true);
+            }
+          },
+        }),
+      ]
+    );
+    tmpIn.focus();
+  }
+
+  const rows = users.map((u) => {
+    const roleSelect = el(
+      "select",
+      { class: "select", style: "min-height: 28px; padding: 2px 6px; font-size: 12px;" },
+      ["ADMIN", "MANAGER", "CASHIER", "PACKING"].map((r) =>
+        el("option", { value: r, text: r, selected: u.role === r })
+      )
+    );
+    roleSelect.addEventListener("change", async () => {
+      try {
+        await api.updateUser(u.id, { display_name: u.display_name, role: roleSelect.value, active: u.active });
+        toast(`Updated ${u.username} role to ${roleSelect.value}`);
+        openStaffManagementModal();
+      } catch (err) {
+        toast(err.message, true);
+        openStaffManagementModal();
+      }
+    });
+
+    return el("tr", {}, [
+      el("td", { style: "font-weight: 700;", text: u.username }),
+      el("td", { text: u.display_name }),
+      el("td", {}, [roleSelect]),
+      el("td", {}, [
+        el("span", {
+          class: `badge ${u.active ? "badge-paid" : "badge-void"}`,
+          text: u.active ? (u.must_change_password ? "Active (Rotate PW)" : "Active") : "Disabled",
+        }),
+      ]),
+      el("td", { style: "font-size: 11.5px; color: var(--ui-ink-muted);", text: u.last_login_at ? u.last_login_at.slice(0, 16).replace("T", " ") : "Never" }),
+      el("td", {}, [
+        el("div", { class: "admin-row-actions" }, [
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Reset PW",
+            onClick: () => openResetPassDialog(u),
+          }),
+          el("button", {
+            class: `btn btn-sm ${u.active ? "btn-danger" : "btn-primary"}`,
+            type: "button",
+            text: u.active ? "Disable" : "Enable",
+            onClick: async () => {
+              try {
+                await api.updateUser(u.id, { display_name: u.display_name, role: u.role, active: !u.active });
+                toast(`${u.active ? "Disabled" : "Enabled"} ${u.username}`);
+                openStaffManagementModal();
+              } catch (err) {
+                toast(err.message, true);
+              }
+            },
+          }),
+        ]),
+      ]),
+    ]);
+  });
+
+  openModal(
+    "Staff Accounts & Roles (RBAC)",
+    [
+      el("div", { class: "table-wrap", style: "max-height: 260px; overflow-y: auto;" }, [
+        el("table", { class: "data-table" }, [
+          el("thead", {}, [
+            el("tr", {}, [
+              el("th", { text: "Username" }),
+              el("th", { text: "Name" }),
+              el("th", { text: "Role" }),
+              el("th", { text: "Status" }),
+              el("th", { text: "Last Login (UTC)" }),
+              el("th", { text: "Actions" }),
+            ]),
+          ]),
+          el("tbody", {}, rows),
+        ]),
+      ]),
+      el("div", { style: "border-top: 1px solid var(--ui-border); padding-top: 10px; margin-top: 6px;" }, [
+        el("div", { style: "font-weight: 700; font-size: 13px; margin-bottom: 6px;", text: "Add New Staff Account" }),
+        el("div", { class: "form-grid" }, [
+          el("div", {}, [el("label", { class: "label", text: "Username" }), newUserIn]),
+          el("div", {}, [el("label", { class: "label", text: "Display Name" }), newNameIn]),
+          el("div", {}, [el("label", { class: "label", text: "Role" }), newRoleSel]),
+          el("div", {}, [el("label", { class: "label", text: "Temporary Password" }), newPassIn]),
+        ]),
+      ]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Close", onClick: closeModal }),
+      el("button", { class: "btn btn-primary", type: "button", text: "+ Create Staff Account", onClick: addStaffUser }),
+    ],
+    { wide: true }
+  );
+}
+
+async function openSecurityAuditModal() {
+  if (!canManageCatalog()) {
+    requireAdminAction(() => openSecurityAuditModal(), ["ADMIN", "MANAGER"]);
+    return;
+  }
+  try {
+    const res = await api.listSystemAudit(100);
+    const events = res.events || [];
+    const rows = events.length
+      ? events.map((ev) =>
+          el("tr", {}, [
+            el("td", { style: "font-size: 11.5px; white-space: nowrap;", text: (ev.created_at || "").slice(0, 19).replace("T", " ") }),
+            el("td", { style: "font-weight: 600;", text: `${ev.actor_username || "system"}${ev.actor_role ? ` (${ev.actor_role})` : ""}` }),
+            el("td", {}, [el("span", { class: "badge badge-lane", text: ev.action })]),
+            el("td", { style: "font-size: 12px;", text: ev.target_type ? `${ev.target_type}:${ev.target_id}` : ev.target_id || "—" }),
+            el("td", { style: "font-size: 12px; color: var(--ui-ink-secondary);", text: ev.detail || "—" }),
+          ])
+        )
+      : [el("tr", {}, [el("td", { colspan: "5", style: "color: var(--ui-ink-muted);", text: "No security audit events recorded yet." })])];
+
+    openModal(
+      "System Security & Operations Audit Log",
+      [
+        el("div", { class: "table-wrap", style: "max-height: 420px; overflow-y: auto;" }, [
+          el("table", { class: "data-table" }, [
+            el("thead", {}, [
+              el("tr", {}, [
+                el("th", { text: "Time (UTC)" }),
+                el("th", { text: "Actor" }),
+                el("th", { text: "Action" }),
+                el("th", { text: "Target" }),
+                el("th", { text: "Detail" }),
+              ]),
+            ]),
+            el("tbody", {}, rows),
+          ]),
+        ]),
+      ],
+      [el("button", { class: "btn", type: "button", text: "Close", onClick: closeModal })],
+      { wide: true }
+    );
+  } catch (err) {
+    if (!handleAdminAuthError(err, () => openSecurityAuditModal())) {
+      toast(`Failed to load security audit: ${err.message}`, true);
+    }
+  }
 }
 
 async function handleAdminLogout() {
@@ -1797,19 +2120,31 @@ async function handleAdminLogout() {
   } catch (_) {}
   setAdminToken("");
   state.admin.authenticated = false;
+  state.admin.role = "";
+  state.admin.display_name = "";
+  state.admin.must_change_password = false;
   closeModal();
   renderHeaderAndBadges();
   renderCurrentView();
-  toast("Admin locked");
+  toast("Signed out");
 }
 
 function handleAdminAuthError(err, retryFn) {
+  if (err && err.status === 403 && err.code === "password_change_required") {
+    state.admin.must_change_password = true;
+    renderHeaderAndBadges();
+    renderCurrentView();
+    toast("Initial password must be changed before continuing", true);
+    openChangePasswordModal({ forced: true, onSuccess: retryFn });
+    return true;
+  }
   if (err && err.status === 401) {
     setAdminToken("");
     state.admin.authenticated = false;
+    state.admin.role = "";
     renderHeaderAndBadges();
     renderCurrentView();
-    toast("Admin sign-in required", true);
+    toast("Staff sign-in required", true);
     openAdminLoginModal(retryFn);
     return true;
   }
@@ -1821,16 +2156,21 @@ function renderCatalogTable() {
   const addBtn = $("btn-add-product");
   const receiveBtn = $("btn-receive-stock");
   const importLbl = $("label-import-csv");
-  const isAdmin = state.admin.authenticated;
+  const staffBtn = $("btn-manage-staff");
+  const auditBtn = $("btn-security-audit");
+  const canEdit = canManageCatalog();
+  const isAdmin = isAdminRole();
 
-  if (addBtn) addBtn.classList.toggle("hidden", !isAdmin);
-  if (receiveBtn) receiveBtn.classList.toggle("hidden", !isAdmin);
-  if (importLbl) importLbl.classList.toggle("hidden", !isAdmin);
+  if (addBtn) addBtn.classList.toggle("hidden", !canEdit);
+  if (receiveBtn) receiveBtn.classList.toggle("hidden", !canEdit);
+  if (importLbl) importLbl.classList.toggle("hidden", !canEdit);
+  if (staffBtn) staffBtn.classList.toggle("hidden", !isAdmin);
+  if (auditBtn) auditBtn.classList.toggle("hidden", !canEdit);
 
   const hiddenCount = state.allProducts.filter((p) => !p.active).length;
   if (bar) {
-    bar.classList.toggle("unlocked", isAdmin);
-    if (isAdmin) {
+    bar.classList.toggle("unlocked", canEdit);
+    if (canEdit) {
       const showHiddenCheck = el("input", {
         id: "toggle-show-hidden",
         type: "checkbox",
@@ -1843,11 +2183,9 @@ function renderCatalogTable() {
 
       bar.replaceChildren(
         el("div", { class: "admin-bar-text" }, [
-          el("span", { class: "badge badge-paid", text: `Admin: ${state.admin.username}` }),
+          el("span", { class: "badge badge-paid", text: `${state.admin.role}: ${state.admin.username}` }),
           el("span", {
-            text: state.admin.using_default_password
-              ? "Unlocked — add, edit text/price, or remove products (default password active)."
-              : "Unlocked — add, edit text/price, or remove products.",
+            text: "Unlocked — add, edit text/price, receive stock batches, or import catalog CSV.",
           }),
         ]),
         el("div", { class: "admin-bar-actions" }, [
@@ -1856,6 +2194,14 @@ function renderCatalogTable() {
                 showHiddenCheck,
                 `Show Archived (${hiddenCount})`,
               ])
+            : null,
+          isAdmin
+            ? el("button", {
+                class: "btn btn-sm btn-info",
+                type: "button",
+                text: "Manage Staff",
+                onClick: () => openStaffManagementModal(),
+              })
             : null,
           el("button", {
             class: "btn btn-sm",
@@ -1867,17 +2213,34 @@ function renderCatalogTable() {
             id: "btn-admin-lock",
             class: "btn btn-sm btn-ghost",
             type: "button",
-            text: "Lock Admin",
+            text: "Sign Out",
             onClick: () => handleAdminLogout(),
+          }),
+        ])
+      );
+    } else if (state.admin.authenticated && state.admin.must_change_password) {
+      bar.replaceChildren(
+        el("div", { class: "admin-bar-text" }, [
+          el("span", { class: "badge badge-warn", text: "Password Update Required" }),
+          el("span", {
+            text: "Set a strong personal password before editing catalog, settings, or staff accounts.",
+          }),
+        ]),
+        el("div", { class: "admin-bar-actions" }, [
+          el("button", {
+            class: "btn btn-sm btn-primary",
+            type: "button",
+            text: "Set Strong Password",
+            onClick: () => openChangePasswordModal({ forced: true }),
           }),
         ])
       );
     } else {
       bar.replaceChildren(
         el("div", { class: "admin-bar-text" }, [
-          el("span", { class: "badge badge-lane", text: "Read-Only" }),
+          el("span", { class: "badge badge-lane", text: state.admin.authenticated ? `${state.admin.role} (Read-Only)` : "Read-Only" }),
           el("span", {
-            text: "Sign in with Admin account (default: admin / admin) to add, edit product text/price, or remove items.",
+            text: "Sign in with a Manager or Admin account to add, edit product text/price, receive stock, or remove items.",
           }),
         ]),
         el("div", { class: "admin-bar-actions" }, [
@@ -1885,7 +2248,7 @@ function renderCatalogTable() {
             id: "btn-admin-unlock",
             class: "btn btn-sm btn-primary",
             type: "button",
-            text: "Admin Login",
+            text: state.admin.authenticated ? "Switch Account" : "Staff Sign-In",
             onClick: () => openAdminLoginModal(),
           }),
         ])
@@ -1895,7 +2258,7 @@ function renderCatalogTable() {
 
   const tbody = $("catalog-table-body");
   const sym = state.settings.currency_symbol;
-  const visible = state.allProducts.filter((p) => p.active || (isAdmin && state.showHiddenProducts));
+  const visible = state.allProducts.filter((p) => p.active || (canEdit && state.showHiddenProducts));
 
   if (!visible.length) {
     tbody.replaceChildren(
@@ -1920,7 +2283,7 @@ function renderCatalogTable() {
           }),
         ]),
         el("td", {}, [
-          isAdmin
+          canEdit
             ? el("div", { class: "admin-row-actions" }, [
                 el("button", {
                   class: "btn btn-sm",
@@ -1947,7 +2310,7 @@ function renderCatalogTable() {
             : el("button", {
                 class: "btn btn-sm btn-ghost",
                 type: "button",
-                text: "Unlock",
+                text: "Sign In",
                 onClick: () => openAdminLoginModal(),
               }),
         ]),
@@ -2516,27 +2879,31 @@ function bindEvents() {
   $("btn-pay-send").addEventListener("click", () => openPaymentModal({ mode: "draft" }));
   if ($("btn-admin-auth")) $("btn-admin-auth").addEventListener("click", openAdminAccountMenu);
   $("btn-lan-pin").addEventListener("click", openLanPinModal);
-  if ($("btn-receive-stock")) $("btn-receive-stock").addEventListener("click", () => requireAdminAction(() => openReceiveStockModal()));
+  if ($("btn-manage-staff")) $("btn-manage-staff").addEventListener("click", () => requireAdminAction(() => openStaffManagementModal(), ["ADMIN"]));
+  if ($("btn-security-audit")) $("btn-security-audit").addEventListener("click", () => requireAdminAction(() => openSecurityAuditModal(), ["ADMIN", "MANAGER"]));
+  if ($("btn-receive-stock")) $("btn-receive-stock").addEventListener("click", () => requireAdminAction(() => openReceiveStockModal(), ["ADMIN", "MANAGER"]));
   if ($("btn-stock-log")) $("btn-stock-log").addEventListener("click", openStockLogModal);
-  if ($("btn-verify-db")) $("btn-verify-db").addEventListener("click", () => requireAdminAction(() => handleVerifyDB()));
-  $("btn-add-product").addEventListener("click", () => requireAdminAction(() => openProductModal(null)));
+  if ($("btn-verify-db")) $("btn-verify-db").addEventListener("click", () => requireAdminAction(() => handleVerifyDB(), ["ADMIN"]));
+  $("btn-add-product").addEventListener("click", () => requireAdminAction(() => openProductModal(null), ["ADMIN", "MANAGER"]));
   $("btn-load-report").addEventListener("click", loadDailyReport);
-  $("btn-download-backup").addEventListener("click", async () => {
-    try {
-      const { blob, filename } = await api.downloadBackup();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast(`Downloaded ${filename}`);
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
+  $("btn-download-backup").addEventListener("click", () =>
+    requireAdminAction(async () => {
+      try {
+        const { blob, filename } = await api.downloadBackup();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast(`Downloaded ${filename}`);
+      } catch (err) {
+        if (!handleAdminAuthError(err)) toast(err.message, true);
+      }
+    }, ["ADMIN"])
+  );
 
   $("input-import-csv").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
@@ -2577,7 +2944,9 @@ function bindEvents() {
       toast("Store settings saved");
       await syncAll();
     } catch (err) {
-      toast(err.message, true);
+      if (!handleAdminAuthError(err)) {
+        toast(err.message, true);
+      }
     }
   });
 

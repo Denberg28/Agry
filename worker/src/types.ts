@@ -142,30 +142,66 @@ export interface StockReceiveResult {
   movements: StockMovement[];
 }
 
+export type UserRole = "ADMIN" | "MANAGER" | "CASHIER" | "PACKING";
+
+export interface User {
+  id: number;
+  username: string;
+  display_name: string;
+  role: UserRole;
+  active: boolean;
+  must_change_password: boolean;
+  password_version: number;
+  failed_login_count: number;
+  locked_until?: string;
+  last_login_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SystemAuditEvent {
+  id: number;
+  actor_user_id: number;
+  actor_username: string;
+  actor_role: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  detail: string;
+  ip_addr: string;
+  created_at: string;
+}
+
 export class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
-export const APP_VERSION = "0.3.0-rc.1";
+export const APP_VERSION = "0.4.0-rc.1";
 export const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 
-export function securityHeaders(): Record<string, string> {
-  return {
+export function securityHeaders(isHTTPS = false): Record<string, string> {
+  const hdrs: Record<string, string> = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "SAMEORIGIN",
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy":
       "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'",
   };
+  if (isHTTPS) {
+    hdrs["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+  }
+  return hdrs;
 }
 
-export function withSecurityHeaders(res: Response): Response {
+export function withSecurityHeaders(res: Response, isHTTPS = false): Response {
   const headers = new Headers(res.headers);
-  for (const [k, v] of Object.entries(securityHeaders())) {
+  for (const [k, v] of Object.entries(securityHeaders(isHTTPS))) {
     if (!headers.has(k)) headers.set(k, v);
   }
   return new Response(res.body, {
@@ -191,8 +227,10 @@ export function jsonResponse(
   });
 }
 
-export function errorResponse(status: number, message: string): Response {
-  return jsonResponse({ error: message }, status);
+export function errorResponse(status: number, message: string, code?: string): Response {
+  const body: Record<string, unknown> = { error: message };
+  if (code) body.code = code;
+  return jsonResponse(body, status);
 }
 
 export async function readJsonBody<T>(req: Request): Promise<T> {

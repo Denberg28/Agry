@@ -76,6 +76,47 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// API — Least-privilege public Customer Display Queue (zero PII / financials)
+func (s *Server) handleDisplayQueue(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.store.GetSettings(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	orders, err := s.store.ListOrders(r.Context(), store.OrderFilter{ActiveOnly: true, Limit: 100})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	type displayItem struct {
+		QueueNumber string `json:"queue_number"`
+		Lane        string `json:"lane"`
+		VehicleTag  string `json:"vehicle_tag,omitempty"`
+		Status      string `json:"status"`
+	}
+	preparing := make([]displayItem, 0, len(orders))
+	ready := make([]displayItem, 0, len(orders))
+	for _, o := range orders {
+		entry := displayItem{
+			QueueNumber: o.QueueNumber,
+			Lane:        o.Lane,
+			VehicleTag:  o.VehicleTag,
+			Status:      string(o.Status),
+		}
+		if o.Status == domain.StatusReady {
+			ready = append(ready, entry)
+		} else {
+			preparing = append(preparing, entry)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"store_name":    cfg.StoreName,
+		"store_address": cfg.StoreAddress,
+		"preparing":     preparing,
+		"ready":         ready,
+	})
+}
+
 // API — Store settings
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	cfg, err := s.store.GetSettings(r.Context())
@@ -87,6 +128,10 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireRoles(w, r, domain.RoleAdmin, domain.RoleManager)
+	if !ok {
+		return
+	}
 	var in domain.Settings
 	if err := decodeJSON(w, r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid settings JSON: "+err.Error())
@@ -97,6 +142,15 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	_ = s.store.LogSystemAudit(r.Context(), domain.SystemAuditEvent{
+		ActorUserID:   actor.ID,
+		ActorUsername: actor.Username,
+		ActorRole:     string(actor.Role),
+		Action:        "SETTINGS_UPDATED",
+		TargetType:    "settings",
+		Detail:        fmt.Sprintf("store=%s tax_bps=%d preorders=%v", updated.StoreName, updated.TaxRateBps, updated.PreordersEnabled),
+		IPAddr:        clientIP(r),
+	})
 	s.broker.Publish("settings.updated", 0)
 	writeJSON(w, http.StatusOK, updated)
 }
@@ -113,7 +167,8 @@ func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	actor, ok := s.requireRoles(w, r, domain.RoleAdmin, domain.RoleManager)
+	if !ok {
 		return
 	}
 	var in domain.Product
@@ -126,12 +181,23 @@ func (s *Server) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	_ = s.store.LogSystemAudit(r.Context(), domain.SystemAuditEvent{
+		ActorUserID:   actor.ID,
+		ActorUsername: actor.Username,
+		ActorRole:     string(actor.Role),
+		Action:        "PRODUCT_CREATED",
+		TargetType:    "product",
+		TargetID:      fmt.Sprintf("%d", created.ID),
+		Detail:        fmt.Sprintf("sku=%s name=%s price_cents=%d", created.SKU, created.Name, created.PriceCents),
+		IPAddr:        clientIP(r),
+	})
 	s.broker.Publish("product.updated", created.ID)
 	writeJSON(w, http.StatusCreated, created)
 }
 
 func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	actor, ok := s.requireRoles(w, r, domain.RoleAdmin, domain.RoleManager)
+	if !ok {
 		return
 	}
 	id, err := parsePathID(r, "id")
@@ -150,12 +216,23 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	_ = s.store.LogSystemAudit(r.Context(), domain.SystemAuditEvent{
+		ActorUserID:   actor.ID,
+		ActorUsername: actor.Username,
+		ActorRole:     string(actor.Role),
+		Action:        "PRODUCT_UPDATED",
+		TargetType:    "product",
+		TargetID:      fmt.Sprintf("%d", updated.ID),
+		Detail:        fmt.Sprintf("sku=%s name=%s price_cents=%d active=%v", updated.SKU, updated.Name, updated.PriceCents, updated.Active),
+		IPAddr:        clientIP(r),
+	})
 	s.broker.Publish("product.updated", updated.ID)
 	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	actor, ok := s.requireRoles(w, r, domain.RoleAdmin, domain.RoleManager)
+	if !ok {
 		return
 	}
 	id, err := parsePathID(r, "id")
@@ -168,6 +245,16 @@ func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	_ = s.store.LogSystemAudit(r.Context(), domain.SystemAuditEvent{
+		ActorUserID:   actor.ID,
+		ActorUsername: actor.Username,
+		ActorRole:     string(actor.Role),
+		Action:        "PRODUCT_REMOVED",
+		TargetType:    "product",
+		TargetID:      fmt.Sprintf("%d", id),
+		Detail:        res.Message,
+		IPAddr:        clientIP(r),
+	})
 	s.broker.Publish("product.updated", id)
 	writeJSON(w, http.StatusOK, res)
 }
@@ -203,10 +290,17 @@ func (s *Server) handleListOrders(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateOrder(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireOperationalRole(w, r, domain.RoleAdmin, domain.RoleManager, domain.RoleCashier)
+	if !ok {
+		return
+	}
 	var in domain.CreateOrderInput
 	if err := decodeJSON(w, r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid order JSON: "+err.Error())
 		return
+	}
+	if actor.ID > 0 {
+		in.Actor = actor.Username
 	}
 	order, created, err := s.store.CreateOrder(r.Context(), in)
 	if err != nil {
@@ -236,6 +330,10 @@ func (s *Server) handleGetOrder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTransitionStatus(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireOperationalRole(w, r, domain.RoleAdmin, domain.RoleManager, domain.RoleCashier, domain.RolePacking)
+	if !ok {
+		return
+	}
 	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeDomainError(w, err)
@@ -252,7 +350,15 @@ func (s *Server) handleTransitionStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	target := domain.OrderStatus(strings.ToUpper(strings.TrimSpace(body.Status)))
-	updated, err := s.store.TransitionOrderStatus(r.Context(), id, target, body.ExpectedVersion, body.Actor, body.Reason)
+	if actor.ID > 0 && actor.Role == domain.RolePacking && target == domain.StatusCompleted {
+		writeError(w, http.StatusForbidden, "packing staff cannot complete pickup handoff; Cashier or Manager required")
+		return
+	}
+	actorName := body.Actor
+	if actor.ID > 0 {
+		actorName = actor.Username
+	}
+	updated, err := s.store.TransitionOrderStatus(r.Context(), id, target, body.ExpectedVersion, actorName, body.Reason)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -262,6 +368,10 @@ func (s *Server) handleTransitionStatus(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleUpdateItemWeight(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireOperationalRole(w, r, domain.RoleAdmin, domain.RoleManager, domain.RolePacking)
+	if !ok {
+		return
+	}
 	orderID, err := parsePathID(r, "id")
 	if err != nil {
 		writeDomainError(w, err)
@@ -281,7 +391,11 @@ func (s *Server) handleUpdateItemWeight(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid weight JSON: "+err.Error())
 		return
 	}
-	updated, err := s.store.UpdateOrderItemWeight(r.Context(), orderID, itemID, body.QtyMilli, body.ExpectedVersion, body.Actor)
+	actorName := body.Actor
+	if actor.ID > 0 {
+		actorName = actor.Username
+	}
+	updated, err := s.store.UpdateOrderItemWeight(r.Context(), orderID, itemID, body.QtyMilli, body.ExpectedVersion, actorName)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -291,6 +405,10 @@ func (s *Server) handleUpdateItemWeight(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handlePayOrder(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireOperationalRole(w, r, domain.RoleAdmin, domain.RoleManager, domain.RoleCashier)
+	if !ok {
+		return
+	}
 	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeDomainError(w, err)
@@ -300,6 +418,9 @@ func (s *Server) handlePayOrder(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSON(w, r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid payment JSON: "+err.Error())
 		return
+	}
+	if actor.ID > 0 {
+		in.Actor = actor.Username
 	}
 	updated, err := s.store.PayOrder(r.Context(), id, in)
 	if err != nil {
@@ -311,6 +432,10 @@ func (s *Server) handlePayOrder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleVoidOrder(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireRoles(w, r, domain.RoleAdmin, domain.RoleManager)
+	if !ok {
+		return
+	}
 	id, err := parsePathID(r, "id")
 	if err != nil {
 		writeDomainError(w, err)
@@ -325,11 +450,21 @@ func (s *Server) handleVoidOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid void JSON: "+err.Error())
 		return
 	}
-	updated, err := s.store.VoidOrder(r.Context(), id, body.ExpectedVersion, body.Reason, body.Actor)
+	updated, err := s.store.VoidOrder(r.Context(), id, body.ExpectedVersion, body.Reason, actor.Username)
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
+	_ = s.store.LogSystemAudit(r.Context(), domain.SystemAuditEvent{
+		ActorUserID:   actor.ID,
+		ActorUsername: actor.Username,
+		ActorRole:     string(actor.Role),
+		Action:        "ORDER_VOIDED",
+		TargetType:    "order",
+		TargetID:      fmt.Sprintf("%d", updated.ID),
+		Detail:        fmt.Sprintf("queue=%s total_cents=%d reason=%s", updated.QueueNumber, updated.TotalCents, updated.VoidReason),
+		IPAddr:        clientIP(r),
+	})
 	s.broker.Publish("order.updated", updated.ID)
 	writeJSON(w, http.StatusOK, updated)
 }
@@ -418,7 +553,8 @@ func (s *Server) handleExportCatalogCSV(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleImportCatalogCSV(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	actor, ok := s.requireRoles(w, r, domain.RoleAdmin, domain.RoleManager)
+	if !ok {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, config.MaxRequestBodyBytes)
@@ -432,6 +568,15 @@ func (s *Server) handleImportCatalogCSV(w http.ResponseWriter, r *http.Request) 
 		writeDomainError(w, err)
 		return
 	}
+	_ = s.store.LogSystemAudit(r.Context(), domain.SystemAuditEvent{
+		ActorUserID:   actor.ID,
+		ActorUsername: actor.Username,
+		ActorRole:     string(actor.Role),
+		Action:        "CATALOG_CSV_IMPORTED",
+		TargetType:    "catalog",
+		Detail:        fmt.Sprintf("upserted %d products", count),
+		IPAddr:        clientIP(r),
+	})
 	s.broker.Publish("product.updated", 0)
 	writeJSON(w, http.StatusOK, map[string]any{"imported": count})
 }
@@ -480,6 +625,10 @@ func parseOptionalDate(raw string) (string, error) {
 }
 
 func (s *Server) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireRoles(w, r, domain.RoleAdmin)
+	if !ok {
+		return
+	}
 	tmpDir, err := os.MkdirTemp("", "agry-backup-*")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "create temp backup dir: "+err.Error())
@@ -498,6 +647,16 @@ func (s *Server) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
+
+	_ = s.store.LogSystemAudit(r.Context(), domain.SystemAuditEvent{
+		ActorUserID:   actor.ID,
+		ActorUsername: actor.Username,
+		ActorRole:     string(actor.Role),
+		Action:        "BACKUP_DOWNLOADED",
+		TargetType:    "database",
+		Detail:        "hot VACUUM INTO snapshot exported",
+		IPAddr:        clientIP(r),
+	})
 
 	stamp := time.Now().Format("20060102-150405")
 	w.Header().Set("Content-Type", "application/octet-stream")

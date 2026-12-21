@@ -36,6 +36,7 @@ async function request(path, options = {}) {
   }
   const adminToken = getAdminToken();
   if (adminToken) {
+    headers.set("X-Agry-Auth-Token", adminToken);
     headers.set("X-Agry-Admin-Token", adminToken);
   }
   if (options.body && typeof options.body === "object" && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -56,6 +57,7 @@ async function request(path, options = {}) {
     const msg = (data && data.error) ? data.error : `Request failed (${res.status})`;
     const err = new Error(msg);
     err.status = res.status;
+    err.code = (data && data.code) ? String(data.code) : "";
     throw err;
   }
   return data;
@@ -63,16 +65,24 @@ async function request(path, options = {}) {
 
 export const api = {
   health: () => request("/api/v1/health"),
+  displayQueue: () => request("/api/v1/display/queue"),
   getSettings: () => request("/api/v1/settings"),
   updateSettings: (payload) => request("/api/v1/settings", { method: "PUT", body: payload }),
 
-  adminStatus: () => request("/api/v1/admin/status"),
+  adminStatus: () => request("/api/v1/auth/status"),
   adminLogin: (username, password) =>
-    request("/api/v1/admin/login", { method: "POST", body: { username, password } }),
-  adminLogout: () => request("/api/v1/admin/logout", { method: "POST" }),
+    request("/api/v1/auth/login", { method: "POST", body: { username, password } }),
+  adminLogout: () => request("/api/v1/auth/logout", { method: "POST" }),
   changeAdminPassword: (current_password, new_password) =>
-    request("/api/v1/admin/password", { method: "POST", body: { current_password, new_password } }),
+    request("/api/v1/auth/password", { method: "POST", body: { current_password, new_password } }),
   verifyDB: () => request("/api/v1/admin/verify-db", { method: "POST" }),
+
+  listUsers: () => request("/api/v1/users"),
+  createUser: (payload) => request("/api/v1/users", { method: "POST", body: payload }),
+  updateUser: (id, payload) => request(`/api/v1/users/${id}`, { method: "PUT", body: payload }),
+  resetUserPassword: (id, new_password) =>
+    request(`/api/v1/users/${id}/reset-password`, { method: "POST", body: { new_password } }),
+  listSystemAudit: (limit = 100) => request(`/api/v1/audit/system?limit=${limit}`),
 
   listProducts: (includeInactive = false) =>
     request(`/api/v1/products?include_inactive=${includeInactive ? "1" : "0"}`),
@@ -106,15 +116,23 @@ export const api = {
     const pin = getStoredPin();
     if (pin) headers.set("X-Agry-Pin", pin);
     const adminToken = getAdminToken();
-    if (adminToken) headers.set("X-Agry-Admin-Token", adminToken);
+    if (adminToken) {
+      headers.set("X-Agry-Auth-Token", adminToken);
+      headers.set("X-Agry-Admin-Token", adminToken);
+    }
     const res = await fetch("/api/v1/interop/backup.db", { headers });
     if (!res.ok) {
       let msg = `Backup failed (${res.status})`;
+      let code = "";
       try {
         const j = await res.json();
         if (j && j.error) msg = j.error;
+        if (j && j.code) code = String(j.code);
       } catch (_) {}
-      throw new Error(msg);
+      const err = new Error(msg);
+      err.status = res.status;
+      err.code = code;
+      throw err;
     }
     const disp = res.headers.get("Content-Disposition") || "";
     const match = disp.match(/filename="([^"]+)"/);

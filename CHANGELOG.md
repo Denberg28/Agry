@@ -2,6 +2,28 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.4.0-rc.1] — 2026-12-21 (Test Candidate — Phase 1: RBAC Staff Accounts, Security Hardening & Go/Worker Parity)
+
+### Added
+- **Individual Staff Accounts & Role-Based Access Control (RBAC) — Go/SQLite Schema v4 & D1 Migration `0002_rbac_security.sql`**:
+  - Added individual staff accounts (`ADMIN`, `MANAGER`, `CASHIER`, `PACKING`) stored in `users` with seamless migration of legacy v3 `admin` credentials.
+  - Added `/api/v1/auth/*` (retaining `/api/v1/admin/*` aliases), `/api/v1/users` (`GET`/`POST`), `/api/v1/users/{id}` (`PUT`, protecting the last active `ADMIN`), and `/api/v1/users/{id}/reset-password` (`POST`).
+  - Added **Manage Staff** (`ADMIN` only) and **Security Audit** (`ADMIN`/`MANAGER`) modals in the Web UI (`web/static/js/app.js`) with live role badges (`username (ROLE)`) in the titlebar.
+- **Mandatory Password Rotation, Strong Password Policy & DB-Backed Lockout**:
+  - Seeded default `admin` and admin-created/reset staff accounts require immediate password rotation (`must_change_password = 1`); privileged API routes return `403` (`code: "password_change_required"`) until rotated, and the Web UI immediately launches the mandatory strong-password update modal.
+  - Enforced shared strong password policy (`8..128` chars, >=1 letter + >=1 number, blocks common passwords and matching username) identically in Go (`internal/domain/state.go`) and Cloudflare Worker (`worker/src/domain.ts`).
+  - Enforced DB-backed 5-attempt / 5-minute account lockout (`429 Too Many Requests`) across both Go/SQLite and Cloudflare D1 isolates, plus live `active` and `password_version` session validation on every request.
+- **Immutable Security Audit Trail (`system_audit_events` & `GET /api/v1/audit/system`)**:
+  - Logs login successes/failures, account lockouts, password changes/resets, user creation/updates, `ACCESS_DENIED` events, product/settings/stock changes, voids, DB integrity checks, and backup downloads with actor user ID, role, target, and client IP.
+- **Least-Privilege Customer Display & Transport Hardening**:
+  - Added public zero-PII `GET /api/v1/display/queue` endpoint (exposing only `queue_number`, `lane`, `vehicle_tag`, `status`, `updated_at`) and switched `/customer` (`web/static/js/customer.js`) to use it without requiring Staff PIN or exposing order totals/phone numbers.
+  - Enforced HTTPS/HSTS remote guard (`Strict-Transport-Security` on HTTPS, `426 Upgrade Required` on cleartext remote HTTP for non-private hosts) and protected `GET /api/v1/orders`, `/api/v1/reports/*`, `/api/v1/interop/orders.csv`, and `ADMIN`-only `backup.db`.
+
+### Fixed
+- **Go Preorder Oversell Race (`internal/store/preorders.go`)**: Checked `prod.StockMilli < spec.QtyMilli` and deducted stock atomically with `WHERE id = ? AND active = 1 AND stock_milli >= ?` (`409 Conflict`), achieving parity with the Cloudflare Worker.
+- **Go `ListOrders` N+1 Query (`internal/store/orders.go`)**: Replaced per-order `order_items` queries with a single `WHERE order_id IN (...)` hydration query and added missing indexes (`idx_products_active_cat_name`, `idx_orders_claim_code`).
+- **Go↔Worker Business Date & Receipt Parity**: Standardized Go `businessDate()` to Philippine Standard Time (`Asia/Manila`, UTC+8) matching Worker reporting, added `settings` to Worker `/receipt` JSON, and added compensating cleanup on failed D1 `order_items` batch inserts.
+
 ## [0.3.0-rc.1] — 2026-12-21 (Test Candidate — Cloudflare Workers + D1 & Full Offline/PWA Cloud Readiness)
 
 ### Added

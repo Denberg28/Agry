@@ -1,15 +1,16 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/Denberg28/Agry/internal/domain"
 )
 
-// API — Admin Batch Stock Acceptance & Database Integrity Verification
+// API — Role-Protected Batch Stock Acceptance & Database Integrity Verification
 func (s *Server) handleReceiveStockBatch(w http.ResponseWriter, r *http.Request) {
-	adminUser, ok := s.requireAdmin(w, r)
+	actor, ok := s.requireRoles(w, r, domain.RoleAdmin, domain.RoleManager)
 	if !ok {
 		return
 	}
@@ -18,15 +19,23 @@ func (s *Server) handleReceiveStockBatch(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid stock batch JSON: "+err.Error())
 		return
 	}
-	if in.Actor == "" {
-		in.Actor = adminUser
-	}
+	in.Actor = actor.Username
 	res, created, err := s.store.ReceiveStockBatch(r.Context(), in)
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
 	if created {
+		_ = s.store.LogSystemAudit(r.Context(), domain.SystemAuditEvent{
+			ActorUserID:   actor.ID,
+			ActorUsername: actor.Username,
+			ActorRole:     string(actor.Role),
+			Action:        "STOCK_BATCH_RECEIVED",
+			TargetType:    "stock_batch",
+			TargetID:      fmt.Sprintf("%d", res.BatchID),
+			Detail:        fmt.Sprintf("ref=%s supplier=%s items=%d", res.BatchRef, res.Supplier, res.ItemCount),
+			IPAddr:        clientIP(r),
+		})
 		s.broker.Publish("product.updated", res.BatchID)
 		writeJSON(w, http.StatusCreated, res)
 		return
@@ -50,7 +59,8 @@ func (s *Server) handleListStockMovements(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleVerifyDB(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	actor, ok := s.requireRoles(w, r, domain.RoleAdmin)
+	if !ok {
 		return
 	}
 	rep, err := s.store.VerifyIntegrity(r.Context())
@@ -58,5 +68,14 @@ func (s *Server) handleVerifyDB(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "database integrity check failed: "+err.Error())
 		return
 	}
+	_ = s.store.LogSystemAudit(r.Context(), domain.SystemAuditEvent{
+		ActorUserID:   actor.ID,
+		ActorUsername: actor.Username,
+		ActorRole:     string(actor.Role),
+		Action:        "DB_INTEGRITY_VERIFIED",
+		TargetType:    "database",
+		Detail:        fmt.Sprintf("ok=%v fk_issues=%d schema=v%d", rep.OK, rep.ForeignKeyIssues, rep.SchemaVersion),
+		IPAddr:        clientIP(r),
+	})
 	writeJSON(w, http.StatusOK, rep)
 }

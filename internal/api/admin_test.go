@@ -14,6 +14,12 @@ import (
 
 func loginAdminForTest(t *testing.T, baseURL, lanPin, username, password string) string {
 	t.Helper()
+	tok, _ := loginUserForTest(t, baseURL, lanPin, username, password)
+	return tok
+}
+
+func loginUserForTest(t *testing.T, baseURL, lanPin, username, password string) (string, bool) {
+	t.Helper()
 	payload, _ := json.Marshal(map[string]string{
 		"username": username,
 		"password": password,
@@ -25,15 +31,16 @@ func loginAdminForTest(t *testing.T, baseURL, lanPin, username, password string)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("admin login request failed: %v", err)
+		t.Fatalf("login request failed: %v", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 on admin login, got %d", resp.StatusCode)
+		t.Fatalf("expected 200 on login for %q, got %d", username, resp.StatusCode)
 	}
 	var out struct {
-		Authenticated bool   `json:"authenticated"`
-		Token         string `json:"token"`
+		Authenticated      bool   `json:"authenticated"`
+		Token              string `json:"token"`
+		MustChangePassword bool   `json:"must_change_password"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		t.Fatalf("decode login response: %v", err)
@@ -41,7 +48,31 @@ func loginAdminForTest(t *testing.T, baseURL, lanPin, username, password string)
 	if !out.Authenticated || out.Token == "" {
 		t.Fatalf("expected authenticated token, got %+v", out)
 	}
-	return out.Token
+	return out.Token, out.MustChangePassword
+}
+
+func loginAndRotateAdminForTest(t *testing.T, baseURL, lanPin, newPassword string) string {
+	t.Helper()
+	tok, mustChange := loginUserForTest(t, baseURL, lanPin, "admin", "admin")
+	if !mustChange {
+		return tok
+	}
+	pwBody, _ := json.Marshal(map[string]string{
+		"current_password": "admin",
+		"new_password":     newPassword,
+	})
+	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/v1/auth/password", bytes.NewReader(pwBody))
+	req.Header.Set("Content-Type", "application/json")
+	if lanPin != "" {
+		req.Header.Set("X-Agry-Pin", lanPin)
+	}
+	req.Header.Set("X-Agry-Admin-Token", tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("rotate default admin password failed: status=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
+	return tok
 }
 
 func TestAdminProductManagementLifecycle(t *testing.T) {
@@ -56,10 +87,11 @@ func TestAdminProductManagementLifecycle(t *testing.T) {
 		Authenticated        bool   `json:"authenticated"`
 		Username             string `json:"username"`
 		UsingDefaultPassword bool   `json:"using_default_password"`
+		MustChangePassword   bool   `json:"must_change_password"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&status)
 	resp.Body.Close()
-	if status.Authenticated || status.Username != "admin" || !status.UsingDefaultPassword {
+	if status.Authenticated || status.Username != "admin" || !status.UsingDefaultPassword || !status.MustChangePassword {
 		t.Fatalf("unexpected initial admin status: %+v", status)
 	}
 
@@ -93,8 +125,34 @@ func TestAdminProductManagementLifecycle(t *testing.T) {
 	}
 	badLogin.Body.Close()
 
-	// 4. Sign in with default admin/admin and add a new product.
-	token := loginAdminForTest(t, ts.URL, "", "admin", "admin")
+	// 4. Sign in with default admin/admin: privileged write is blocked with 403 until password is rotated.
+	token, mustChange := loginUserForTest(t, ts.URL, "", "admin", "admin")
+	if !mustChange {
+		t.Fatalf("expected initial admin login to require password change")
+	}
+	blockedAdd, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/products", strings.NewReader(addBody))
+	blockedAdd.Header.Set("Content-Type", "application/json")
+	blockedAdd.Header.Set("X-Agry-Admin-Token", token)
+	resp, err = http.DefaultClient.Do(blockedAdd)
+	if err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 password_change_required before rotation, got %v err=%v", resp, err)
+	}
+	var blockErr map[string]string
+	_ = json.NewDecoder(resp.Body).Decode(&blockErr)
+	resp.Body.Close()
+	if blockErr["code"] != "password_change_required" {
+		t.Fatalf("expected code=password_change_required, got %+v", blockErr)
+	}
+
+	// Rotate initial password to a strong password and add a new product.
+	rotReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/password", strings.NewReader(`{"current_password":"admin","new_password":"Start2026!"}`))
+	rotReq.Header.Set("Content-Type", "application/json")
+	rotReq.Header.Set("X-Agry-Admin-Token", token)
+	resp, err = http.DefaultClient.Do(rotReq)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("initial password rotation failed: status=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
 
 	reqAdd, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/products", strings.NewReader(addBody))
 	reqAdd.Header.Set("Content-Type", "application/json")
@@ -190,8 +248,8 @@ func TestAdminProductManagementLifecycle(t *testing.T) {
 	}
 
 	// 8. Change admin password and verify old password fails while new password works.
-	otherToken := loginAdminForTest(t, ts.URL, "", "admin", "admin")
-	pwReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/password", strings.NewReader(`{"current_password":"admin","new_password":"harvest2026"}`))
+	otherToken := loginAdminForTest(t, ts.URL, "", "admin", "Start2026!")
+	pwReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/password", strings.NewReader(`{"current_password":"Start2026!","new_password":"harvest2026"}`))
 	pwReq.Header.Set("Content-Type", "application/json")
 	pwReq.Header.Set("X-Agry-Admin-Token", token)
 	resp, err = http.DefaultClient.Do(pwReq)
@@ -210,7 +268,7 @@ func TestAdminProductManagementLifecycle(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	oldLogin, _ := http.Post(ts.URL+"/api/v1/admin/login", "application/json", strings.NewReader(`{"username":"admin","password":"admin"}`))
+	oldLogin, _ := http.Post(ts.URL+"/api/v1/admin/login", "application/json", strings.NewReader(`{"username":"admin","password":"Start2026!"}`))
 	if oldLogin.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected old password to fail with 401, got %d", oldLogin.StatusCode)
 	}
@@ -238,8 +296,9 @@ func TestAdminProductManagementLifecycle(t *testing.T) {
 }
 
 func TestAdminLoginRateLimit(t *testing.T) {
+	// 1. Account-level DB lockout triggers on the 5th failed login attempt.
 	ts, _ := newTestAPIServer(t, "")
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 4; i++ {
 		resp, err := http.Post(ts.URL+"/api/v1/admin/login", "application/json", strings.NewReader(`{"username":"admin","password":"wrong"}`))
 		if err != nil {
 			t.Fatalf("attempt %d: %v", i, err)
@@ -249,12 +308,43 @@ func TestAdminLoginRateLimit(t *testing.T) {
 			t.Fatalf("attempt %d expected 401, got %d", i, resp.StatusCode)
 		}
 	}
-	resp, err := http.Post(ts.URL+"/api/v1/admin/login", "application/json", strings.NewReader(`{"username":"admin","password":"wrong"}`))
+	lockResp, err := http.Post(ts.URL+"/api/v1/admin/login", "application/json", strings.NewReader(`{"username":"admin","password":"wrong"}`))
+	if err != nil {
+		t.Fatalf("5th attempt failed: %v", err)
+	}
+	lockResp.Body.Close()
+	if lockResp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 account lockout on 5th failed login, got %d", lockResp.StatusCode)
+	}
+	// Even the valid password is rejected while the account lockout window is active.
+	validDuringLock, err := http.Post(ts.URL+"/api/v1/admin/login", "application/json", strings.NewReader(`{"username":"admin","password":"admin"}`))
+	if err != nil {
+		t.Fatalf("valid attempt during lockout failed: %v", err)
+	}
+	validDuringLock.Body.Close()
+	if validDuringLock.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 during active account lockout, got %d", validDuringLock.StatusCode)
+	}
+
+	// 2. Per-IP burst rate limit triggers after 10 login attempts across non-existent usernames.
+	ts2, _ := newTestAPIServer(t, "")
+	for i := 0; i < 10; i++ {
+		body := fmt.Sprintf(`{"username":"ghost%d","password":"wrong"}`, i)
+		resp, err := http.Post(ts2.URL+"/api/v1/admin/login", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("ip attempt %d: %v", i, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("ip attempt %d expected 401, got %d", i, resp.StatusCode)
+		}
+	}
+	resp, err := http.Post(ts2.URL+"/api/v1/admin/login", "application/json", strings.NewReader(`{"username":"ghost11","password":"wrong"}`))
 	if err != nil {
 		t.Fatalf("burst attempt failed: %v", err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusTooManyRequests {
-		t.Fatalf("expected 429 after 10 login attempts in a minute, got %d", resp.StatusCode)
+		t.Fatalf("expected 429 after 10 IP login attempts in a minute, got %d", resp.StatusCode)
 	}
 }

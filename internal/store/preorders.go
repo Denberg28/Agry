@@ -105,7 +105,7 @@ func (s *Store) CreatePreorder(ctx context.Context, in domain.CreatePreorderInpu
 		if !prod.Active {
 			return domain.PreorderTrackView{}, false, fmt.Errorf("%w: %s is unavailable", domain.ErrInvalidInput, prod.Name)
 		}
-		if prod.StockMilli <= 0 {
+		if prod.StockMilli < spec.QtyMilli {
 			return domain.PreorderTrackView{}, false, fmt.Errorf("%w: %s", domain.ErrOutOfStock, prod.Name)
 		}
 
@@ -114,10 +114,15 @@ func (s *Store) CreatePreorder(ctx context.Context, in domain.CreatePreorderInpu
 			return domain.PreorderTrackView{}, false, err
 		}
 
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE products SET stock_milli = stock_milli - ?, updated_at = ? WHERE id = ?;
-		`, spec.QtyMilli, now, prod.ID); err != nil {
+		decRes, err := tx.ExecContext(ctx, `
+			UPDATE products SET stock_milli = stock_milli - ?, updated_at = ?
+			WHERE id = ? AND active = 1 AND stock_milli >= ?;
+		`, spec.QtyMilli, now, prod.ID, spec.QtyMilli)
+		if err != nil {
 			return domain.PreorderTrackView{}, false, err
+		}
+		if n, _ := decRes.RowsAffected(); n == 0 {
+			return domain.PreorderTrackView{}, false, fmt.Errorf("%w: %s", domain.ErrOutOfStock, prod.Name)
 		}
 
 		items = append(items, domain.OrderItem{

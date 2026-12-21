@@ -13,7 +13,11 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 3
+const currentSchemaVersion = 4
+
+// phLocation enforces consistent Philippine Standard Time (UTC+8) for business
+// reporting, daily queue numbers, and automatic daily backups across all hosts.
+var phLocation = time.FixedZone("Asia/Manila", 8*3600)
 
 // Store owns all SQLite reads, writes, schema migrations, and hot backups.
 type Store struct {
@@ -85,7 +89,7 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	if err := s.ensureDefaultAdminAccount(ctx); err != nil {
+	if err := s.ensureDefaultAdminUser(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -343,6 +347,50 @@ func (s *Store) migrate(ctx context.Context) error {
 		}
 	}
 
+	if existing < 4 {
+		v4DDL := []string{
+			`CREATE TABLE IF NOT EXISTS users (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				username TEXT NOT NULL UNIQUE,
+				display_name TEXT NOT NULL,
+				role TEXT NOT NULL CHECK (role IN ('ADMIN', 'MANAGER', 'CASHIER', 'PACKING')),
+				password_hash TEXT NOT NULL,
+				active INTEGER NOT NULL DEFAULT 1,
+				must_change_password INTEGER NOT NULL DEFAULT 0,
+				password_version INTEGER NOT NULL DEFAULT 1,
+				failed_login_count INTEGER NOT NULL DEFAULT 0,
+				locked_until TEXT NOT NULL DEFAULT '',
+				last_login_at TEXT NOT NULL DEFAULT '',
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			);`,
+			`CREATE INDEX IF NOT EXISTS idx_users_role_active ON users(role, active);`,
+			`CREATE TABLE IF NOT EXISTS system_audit_events (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				actor_user_id INTEGER NOT NULL DEFAULT 0,
+				actor_username TEXT NOT NULL DEFAULT 'system',
+				actor_role TEXT NOT NULL DEFAULT '',
+				action TEXT NOT NULL,
+				target_type TEXT NOT NULL DEFAULT '',
+				target_id TEXT NOT NULL DEFAULT '',
+				detail TEXT NOT NULL DEFAULT '',
+				ip_addr TEXT NOT NULL DEFAULT '',
+				created_at TEXT NOT NULL
+			);`,
+			`CREATE INDEX IF NOT EXISTS idx_system_audit_created ON system_audit_events(id DESC);`,
+			`CREATE INDEX IF NOT EXISTS idx_products_active_cat_name ON products(active, category, name);`,
+			`CREATE INDEX IF NOT EXISTS idx_orders_claim_code ON orders(claim_code);`,
+		}
+		for _, stmt := range v4DDL {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migration v4 failed: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (version, applied_at) VALUES (4, ?);", s.nowUTC()); err != nil {
+			return err
+		}
+	}
+
 	return tx.Commit()
 }
 
@@ -417,7 +465,7 @@ func (s *Store) nowUTC() string {
 }
 
 func (s *Store) businessDate() string {
-	return s.nowFn().Format("2006-01-02")
+	return s.nowFn().In(phLocation).Format("2006-01-02")
 }
 
 func boolToInt(b bool) int {

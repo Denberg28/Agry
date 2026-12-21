@@ -2,7 +2,7 @@
 // Parity with internal/domain/state.go: all money in integer centavos and all
 // quantities/weights in milli-units (1000 = 1.000 kg or 1 pc). Zero float math.
 
-import { HttpError, OrderItem, Settings } from "./types";
+import { HttpError, OrderItem, Settings, UserRole } from "./types";
 
 export const MAX_ITEMS_PER_ORDER = 200;
 export const MAX_QTY_MILLI = 1_000_000_000;
@@ -13,6 +13,50 @@ export const MAX_DISCOUNT_BPS = 10000;
 export const MAX_BATCH_STOCK_ITEMS = 200;
 
 export const VALID_PAYMENT_METHODS = new Set(["CASH", "EWALLET", "CARD", "VOUCHER"]);
+export const VALID_USER_ROLES = new Set<UserRole>(["ADMIN", "MANAGER", "CASHIER", "PACKING"]);
+
+const COMMON_WEAK_PASSWORDS = new Set([
+  "admin",
+  "admin123",
+  "admin1234",
+  "password",
+  "password1",
+  "password123",
+  "12345678",
+  "123456789",
+  "qwerty123",
+  "welcome1",
+  "agry1234",
+]);
+
+export function validateUserRole(raw: unknown): UserRole {
+  const r = String(raw ?? "").trim().toUpperCase() as UserRole;
+  if (!VALID_USER_ROLES.has(r)) {
+    throw new HttpError(400, `unsupported role "${String(raw ?? "")}" (use ADMIN, MANAGER, CASHIER, or PACKING)`);
+  }
+  return r;
+}
+
+export function validateStrongPassword(username: string, password: string): void {
+  const p = String(password ?? "");
+  if (p.length < 8 || p.length > 128) {
+    throw new HttpError(400, "password must be 8..128 characters");
+  }
+  if (!p.trim()) {
+    throw new HttpError(400, "password cannot be blank");
+  }
+  const lower = p.trim().toLowerCase();
+  if (COMMON_WEAK_PASSWORDS.has(lower)) {
+    throw new HttpError(400, "password is too common; choose a stronger password");
+  }
+  const u = String(username || "").trim().toLowerCase();
+  if (u && lower === u) {
+    throw new HttpError(400, "password cannot match username");
+  }
+  if (!/[a-zA-Z]/.test(p) || !/[0-9]/.test(p)) {
+    throw new HttpError(400, "password must include at least one letter and one number");
+  }
+}
 
 export function defaultSettings(): Settings {
   return {

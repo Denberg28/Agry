@@ -1,16 +1,24 @@
 // Worker — Cloudflare Workers Entrypoint & /api/v1 Router
 // Serves both the static offline-capable Web UI (via env.ASSETS) and the D1-backed
-// /api/v1/* REST API with strict CSRF protection, optional AGRY_STAFF_PIN enforcement
-// on all staff routes, and stateless Web Crypto Admin auth for product/stock writes.
+// /api/v1/* REST API with strict CSRF protection, HTTPS/HSTS remote guard,
+// AGRY_STAFF_PIN terminal enforcement, and RBAC staff auth (ADMIN, MANAGER, CASHIER, PACKING).
 
 import {
   checkStaffPin,
+  clientIPFromRequest,
   handleAdminChangePassword,
   handleAdminLogin,
   handleAdminLogout,
   handleAdminStatus,
+  handleCreateUser,
+  handleListSystemAudit,
+  handleListUsers,
+  handleResetUserPassword,
+  handleUpdateUser,
   handleVerifyDB,
-  requireAdmin,
+  logSystemAudit,
+  requireOperationalRole,
+  requireRoles,
 } from "./auth";
 import { parseOptionalDate } from "./domain";
 import {
@@ -27,6 +35,7 @@ import {
   getOrder,
   getPreorderByToken,
   listAudit,
+  listDisplayQueue,
   listOrders,
   payOrder,
   transitionOrderStatus,
@@ -64,11 +73,17 @@ function isMutating(method: string): boolean {
   return method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
 }
 
+function isLocalHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === "localhost" || h === "127.0.0.1" || h === "::1" || h.endsWith(".local");
+}
+
 function isPublicApiRoute(method: string, pathname: string): boolean {
   if (pathname === "/api/v1/health" && method === "GET") return true;
-  if (pathname === "/api/v1/admin/status" && method === "GET") return true;
-  if (pathname === "/api/v1/admin/login" && method === "POST") return true;
-  if (pathname === "/api/v1/admin/logout" && method === "POST") return true;
+  if (pathname === "/api/v1/display/queue" && method === "GET") return true;
+  if ((pathname === "/api/v1/auth/status" || pathname === "/api/v1/admin/status") && method === "GET") return true;
+  if ((pathname === "/api/v1/auth/login" || pathname === "/api/v1/admin/login") && method === "POST") return true;
+  if ((pathname === "/api/v1/auth/logout" || pathname === "/api/v1/admin/logout") && method === "POST") return true;
   if (pathname === "/api/v1/preorder/catalog" && method === "GET") return true;
   if (pathname === "/api/v1/preorder/orders" && method === "POST") return true;
   if (/^\/api\/v1\/preorder\/orders\/\d+$/.test(pathname) && method === "GET") return true;
@@ -106,6 +121,7 @@ function enforceCSRF(req: Request, url: URL, env: Env): Response | null {
 async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
   const { pathname } = url;
   const method = req.method;
+  const ip = clientIPFromRequest(req);
 
   const csrfErr = enforceCSRF(req, url, env);
   if (csrfErr) return csrfErr;
@@ -137,7 +153,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       db: {
         db_path: "cloudflare-d1",
         journal_mode: "d1-replicated",
-        schema_version: 3,
+        schema_version: 4,
         product_count: Number((prodRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
         active_order_count: Number((activeRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
         pending_preorder_count: Number((preRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
@@ -146,26 +162,68 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     });
   }
 
+  // Least-privilege public customer queue display (zero PII / financials)
+  if (pathname === "/api/v1/display/queue" && method === "GET") {
+    const [cfg, entries] = await Promise.all([getSettings(env.DB), listDisplayQueue(env.DB)]);
+    return jsonResponse({
+      store_name: cfg.store_name,
+      store_address: cfg.store_address,
+      orders: entries,
+    });
+  }
+
   // SSE endpoint gracefully signals polling mode on stateless Cloudflare Workers
   if (pathname === "/api/v1/events" && method === "GET") {
     return jsonResponse({ sync_mode: "poll", message: "Use polling sync on Cloudflare Workers" }, 204);
   }
 
-  // Admin auth & DB integrity
-  if (pathname === "/api/v1/admin/status" && method === "GET") return handleAdminStatus(req, env);
-  if (pathname === "/api/v1/admin/login" && method === "POST") return handleAdminLogin(req, env);
-  if (pathname === "/api/v1/admin/logout" && method === "POST") return handleAdminLogout(req);
-  if (pathname === "/api/v1/admin/password" && method === "POST") return handleAdminChangePassword(req, env);
-  if (pathname === "/api/v1/admin/verify-db" && method === "POST") return handleVerifyDB(req, env);
+  // Auth, RBAC staff management & security audit (mounted at /api/v1/auth/* and /api/v1/admin/*)
+  if ((pathname === "/api/v1/auth/status" || pathname === "/api/v1/admin/status") && method === "GET") {
+    return handleAdminStatus(req, env);
+  }
+  if ((pathname === "/api/v1/auth/login" || pathname === "/api/v1/admin/login") && method === "POST") {
+    return handleAdminLogin(req, env);
+  }
+  if ((pathname === "/api/v1/auth/logout" || pathname === "/api/v1/admin/logout") && method === "POST") {
+    return handleAdminLogout(req, env);
+  }
+  if ((pathname === "/api/v1/auth/password" || pathname === "/api/v1/admin/password") && method === "POST") {
+    return handleAdminChangePassword(req, env);
+  }
+  if (pathname === "/api/v1/admin/verify-db" && method === "POST") {
+    return handleVerifyDB(req, env);
+  }
+
+  if (pathname === "/api/v1/users" && method === "GET") return handleListUsers(req, env);
+  if (pathname === "/api/v1/users" && method === "POST") return handleCreateUser(req, env);
+  const userIdMatch = pathname.match(/^\/api\/v1\/users\/(\d+)$/);
+  if (userIdMatch && method === "PUT") return handleUpdateUser(req, env, userIdMatch[1]);
+  const userResetMatch = pathname.match(/^\/api\/v1\/users\/(\d+)\/reset-password$/);
+  if (userResetMatch && method === "POST") return handleResetUserPassword(req, env, userResetMatch[1]);
+
+  if (pathname === "/api/v1/audit/system" && method === "GET") {
+    return handleListSystemAudit(req, env, url);
+  }
 
   // Settings
   if (pathname === "/api/v1/settings" && method === "GET") {
     return jsonResponse(await getSettings(env.DB));
   }
   if (pathname === "/api/v1/settings" && method === "PUT") {
-    await requireAdmin(req, env);
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
     const body = await readJsonBody(req);
-    return jsonResponse(await updateSettings(env.DB, body as Record<string, unknown>));
+    const updated = await updateSettings(env.DB, body as Record<string, unknown>);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "SETTINGS_UPDATED",
+      target_type: "settings",
+      target_id: "store",
+      detail: `store=${updated.store_name} tax_bps=${updated.tax_rate_bps}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(updated);
   }
 
   // Products
@@ -175,29 +233,74 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     return jsonResponse({ products: await listProducts(env.DB, includeInactive) });
   }
   if (pathname === "/api/v1/products" && method === "POST") {
-    await requireAdmin(req, env);
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
     const body = await readJsonBody(req);
-    return jsonResponse(await createProduct(env.DB, body as Record<string, unknown>), 201);
+    const created = await createProduct(env.DB, body as Record<string, unknown>);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "PRODUCT_CREATED",
+      target_type: "product",
+      target_id: String(created.id),
+      detail: `sku=${created.sku} price_cents=${created.price_cents}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(created, 201);
   }
   const prodMatch = pathname.match(/^\/api\/v1\/products\/(\d+)$/);
   if (prodMatch) {
     const id = parsePathId(prodMatch[1]);
     if (method === "PUT") {
-      await requireAdmin(req, env);
+      const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
       const body = await readJsonBody(req);
-      return jsonResponse(await updateProduct(env.DB, id, body as Record<string, unknown>));
+      const updated = await updateProduct(env.DB, id, body as Record<string, unknown>);
+      await logSystemAudit(env.DB, {
+        actor_user_id: actor.id,
+        actor_username: actor.username,
+        actor_role: actor.role,
+        action: "PRODUCT_UPDATED",
+        target_type: "product",
+        target_id: String(id),
+        detail: `sku=${updated.sku} price_cents=${updated.price_cents}`,
+        ip_addr: ip,
+      });
+      return jsonResponse(updated);
     }
     if (method === "DELETE") {
-      await requireAdmin(req, env);
-      return jsonResponse(await deleteProduct(env.DB, id));
+      const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+      const res = await deleteProduct(env.DB, id);
+      await logSystemAudit(env.DB, {
+        actor_user_id: actor.id,
+        actor_username: actor.username,
+        actor_role: actor.role,
+        action: res.archived ? "PRODUCT_ARCHIVED" : "PRODUCT_DELETED",
+        target_type: "product",
+        target_id: String(id),
+        detail: res.message,
+        ip_addr: ip,
+      });
+      return jsonResponse(res);
     }
   }
 
   // Inventory batch stock receiving & audit log
   if (pathname === "/api/v1/inventory/receive" && method === "POST") {
-    const { username } = await requireAdmin(req, env);
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
     const body = await readJsonBody<StockReceiveInput>(req);
-    const { result, created } = await receiveStockBatch(env.DB, body, username);
+    const { result, created } = await receiveStockBatch(env.DB, body, actor.username);
+    if (created) {
+      await logSystemAudit(env.DB, {
+        actor_user_id: actor.id,
+        actor_username: actor.username,
+        actor_role: actor.role,
+        action: "STOCK_BATCH_RECEIVED",
+        target_type: "stock_batch",
+        target_id: String(result.batch_id),
+        detail: `ref=${result.batch_ref} items=${result.item_count} supplier=${result.supplier}`,
+        ip_addr: ip,
+      });
+    }
     return jsonResponse(result, created ? 201 : 200);
   }
   if (pathname === "/api/v1/inventory/movements" && method === "GET") {
@@ -221,7 +324,9 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     return jsonResponse({ orders });
   }
   if (pathname === "/api/v1/orders" && method === "POST") {
-    const body = await readJsonBody(req);
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    if (actor.id > 0) body.actor = actor.username;
     const { order, created } = await createOrder(env.DB, body as never);
     return jsonResponse(order, created ? 201 : 200);
   }
@@ -233,14 +338,20 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
 
   const statusMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/status$/);
   if (statusMatch && method === "POST") {
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
     const body = await readJsonBody<{ status: string; expected_version?: number; actor?: string; reason?: string }>(req);
+    const targetStatus = String(body.status || "").trim().toUpperCase();
+    if (actor.id > 0 && actor.role === "PACKING" && targetStatus === "COMPLETED") {
+      throw new HttpError(403, "PACKING role cannot finalize/complete orders (requires CASHIER, MANAGER, or ADMIN)");
+    }
+    const actorName = actor.id > 0 ? actor.username : body.actor || "";
     return jsonResponse(
       await transitionOrderStatus(
         env.DB,
         parsePathId(statusMatch[1]),
         body.status,
         Math.trunc(Number(body.expected_version) || 0),
-        body.actor || "",
+        actorName,
         body.reason || ""
       )
     );
@@ -248,7 +359,9 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
 
   const weightMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/items\/(\d+)\/weight$/);
   if (weightMatch && method === "POST") {
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "PACKING");
     const body = await readJsonBody<{ qty_milli: number; expected_version?: number; actor?: string }>(req);
+    const actorName = actor.id > 0 ? actor.username : body.actor || "";
     return jsonResponse(
       await updateOrderItemWeight(
         env.DB,
@@ -256,29 +369,54 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
         parsePathId(weightMatch[2]),
         body.qty_milli,
         Math.trunc(Number(body.expected_version) || 0),
-        body.actor || ""
+        actorName
       )
     );
   }
 
   const payMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/pay$/);
   if (payMatch && method === "POST") {
-    const body = await readJsonBody(req);
-    return jsonResponse(await payOrder(env.DB, parsePathId(payMatch[1]), body as never));
+    const actor = await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    if (actor.id > 0) body.actor = actor.username;
+    const paid = await payOrder(env.DB, parsePathId(payMatch[1]), body as never);
+    if (actor.id > 0) {
+      await logSystemAudit(env.DB, {
+        actor_user_id: actor.id,
+        actor_username: actor.username,
+        actor_role: actor.role,
+        action: "ORDER_PAID",
+        target_type: "order",
+        target_id: String(paid.id),
+        detail: `queue=${paid.queue_number} method=${paid.payment_method} total_cents=${paid.total_cents}`,
+        ip_addr: ip,
+      });
+    }
+    return jsonResponse(paid);
   }
 
   const voidMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/void$/);
   if (voidMatch && method === "POST") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
     const body = await readJsonBody<{ expected_version?: number; reason: string; actor?: string }>(req);
-    return jsonResponse(
-      await voidOrder(
-        env.DB,
-        parsePathId(voidMatch[1]),
-        Math.trunc(Number(body.expected_version) || 0),
-        body.reason,
-        body.actor || ""
-      )
+    const voided = await voidOrder(
+      env.DB,
+      parsePathId(voidMatch[1]),
+      Math.trunc(Number(body.expected_version) || 0),
+      body.reason,
+      actor.username
     );
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "ORDER_VOIDED",
+      target_type: "order",
+      target_id: String(voided.id),
+      detail: `queue=${voided.queue_number} total_cents=${voided.total_cents} reason=${voided.void_reason}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(voided);
   }
 
   const receiptMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/receipt$/);
@@ -293,7 +431,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
         headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...securityHeaders() },
       });
     }
-    return jsonResponse({ order: ord, text });
+    return jsonResponse({ order: ord, settings: cfg, text });
   }
 
   const auditMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/audit$/);
@@ -349,10 +487,20 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     });
   }
   if (pathname === "/api/v1/interop/catalog.csv" && method === "POST") {
-    await requireAdmin(req, env);
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
     const text = await req.text();
     const items = parseCatalogCSV(text);
     const count = await upsertProductsBulk(env.DB, items);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "CATALOG_CSV_IMPORT",
+      target_type: "product",
+      target_id: "bulk",
+      detail: `imported=${count}`,
+      ip_addr: ip,
+    });
     return jsonResponse({ imported: count });
   }
   if (pathname === "/api/v1/interop/orders.csv" && method === "GET") {
@@ -385,17 +533,26 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     });
   }
   if (pathname === "/api/v1/interop/backup.db" && method === "GET") {
-    await requireAdmin(req, env);
-    // D1 manages point-in-time Time Travel backups; return JSON snapshot export on cloud deploys
+    const { user: actor } = await requireRoles(req, env, "ADMIN");
     const [settings, products, orders, movements] = await Promise.all([
       getSettings(env.DB),
       listProducts(env.DB, true),
       listOrders(env.DB, { limit: 500 }),
       listStockMovements(env.DB, 200),
     ]);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "BACKUP_DOWNLOADED",
+      target_type: "database",
+      target_id: "d1-snapshot",
+      detail: `products=${products.length} orders=${orders.length}`,
+      ip_addr: ip,
+    });
     const stamp = nowUTC().replace(/[-:T]/g, "").slice(0, 14);
     return new Response(
-      JSON.stringify({ exported_at_utc: nowUTC(), schema_version: 3, settings, products, orders, movements }, null, 2),
+      JSON.stringify({ exported_at_utc: nowUTC(), schema_version: 4, settings, products, orders, movements }, null, 2),
       {
         status: 200,
         headers: {
@@ -414,30 +571,38 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    const isHTTPS =
+      url.protocol === "https:" ||
+      (request.headers.get("X-Forwarded-Proto") || "").toLowerCase() === "https";
+
+    // Block cleartext HTTP on public/remote hostnames
+    if (!isHTTPS && !isLocalHostname(url.hostname)) {
+      return errorResponse(426, "HTTPS is required for remote access to Agry POS");
+    }
 
     try {
+      let res: Response;
       if (url.pathname.startsWith("/api/")) {
-        return await handleApi(request, url, env);
-      }
-
-      if (url.pathname === "/favicon.ico") {
-        return new Response(FAVICON_SVG, {
+        res = await handleApi(request, url, env);
+      } else if (url.pathname === "/favicon.ico") {
+        res = new Response(FAVICON_SVG, {
           status: 200,
           headers: {
             "Content-Type": "image/svg+xml",
             "Cache-Control": "public, max-age=86400",
-            ...securityHeaders(),
+            ...securityHeaders(isHTTPS),
           },
         });
+      } else {
+        res = await env.ASSETS.fetch(request);
       }
-
-      return withSecurityHeaders(await env.ASSETS.fetch(request));
+      return withSecurityHeaders(res, isHTTPS);
     } catch (err) {
       if (err instanceof HttpError) {
-        return errorResponse(err.status, err.message);
+        return withSecurityHeaders(errorResponse(err.status, err.message, err.code), isHTTPS);
       }
       const message = err instanceof Error ? err.message : "internal server error";
-      return errorResponse(500, message);
+      return withSecurityHeaders(errorResponse(500, message), isHTTPS);
     }
   },
 };

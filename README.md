@@ -48,10 +48,14 @@ Designed for budget Windows 10/11 PCs and laptops: **single standalone executabl
 - `F10` — Open Pay & Send modal
 - `Esc` — Close active modal
 
-### Admin Product Management & Batch Stock Acceptance
-- Adding products, editing product text/names/categories, quick-editing unit prices, removing/archiving products, **multi-item batch stock acceptance** (**Receive Stock (Batch)** for farm deliveries or physical stocktakes with **Stock Log** audit trail), **Verify DB Integrity**, and importing CSV catalogs are protected by the local Admin account (**Catalog & Tools** -> **Admin Login**, or the **Admin** button in the top titlebar).
-- **Default local credentials**: username `admin`, password `admin` (change anytime via **Change Password** while signed in).
-- Removing an unused product deletes it permanently; removing a product referenced by past orders or stock movements safely archives it (`active = 0`) so POS and Android `/preorder` hide it without breaking historical receipts, stock logs, or Z-Reports.
+### Staff Accounts, RBAC & Batch Stock Acceptance
+- Agry uses individual staff accounts with **Role-Based Access Control (RBAC)**:
+  - **`ADMIN`**: Full access, Staff Account management (**Manage Staff**), **Verify DB Integrity**, and **Download SQLite Backup (.db)**.
+  - **`MANAGER`**: Product catalog edits, **Receive Stock (Batch)**, CSV catalog import, Store Settings, Order Voids, and **Security Audit** log.
+  - **`CASHIER`**: Order POS creation, payment collection, and order completion.
+  - **`PACKING`**: Packing Queue transitions (`QUEUED -> PACKING -> READY`) and actual scale-weight adjustments (cannot take payments, void orders, or finalize completion).
+- **Mandatory First-Run Password Rotation**: On a brand-new local database, sign in once with `admin` / `admin`; Agry blocks privileged actions (`403 password_change_required`) and prompts immediately to set a strong password (minimum 8 characters with at least one letter and one number). Accounts automatically lock for 5 minutes after 5 failed login attempts.
+- **Safe Product Removal**: Removing an unused product deletes it permanently; removing a product referenced by past orders or stock movements safely archives it (`active = 0`) so POS and Android `/preorder` hide it without breaking historical receipts, stock logs, or Z-Reports.
 - **Power-Interruption Fail-Safes**: Startup `PRAGMA quick_check`, atomic `VACUUM INTO` backups, automatic pre-migration snapshots, rotating 7-day daily backups (`<data-dir>/backups/agry-auto-YYYY-MM-DD.db`), and automatic browser draft-ticket recovery across reloads/brownouts.
 
 ---
@@ -65,7 +69,7 @@ Copy `agry.config.example.json` to `agry.config.json` beside `agry.exe`, or pass
 | `--listen` | `AGRY_LISTEN` | `127.0.0.1:8787` | Bind address (`0.0.0.0:8787` for LAN stations) |
 | `--data-dir` | `AGRY_DATA_DIR` | `%LOCALAPPDATA%\Agry` (Win) / `data` | Directory for local SQLite DB |
 | `--db` | `AGRY_DB_PATH` | `<data-dir>/agry.db` | Explicit SQLite file path |
-| `--lan-pin` | `AGRY_LAN_PIN` | *(empty)* | Optional shared PIN header (`X-Agry-Pin`) for writes |
+| `--lan-pin` | `AGRY_LAN_PIN` | *(empty)* | Optional shared station PIN header (`X-Agry-Pin`) |
 | `--no-browser` | `AGRY_NO_BROWSER` | `false` | Start headless without launching app window |
 | `--config` | `AGRY_CONFIG` | `agry.config.json` | Optional JSON config file |
 | `--dev-ui` | — | *(embedded)* | Serve `web/static` live from disk during development |
@@ -75,7 +79,7 @@ Copy `agry.config.example.json` to `agry.config.json` beside `agry.exe`, or pass
 
 ## Build, Test & Package from Source
 
-Requires Go 1.26+ (per `go.mod`). Zero CGo or Node.js required.
+Requires Go 1.26+ (per `go.mod`). Zero CGo or Node.js required for the Windows POS binary.
 
 ```bash
 go vet ./...
@@ -85,9 +89,9 @@ go test -race -count=1 ./...
 
 ---
 
-## Cloudflare Workers + D1 Deployment (GitHub Auto-Deploy)
+## Optional Cloud Extension: Cloudflare Workers + D1
 
-Agry also ships a **Cloudflare Workers (with Static Assets) + Cloudflare D1** TypeScript backend (`worker/src/*` + `migrations/0001_init.sql`) sharing the exact same `web/static/` frontend alongside the offline Windows `agry.exe` binary.
+Agry's **Go + SQLite Windows executable (`agry.exe`)** is the dependable offline-first local POS for daily sales. As an optional cloud extension (not required for offline counter sales), Agry also ships a **Cloudflare Workers (with Static Assets) + Cloudflare D1** TypeScript backend (`worker/src/*`, `migrations/0001_init.sql`, `migrations/0002_rbac_security.sql`) sharing the exact same `web/static/` frontend.
 
 1. **Create D1 database:**
    ```bash
@@ -103,7 +107,7 @@ Agry also ships a **Cloudflare Workers (with Static Assets) + Cloudflare D1** Ty
    ```bash
    npx wrangler secret put AGRY_STAFF_PIN
    npx wrangler secret put AGRY_SESSION_SECRET
-   # Optional: override initial admin password instead of default local "admin"
+   # Recommended: set a strong initial admin password before first launch
    npx wrangler secret put AGRY_ADMIN_PASSWORD
    ```
 4. **Connect GitHub → Cloudflare Workers Builds:**
@@ -115,9 +119,16 @@ Agry also ships a **Cloudflare Workers (with Static Assets) + Cloudflare D1** Ty
 
 ## Upgrade & Rollback Procedure
 
-1. **Before upgrading**: Click **Download SQLite Backup (.db)** under **Catalog & Tools** (or stop Agry and copy `%LOCALAPPDATA%\Agry\agry.db`). Retain the previous `agry.exe` binary.
-2. **Upgrade**: Stop Agry (`Ctrl+C` or close terminal window), replace `agry.exe` with the new version, and launch. Schema migrations run automatically on startup.
-3. **Rollback**: Stop the new `agry.exe`, restore the backed-up `agry.db` (if a future release introduced a higher schema version), and restore the previous `agry.exe` binary.
+1. **Before upgrading**: Sign in as `ADMIN` and click **Download SQLite Backup (.db)** under **Catalog & Tools** (or stop Agry and copy `%LOCALAPPDATA%\Agry\agry.db`). Retain the previous `agry.exe` binary.
+2. **Upgrade**: Stop Agry (`Ctrl+C` or close terminal window), replace `agry.exe` with the new version, and launch. Schema migrations (including automatic pre-migration safety backup) run automatically on startup.
+3. **Rollback**: Stop the new `agry.exe`, restore the backed-up `agry.db` (if a release introduced a higher schema version), and restore the previous `agry.exe` binary.
+
+---
+
+## Compliance & Release Status Notice
+
+- **Test Candidate (`v0.4.0-rc.1`)**: Automated Go (`-race`), TypeScript/Vitest, and D1 migration gates pass, and Windows x64 binaries are built in CI. Physical Windows 10/11 hardware-in-the-loop (HIL) validation (thermal printer, USB scale/scanner, multi-laptop Wi-Fi soak) remains required before promoting to a stable release.
+- **Philippine BIR Notice**: Agry generates internal operational receipts and Philippine Standard Time (`UTC+8`) sales reports for drive-thru operations. It is **not** a BIR-accredited POS or Official Receipt / Sales Invoice system; merchants subject to Philippine BIR invoicing and POS accreditation rules must complete formal BIR Permit-to-Use (PTU) / accreditation review before issuing official tax invoices.
 
 ---
 

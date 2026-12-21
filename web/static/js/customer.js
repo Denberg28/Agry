@@ -31,11 +31,11 @@ function renderColumn(container, orders, emptyText) {
 
 async function refresh() {
   try {
-    const [settings, ordRes] = await Promise.all([api.getSettings(), api.listOrders({ active: true })]);
-    storeNameEl.textContent = settings.store_name || "Agry Drive-Thru Market";
-    storeSubEl.textContent = settings.store_address || "Drive-Thru Order Status";
+    const data = await api.displayQueue();
+    storeNameEl.textContent = (data && data.store_name) || "Agry Drive-Thru Market";
+    storeSubEl.textContent = (data && data.store_address) || "Drive-Thru Order Status";
 
-    const orders = ordRes.orders || [];
+    const orders = (data && data.orders) || [];
     const preparing = orders.filter((o) => o.status === "QUEUED" || o.status === "PACKING");
     const ready = orders.filter((o) => o.status === "READY");
     renderColumn(preparingEl, preparing, "No vehicles currently packing.");

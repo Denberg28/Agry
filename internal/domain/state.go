@@ -10,18 +10,63 @@ import (
 // Domain — Sentinel errors
 // Mapped to deterministic HTTP status codes in internal/api.
 var (
-	ErrNotFound          = errors.New("record not found")
-	ErrConflict          = errors.New("version conflict: record was modified by another station")
-	ErrInvalidInput      = errors.New("invalid input")
-	ErrInvalidTransition = errors.New("invalid order state transition")
-	ErrUnpaidOrder       = errors.New("order must be paid before completion")
-	ErrInsufficientPay   = errors.New("amount tendered is less than order total")
-	ErrDuplicateSKU      = errors.New("product SKU already exists")
-	ErrPreordersDisabled = errors.New("customer preorders are currently disabled")
-	ErrOutOfStock        = errors.New("item is currently out of stock")
-	ErrForbiddenToken    = errors.New("invalid or missing order tracker token")
-	ErrUnauthorized      = errors.New("admin authentication required")
+	ErrNotFound               = errors.New("record not found")
+	ErrConflict               = errors.New("version conflict: record was modified by another station")
+	ErrInvalidInput           = errors.New("invalid input")
+	ErrInvalidTransition      = errors.New("invalid order state transition")
+	ErrUnpaidOrder            = errors.New("order must be paid before completion")
+	ErrInsufficientPay        = errors.New("amount tendered is less than order total")
+	ErrDuplicateSKU           = errors.New("product SKU already exists")
+	ErrPreordersDisabled      = errors.New("customer preorders are currently disabled")
+	ErrOutOfStock             = errors.New("item is currently out of stock")
+	ErrForbiddenToken         = errors.New("invalid or missing order tracker token")
+	ErrUnauthorized           = errors.New("authentication required")
+	ErrForbidden              = errors.New("insufficient role permissions")
+	ErrPasswordChangeRequired = errors.New("initial password must be changed before continuing")
+	ErrAccountLocked          = errors.New("account temporarily locked due to too many failed logins")
+	ErrDuplicateUsername      = errors.New("username already exists")
 )
+
+// Security — Role and strong password validation
+// Shared baseline across Go/SQLite and Cloudflare Worker/D1.
+func ValidateUserRole(raw UserRole) (UserRole, error) {
+	r := UserRole(strings.ToUpper(strings.TrimSpace(string(raw))))
+	switch r {
+	case RoleAdmin, RoleManager, RoleCashier, RolePacking:
+		return r, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported role %q (use ADMIN, MANAGER, CASHIER, or PACKING)", ErrInvalidInput, raw)
+	}
+}
+
+func ValidateStrongPassword(username, password string) error {
+	if len(password) < 8 || len(password) > 128 {
+		return fmt.Errorf("%w: password must be 8..128 characters", ErrInvalidInput)
+	}
+	if strings.TrimSpace(password) == "" {
+		return fmt.Errorf("%w: password cannot be blank", ErrInvalidInput)
+	}
+	lower := strings.ToLower(strings.TrimSpace(password))
+	switch lower {
+	case "admin", "admin123", "admin1234", "password", "password1", "password123", "12345678", "123456789", "qwerty123", "welcome1", "agry1234":
+		return fmt.Errorf("%w: password is too common; choose a stronger password", ErrInvalidInput)
+	}
+	if u := strings.ToLower(strings.TrimSpace(username)); u != "" && lower == u {
+		return fmt.Errorf("%w: password cannot match username", ErrInvalidInput)
+	}
+	var hasLetter, hasDigit bool
+	for _, r := range password {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			hasLetter = true
+		} else if r >= '0' && r <= '9' {
+			hasDigit = true
+		}
+	}
+	if !hasLetter || !hasDigit {
+		return fmt.Errorf("%w: password must include at least one letter and one number", ErrInvalidInput)
+	}
+	return nil
+}
 
 // POS — Input bounds
 // Guardrails preventing oversized tickets, abusive payloads, or integer overflow.

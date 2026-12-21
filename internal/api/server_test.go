@@ -165,7 +165,7 @@ func TestEndToEndDriveThruAPIAndInterop(t *testing.T) {
 	}
 	unauthImp.Body.Close()
 
-	adminToken := loginAdminForTest(t, ts.URL, "", "admin", "admin")
+	adminToken := loginAndRotateAdminForTest(t, ts.URL, "", "Harvest2026!")
 	impReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/interop/catalog.csv", strings.NewReader(csvData))
 	impReq.Header.Set("Content-Type", "text/csv")
 	impReq.Header.Set("X-Agry-Admin-Token", adminToken)
@@ -175,7 +175,7 @@ func TestEndToEndDriveThruAPIAndInterop(t *testing.T) {
 	}
 	impResp.Body.Close()
 
-	// 7. Orders CSV export & hot SQLite backup download.
+	// 7. Orders CSV export & ADMIN-authenticated hot SQLite backup download.
 	ordCSV, err := http.Get(ts.URL + "/api/v1/interop/orders.csv")
 	if err != nil || ordCSV.StatusCode != http.StatusOK {
 		t.Fatalf("orders csv failed: %v", err)
@@ -187,9 +187,18 @@ func TestEndToEndDriveThruAPIAndInterop(t *testing.T) {
 		t.Fatalf("orders CSV missing queue number A-001")
 	}
 
-	bkResp, err := http.Get(ts.URL + "/api/v1/interop/backup.db")
+	// Unauthenticated backup download is rejected with 401.
+	unauthBk, err := http.Get(ts.URL + "/api/v1/interop/backup.db")
+	if err != nil || unauthBk.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated backup.db, got %v err=%v", unauthBk, err)
+	}
+	unauthBk.Body.Close()
+
+	bkReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/interop/backup.db", nil)
+	bkReq.Header.Set("X-Agry-Admin-Token", adminToken)
+	bkResp, err := http.DefaultClient.Do(bkReq)
 	if err != nil || bkResp.StatusCode != http.StatusOK {
-		t.Fatalf("backup download failed: %v", err)
+		t.Fatalf("backup download failed: status=%v err=%v", bkResp, err)
 	}
 	var bkBuf bytes.Buffer
 	_, _ = bkBuf.ReadFrom(bkResp.Body)
@@ -202,12 +211,25 @@ func TestEndToEndDriveThruAPIAndInterop(t *testing.T) {
 func TestLANPinProtection(t *testing.T) {
 	ts, _ := newTestAPIServer(t, "4321")
 
-	// Read endpoints remain accessible for displays.
+	// Public catalog and zero-PII customer display queue remain accessible without PIN.
 	resp, err := http.Get(ts.URL + "/api/v1/products")
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET products should work without PIN: %v", err)
 	}
 	resp.Body.Close()
+
+	dispResp, err := http.Get(ts.URL + "/api/v1/display/queue")
+	if err != nil || dispResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET display/queue should work without PIN: %v", err)
+	}
+	dispResp.Body.Close()
+
+	// Sensitive operational GET endpoints (orders, reports) require LAN PIN when configured.
+	ordGet, err := http.Get(ts.URL + "/api/v1/orders")
+	if err != nil || ordGet.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on GET /api/v1/orders without LAN PIN, got %v err=%v", ordGet, err)
+	}
+	ordGet.Body.Close()
 
 	// Mutating request without PIN is rejected with 401.
 	body := `{"sku":"TST-PIN","name":"Test Ginger","category":"Root Crops","unit":"kg","price_cents":12000,"weighted":true,"stock_milli":10000,"low_stock_milli":2000,"active":true}`
@@ -217,23 +239,33 @@ func TestLANPinProtection(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	// Raw SQLite backup download also requires LAN PIN when configured.
+	// Raw SQLite backup download requires both LAN PIN AND rotated ADMIN session.
 	resp, err = http.Get(ts.URL + "/api/v1/interop/backup.db")
 	if err != nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 on backup.db without LAN PIN, got %d err=%v", resp.StatusCode, err)
 	}
 	resp.Body.Close()
 
-	reqBk, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/interop/backup.db", nil)
-	reqBk.Header.Set("X-Agry-Pin", "4321")
-	resp, err = http.DefaultClient.Do(reqBk)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 on backup.db with valid LAN PIN, got %d err=%v", resp.StatusCode, err)
+	reqBkPinOnly, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/interop/backup.db", nil)
+	reqBkPinOnly.Header.Set("X-Agry-Pin", "4321")
+	resp, err = http.DefaultClient.Do(reqBkPinOnly)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on backup.db with LAN PIN only (no ADMIN session), got %d err=%v", resp.StatusCode, err)
 	}
 	resp.Body.Close()
 
-	// Mutating product write with matching X-Agry-Pin AND admin token succeeds.
-	adminToken := loginAdminForTest(t, ts.URL, "4321", "admin", "admin")
+	// Mutating product write & backup download with matching X-Agry-Pin AND rotated ADMIN token succeed.
+	adminToken := loginAndRotateAdminForTest(t, ts.URL, "4321", "Harvest2026!")
+
+	reqBk, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/interop/backup.db", nil)
+	reqBk.Header.Set("X-Agry-Pin", "4321")
+	reqBk.Header.Set("X-Agry-Admin-Token", adminToken)
+	resp, err = http.DefaultClient.Do(reqBk)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on backup.db with valid LAN PIN + ADMIN token, got %d err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/products", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Agry-Pin", "4321")

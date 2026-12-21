@@ -20,7 +20,7 @@
       <div class="titlebar-tools">
         <a class="tb-btn" href="/preorder" target="_blank" rel="noopener" title="Open Android Customer Preorder Storefront">Android Preorder</a>
         <a class="tb-btn" href="/customer" target="_blank" rel="noopener" title="Open Customer Queue Display">Customer Display</a>
-        <button id="btn-admin-auth" class="tb-btn" type="button" title="Admin sign-in for product catalog edits">Admin</button>
+        <button id="btn-admin-auth" class="tb-btn" type="button" title="Staff sign-in (Admin, Manager, Cashier, Packing)">Sign In</button>
         <button id="btn-lan-pin" class="tb-btn hidden" type="button">LAN PIN</button>
         <button id="btn-theme-toggle" class="tb-btn" type="button" title="Toggle Light / Night theme">Night</button>
       </div>
@@ -303,8 +303,10 @@
 
           <div class="card">
             <div class="section-header">
-              <h2>Store Settings &amp; Local Offline Backup</h2>
+              <h2>Store Settings, Staff &amp; Offline Backup</h2>
               <div class="pill-row">
+                <button id="btn-manage-staff" class="btn btn-sm hidden" type="button">Manage Staff</button>
+                <button id="btn-security-audit" class="btn btn-sm hidden" type="button">Security Audit</button>
                 <button id="btn-verify-db" class="btn btn-sm" type="button">Verify DB Integrity</button>
                 <button id="btn-download-backup" class="btn btn-sm btn-info" type="button">Download SQLite Backup (.db)</button>
               </div>

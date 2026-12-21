@@ -105,3 +105,15 @@ Agry is a fast-food-style drive-thru ordering and Point-of-Sale (POS) platform t
 | AC-6 | Catalog CSV round-trip export/import, Orders CSV export, plain-text receipt, and hot `VACUUM INTO` `.db` backup all produce valid parseable artifacts. | `server_test.go` + interop unit tests |
 | AC-7 | Real-time SSE broadcasts reach connected Packing/Window/Customer stations within <500 ms locally and do not block writes when a client stalls. | `events` + `server_test.go` + browser E2E |
 | AC-8 | Zero external network requests from the Web UI (100% offline-capable). | Static inspection + browser verification |
+
+## 7. Commercial Hardening & Architecture Evolution (`v0.4.0-rc.1` — Phase 1)
+
+- **Local-First Authority + Optional Cloud Extension**: The pure-Go Windows executable (`agry.exe`, `CGO_ENABLED=0`, embedded SQLite `WAL` + `synchronous=FULL`) remains the dependable local POS for daily offline drive-thru sales. The Cloudflare Workers + D1 TypeScript adapter (`worker/src/*`, `migrations/0001_init.sql`, `migrations/0002_rbac_security.sql`) is maintained as an optional cloud extension sharing the same `/api/v1/*` contract, exact integer pricing, and Philippine Standard Time (`UTC+8`) business-date reporting.
+- **Individual Staff Accounts & RBAC (Schema v4 / D1 `0002_rbac_security.sql`)**:
+  - Roles: `ADMIN`, `MANAGER`, `CASHIER`, `PACKING`.
+  - Seeded default `admin` and newly created/reset staff accounts require mandatory password rotation (`must_change_password = 1` -> `403` `code: "password_change_required"`) under a shared strong-password policy (`8..128` chars, >=1 letter + >=1 number, common-password blocklist).
+  - DB-backed brute-force lockout (`5` failed attempts -> `5m` lockout -> `429`), live `active` and `password_version` session validation, and immutable `system_audit_events` (`GET /api/v1/audit/system`).
+  - Public zero-PII `GET /api/v1/display/queue` isolates `/customer` display monitors from customer contact details and financials.
+  - Remote transport hardening enforces `Strict-Transport-Security` on HTTPS and rejects cleartext remote HTTP on non-private hosts (`426 Upgrade Required`).
+- **Philippine BIR Non-Accreditation Notice**: Receipts and reports are operational documents only; Agry is not yet BIR-accredited and must undergo formal BIR POS/PTU review before issuing official tax invoices in the Philippines.
+

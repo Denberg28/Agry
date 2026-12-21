@@ -17,6 +17,8 @@ import (
 
 func TestMultipleAdminLoginsAndSessionIsolation(t *testing.T) {
 	ts, _ := newTestAPIServer(t, "")
+	// Rotate initial default admin password once before opening multi-station sessions.
+	_ = loginAndRotateAdminForTest(t, ts.URL, "", "InitStrong2026")
 
 	// 1. Concurrent admin logins from 3 separate stations succeed without race conditions.
 	const stations = 3
@@ -28,7 +30,7 @@ func TestMultipleAdminLoginsAndSessionIsolation(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/login", strings.NewReader(`{"username":"admin","password":"admin"}`))
+			req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/login", strings.NewReader(`{"username":"admin","password":"InitStrong2026"}`))
 			req.Header.Set("Content-Type", "application/json")
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
@@ -120,7 +122,7 @@ func TestMultipleAdminLoginsAndSessionIsolation(t *testing.T) {
 	}
 
 	// 4. Changing password on Station 0 immediately revokes Station 2 while keeping Station 0 active.
-	pwReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/password", strings.NewReader(`{"current_password":"admin","new_password":"farmsecure99"}`))
+	pwReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/password", strings.NewReader(`{"current_password":"InitStrong2026","new_password":"farmsecure99"}`))
 	pwReq.Header.Set("Content-Type", "application/json")
 	pwReq.Header.Set("X-Agry-Admin-Token", tokens[0])
 	pwResp, err := http.DefaultClient.Do(pwReq)
@@ -139,7 +141,7 @@ func TestMultipleAdminLoginsAndSessionIsolation(t *testing.T) {
 
 func TestMultiStationLiveSSESyncAndVerifyDB(t *testing.T) {
 	ts, _ := newTestAPIServer(t, "")
-	adminToken := loginAdminForTest(t, ts.URL, "", "admin", "admin")
+	adminToken := loginAndRotateAdminForTest(t, ts.URL, "", "Harvest2026!")
 
 	// Open 2 concurrent SSE station listeners.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -239,7 +241,7 @@ func TestMultiStationLiveSSESyncAndVerifyDB(t *testing.T) {
 	expectEvents("Station A", stationA)
 	expectEvents("Station B", stationB)
 
-	// Verify DB integrity endpoint returns full healthy schema v3 + auto-backup report.
+	// Verify DB integrity endpoint returns full healthy schema v4 + auto-backup report.
 	vReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/verify-db", nil)
 	vReq.Header.Set("X-Agry-Admin-Token", adminToken)
 	vResp, err := http.DefaultClient.Do(vReq)
@@ -249,7 +251,7 @@ func TestMultiStationLiveSSESyncAndVerifyDB(t *testing.T) {
 	var dbRep domain.DBIntegrityReport
 	_ = json.NewDecoder(vResp.Body).Decode(&dbRep)
 	vResp.Body.Close()
-	if !dbRep.OK || dbRep.IntegrityCheck != "ok" || dbRep.ForeignKeyIssues != 0 || dbRep.SchemaVersion != 3 {
+	if !dbRep.OK || dbRep.IntegrityCheck != "ok" || dbRep.ForeignKeyIssues != 0 || dbRep.SchemaVersion != 4 {
 		t.Fatalf("unexpected verify-db report: %+v", dbRep)
 	}
 }

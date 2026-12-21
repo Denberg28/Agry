@@ -49,12 +49,21 @@ func NewServer(cfg config.Config, st *store.Store, broker *events.Broker, uiFS f
 // ServeHTTP applies offline-safe security headers, cross-origin CSRF protection,
 // and optional LAN PIN enforcement on staff mutations and raw database backups.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// API — Security headers
+	// API — Security headers & HTTPS/HSTS remote guard
 	// Strict offline Content-Security-Policy guarantees no accidental external scripts/fonts.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'")
+
+	isHTTPS := r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+	if isHTTPS {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+	} else if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "http") &&
+		strings.HasPrefix(r.URL.Path, "/api/") && !isLocalOrPrivateHost(r.Host) {
+		writeError(w, http.StatusUpgradeRequired, "HTTPS required for remote POS API access")
+		return
+	}
 
 	// API — Cross-origin CSRF guard
 	// Blocks drive-by browser requests from external websites targeting localhost/LAN POS.
@@ -73,8 +82,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// API — Optional LAN PIN protection
-	// Protects all staff API mutations and raw SQLite backup downloads when AGRY_LAN_PIN is set.
-	// Public Android customer preorder submission is separately rate-limited and toggleable.
+	// Protects sensitive staff reads (orders/reports/exports), all staff mutations,
+	// and raw SQLite backups when AGRY_LAN_PIN is set. Public Android preorders and
+	// least-privilege customer display queue remain accessible without staff PIN.
 	if s.cfg.LANPin != "" && requiresLANPin(r) {
 		pin := strings.TrimSpace(r.Header.Get("X-Agry-Pin"))
 		if subtle.ConstantTimeCompare([]byte(pin), []byte(s.cfg.LANPin)) != 1 {
@@ -86,6 +96,29 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
 }
 
+func isLocalOrPrivateHost(hostport string) bool {
+	host := strings.TrimSpace(hostport)
+	if idx := strings.LastIndex(host, ":"); idx > 0 && !strings.Contains(host[idx:], "]") {
+		host = host[:idx]
+	}
+	host = strings.Trim(strings.ToLower(host), "[]")
+	if host == "" || host == "localhost" || host == "127.0.0.1" || host == "::1" {
+		return true
+	}
+	if strings.HasPrefix(host, "10.") || strings.HasPrefix(host, "192.168.") || strings.HasSuffix(host, ".local") {
+		return true
+	}
+	if strings.HasPrefix(host, "172.") {
+		parts := strings.Split(host, ".")
+		if len(parts) == 4 {
+			if n, err := strconv.Atoi(parts[1]); err == nil && n >= 16 && n <= 31 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func requiresLANPin(r *http.Request) bool {
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		return false
@@ -93,22 +126,48 @@ func requiresLANPin(r *http.Request) bool {
 	if r.URL.Path == "/api/v1/preorder/orders" && r.Method == http.MethodPost {
 		return false
 	}
-	return isMutatingMethod(r.Method) || r.URL.Path == "/api/v1/interop/backup.db"
+	if r.Method == http.MethodGet {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/v1/orders"),
+			strings.HasPrefix(r.URL.Path, "/api/v1/reports/"),
+			strings.HasPrefix(r.URL.Path, "/api/v1/audit/"),
+			strings.HasPrefix(r.URL.Path, "/api/v1/users"),
+			r.URL.Path == "/api/v1/interop/orders.csv",
+			r.URL.Path == "/api/v1/interop/backup.db":
+			return true
+		default:
+			return false
+		}
+	}
+	return isMutatingMethod(r.Method)
 }
 
 func (s *Server) registerRoutes() {
 	// API — Versioned /api/v1 staff & display endpoints
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/events", s.handleSSE)
+	s.mux.HandleFunc("GET /api/v1/display/queue", s.handleDisplayQueue)
 
 	s.mux.HandleFunc("GET /api/v1/settings", s.handleGetSettings)
 	s.mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
+
+	// Auth & RBAC endpoints (both /api/v1/auth/* and backward-compatible /api/v1/admin/* aliases)
+	s.mux.HandleFunc("GET /api/v1/auth/status", s.handleAdminStatus)
+	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleAdminLogin)
+	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleAdminLogout)
+	s.mux.HandleFunc("POST /api/v1/auth/password", s.handleAdminChangePassword)
 
 	s.mux.HandleFunc("GET /api/v1/admin/status", s.handleAdminStatus)
 	s.mux.HandleFunc("POST /api/v1/admin/login", s.handleAdminLogin)
 	s.mux.HandleFunc("POST /api/v1/admin/logout", s.handleAdminLogout)
 	s.mux.HandleFunc("POST /api/v1/admin/password", s.handleAdminChangePassword)
 	s.mux.HandleFunc("POST /api/v1/admin/verify-db", s.handleVerifyDB)
+
+	s.mux.HandleFunc("GET /api/v1/users", s.handleListUsers)
+	s.mux.HandleFunc("POST /api/v1/users", s.handleCreateUser)
+	s.mux.HandleFunc("PUT /api/v1/users/{id}", s.handleUpdateUser)
+	s.mux.HandleFunc("POST /api/v1/users/{id}/reset-password", s.handleResetUserPassword)
+	s.mux.HandleFunc("GET /api/v1/audit/system", s.handleListSystemAudit)
 
 	s.mux.HandleFunc("GET /api/v1/products", s.handleListProducts)
 	s.mux.HandleFunc("POST /api/v1/products", s.handleCreateProduct)
@@ -210,16 +269,25 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 
 func writeDomainError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, domain.ErrAccountLocked):
+		writeError(w, http.StatusTooManyRequests, err.Error())
+	case errors.Is(err, domain.ErrPasswordChangeRequired):
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error": err.Error(),
+			"code":  "password_change_required",
+		})
+	case errors.Is(err, domain.ErrForbidden),
+		errors.Is(err, domain.ErrForbiddenToken):
+		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, domain.ErrUnauthorized):
 		writeError(w, http.StatusUnauthorized, err.Error())
 	case errors.Is(err, domain.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, domain.ErrForbiddenToken):
-		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, domain.ErrPreordersDisabled):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, domain.ErrConflict),
 		errors.Is(err, domain.ErrDuplicateSKU),
+		errors.Is(err, domain.ErrDuplicateUsername),
 		errors.Is(err, domain.ErrOutOfStock):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrInvalidInput),

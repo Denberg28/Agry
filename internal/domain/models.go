@@ -296,6 +296,61 @@ type DBIntegrityReport struct {
 	Warnings         []string `json:"warnings,omitempty"`
 }
 
+// UserRole defines least-privilege station and management permissions.
+type UserRole string
+
+const (
+	RoleAdmin   UserRole = "ADMIN"
+	RoleManager UserRole = "MANAGER"
+	RoleCashier UserRole = "CASHIER"
+	RolePacking UserRole = "PACKING"
+)
+
+// User represents an individual Agry staff or administrator account (password hash never serialized).
+type User struct {
+	ID                 int64    `json:"id"`
+	Username           string   `json:"username"`
+	DisplayName        string   `json:"display_name"`
+	Role               UserRole `json:"role"`
+	Active             bool     `json:"active"`
+	MustChangePassword bool     `json:"must_change_password"`
+	PasswordVersion    int64    `json:"password_version"`
+	FailedLoginCount   int      `json:"failed_login_count"`
+	LockedUntil        string   `json:"locked_until,omitempty"`
+	LastLoginAt        string   `json:"last_login_at,omitempty"`
+	CreatedAt          string   `json:"created_at"`
+	UpdatedAt          string   `json:"updated_at"`
+}
+
+// CreateUserInput creates a new individual staff account (Admin-only).
+type CreateUserInput struct {
+	Username    string   `json:"username"`
+	DisplayName string   `json:"display_name"`
+	Role        UserRole `json:"role"`
+	Password    string   `json:"password"`
+}
+
+// UpdateUserInput updates an existing staff account's display name, role, or active flag.
+type UpdateUserInput struct {
+	DisplayName string   `json:"display_name"`
+	Role        UserRole `json:"role"`
+	Active      bool     `json:"active"`
+}
+
+// SystemAuditEvent records immutable security, administrative, and inventory/financial events.
+type SystemAuditEvent struct {
+	ID            int64  `json:"id"`
+	ActorUserID   int64  `json:"actor_user_id"`
+	ActorUsername string `json:"actor_username"`
+	ActorRole     string `json:"actor_role"`
+	Action        string `json:"action"`
+	TargetType    string `json:"target_type"`
+	TargetID      string `json:"target_id"`
+	Detail        string `json:"detail"`
+	IPAddr        string `json:"ip_addr"`
+	CreatedAt     string `json:"created_at"`
+}
+
 // DefaultSettings returns the authoritative initial settings for a new installation.
 func DefaultSettings() Settings {
 	return Settings{
