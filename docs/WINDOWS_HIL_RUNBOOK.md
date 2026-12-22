@@ -1,6 +1,6 @@
 # Agry — Windows Hardware-in-the-Loop (HIL) & Field Validation Runbook
 
-**Target Release:** `v0.9.0-rc.2` (Test Candidate — do not promote to stable GA until all physical booth HIL gates below are physically executed and signed off on real Windows hardware)  
+**Target Release:** `v1.0.0-rc.1` (Commercial Release Candidate — do not promote to stable GA until all physical booth HIL gates below are physically executed and signed off on real Windows hardware)  
 **Target Platform:** Clean Windows 10 / Windows 11 (x64) workstation/laptop with local offline SQLite (`agry.exe`, `CGO_ENABLED=0`)
 
 ---
@@ -25,7 +25,7 @@ Before running physical hardware tests, verify that every peripheral obeys Agry'
 Run the bundled PowerShell HIL smoke harness on the clean Windows 10/11 machine before connecting live customer traffic:
 
 ```powershell
-# Inside the extracted agry-v0.9.0-rc.2-windows-amd64 folder:
+# Inside the extracted agry-v1.0.0-rc.1-windows-amd64 folder:
 powershell -ExecutionPolicy Bypass -File .\windows-hil-smoke.ps1
 ```
 

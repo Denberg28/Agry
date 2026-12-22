@@ -1,6 +1,6 @@
 # Agry Authoritative API Contract & Synchronization Ownership
 
-**Contract Version:** `1.0.0` • **Schema Version:** `7` • **Baseline:** `v0.9.0-rc.2`
+**Contract Version:** `1.0.0` • **Schema Version:** `7` • **Baseline:** `v1.0.0-rc.1`
 
 This document defines the single authoritative REST API contract, domain validation parity rules, explicit data ownership model, disconnected-station retry/conflict behavior, local hardware peripheral endpoints, and backup/restoration procedures shared across **Agry Local Windows POS (Go + SQLite)** and **Agry Optional Cloud Extension (Cloudflare Workers + D1)**.
 

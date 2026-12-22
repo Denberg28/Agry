@@ -1,6 +1,6 @@
-# Agry Architecture & MVP Specification
+# Agry Architecture & Commercial Specification
 
-Version: `0.1.0` | Target Platform: Windows 10/11 (x64 PC / Laptop) | Mode: Local Offline + Optional LAN Multi-Station
+Version: `1.0.0-rc.1` | Target Platform: Windows 10/11 (x64 PC / Laptop) + Optional Cloudflare Extension | Mode: Local Offline + Optional LAN Multi-Station
 
 ## 1. Problem Statement & MVP Scope
 
@@ -122,5 +122,26 @@ Agry is a fast-food-style drive-thru ordering and Point-of-Sale (POS) platform t
 - **Adapter Interface (`internal/payments/provider.go`)**: Every gateway (`cash`, `sandbox`, `paymongo`, `maya`, `xendit`) implements `Provider` (`CreateSession`, `VerifyPayment`, `VerifyAndParseWebhook`, `RefundPayment`, `Capabilities`), keeping POS order/UI logic decoupled from merchant processor specifics.
 - **Order vs. Payment Separation (Schema v5 / D1 `0003_payments.sql`)**: `payment_transactions`, `payment_refunds`, and `payment_webhook_events` track independent payment states (`PENDING`, `AWAITING_PAYMENT`, `PAID`, `FAILED`, `EXPIRED`, `CANCELLED`, `PARTIALLY_REFUNDED`, `REFUNDED`) without coupling to `QUEUED -> PACKING -> READY -> COMPLETED`. Raw card PANs, CVVs, and authentication secrets are never accepted or persisted.
 - **Zero-Trust Settlement & Offline Cash Continuity**: Online methods settle only via server-side verification (`POST /api/v1/payments/{id}/verify`) or cryptographically verified, idempotently deduplicated webhooks (`POST /api/v1/webhooks/payments/{provider}`). When offline or when `AGRY_OFFLINE_MODE=true`, online gateways are cleanly disabled (`503`) while offline Cash remains 100% operational.
+
+## 9. Drive-Through Operations & Cashier Shifts (`v0.6.0-rc.1` — Phase 3)
+
+- **Multi-Lane Queue & Pickup Verification (Schema v6 / D1 `0004_operations.sql`)**: Configurable drive-thru lanes (`settings.lanes`), lane-filtered Packing/Pickup/Customer Display queues (`/api/v1/display/queue?lane=...`), packer assignment (`POST /api/v1/orders/{id}/assign`), actual-weight verification tracking (`ordered_qty_milli`, `weight_verified`), mandatory-reason ticket recall (`POST /api/v1/orders/{id}/recall`), customer pickup verification (`CLAIM_CODE` / `VEHICLE_TAG` / `ORDER_NO`), and `ABANDONED` / `NO_SHOW` exception handling with explicit `restore_stock` control.
+- **Cashier Shift & Cash Drawer Reconciliation**: `cashier_shifts` and `cash_drawer_movements` track opening floats, `PAID_IN` / `PAID_OUT` / `CASH_DROP` movements, exact integer centavo expected drawer balance, counted cash over/short variance, and formula-safe Shifts CSV export (`/api/v1/interop/shifts.csv`).
+
+## 10. Agricultural Inventory & Philippine-Time Business Reporting (`v0.7.0-rc.1` — Phase 4)
+
+- **Suppliers, Purchase Orders, Moving-Avg Cost & FEFO Lots (Schema v7 / D1 `0005_inventory_reporting.sql`)**: `suppliers`, `purchase_orders`, `purchase_order_items`, `inventory_lots`, and `inventory_adjustments` support bulk pack-to-base receiving (e.g., sacks → kg), exact integer weighted moving-average `cost_cents`, First-Expired-First-Out (FEFO) harvest lot tracking, mandatory-reason spoilage/wastage disposal, and atomic multi-SKU physical stocktakes.
+- **Immutable COGS & PHT Reporting**: `order_items.unit_cost_cents` snapshots product cost at order creation so historical gross profit and margin bps remain immutable. Business reporting (`/api/v1/reports/business`) evaluates consistently in Philippine Standard Time (`Asia/Manila`, `UTC+8`) with `branch_code` and 4 Excel/LibreOffice formula-safe CSV exports.
+
+## 11. Authoritative API Contract, Single-Owner Sync & Verified Recovery (`v0.8.0-rc.1` — Phase 5)
+
+- **Explicit Single-Owner Persistence (`docs/API_CONTRACT.md`)**: Local Windows `agry.exe` (`sync_ownership: "local-sqlite-primary"`) is authoritative for booth sales with zero cloud dependency; Cloudflare Workers + D1 (`sync_ownership: "cloudflare-d1-standalone"`) is an optional standalone cloud extension. Dual-runtime parity (`tests/contract/vectors.json` + live `scripts/contract-parity.mjs`) verifies byte-for-byte financial parity across Go/SQLite and Worker/D1 in CI.
+- **Disconnected Station Hardening & Offline Restore**: Browser offline order queues deduplicate via `client_request_id`, use bounded exponential backoff (`2s..32s`, max 5 attempts), and move non-retriable failures into persistent **Sync Conflict Quarantine**. Verified offline restoration (`agry.exe --restore <backup.db> --db <target.db>`) pre-checks `PRAGMA quick_check`, foreign keys, and schema version while preserving a `.pre-restore-*.bak` safety copy.
+
+## 12. Pure-Go Hardware Peripherals & Windows HIL Kit (`v0.9.0-rc.2` / `v1.0.0-rc.1` — Phases 6–7)
+
+- **Zero-CGO Peripherals (`internal/hardware/`)**: Native Windows RAW ESC/POS thermal printing (`winspool.drv`), LAN TCP `:9100`, and file spooler; audited RJ11 cash drawer pulse; and RS-232/USB-serial weighing scale reader (`kernel32.dll` `\\.\COMx`), Ethernet TCP, file, USB keyboard-wedge, and QA simulator with explicit stability (`ST`/`US`/`OL`) and freshness watchdog (`scale_max_age_ms`) enforcement.
+- **Field Validation & Commercial Readiness**: Every Windows release ZIP bundles `windows-hil-smoke.ps1`, `WINDOWS_HIL_RUNBOOK.md`, and `RELEASE_READINESS.md` (security assessment, payment spec, DB migration/rollback plan, Philippine BIR accreditation review, and Gate A–F scorecard).
+
 
 

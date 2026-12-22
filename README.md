@@ -6,33 +6,34 @@ Designed for budget Windows 10/11 PCs and laptops: **single standalone executabl
 
 ---
 
-## Key Capabilities (MVP v0.1.0)
+## Key Capabilities (`v1.0.0-rc.1`)
 
 - **Fast-Food-Style Drive-Thru Flow**:
-  - **Order POS (`/`)**: Category filters, keyboard-wedge barcode/scale scan (`VEG-TOM` or `VEG-TOM*2.5` + Enter), fractional kg/weight entry, lane & vehicle tagging, flat/% discounts, `Send to Packing (F9)` or `Pay & Send (F10)`.
-  - **Packing & Weighing Bay Queue (KDS)**: Real-time `QUEUED -> PACKING -> READY` columns, live color-coded SLA timers, and **actual scale-weight adjustment** that recalculates exact integer totals and stock deltas automatically.
-  - **Pickup & Cashier Window**: One-click payment collection with exact change calculation (Cash, E-Wallet, Card, Voucher), handoff completion, auditable void/cancel with automatic stock restoration, and 80mm/58mm receipt printing/download.
-  - **Customer Queue Display (`/customer`)**: High-visibility "Now Preparing" / "Ready at Pickup Window" screen for a second monitor or spare laptop.
+  - **Order POS (`/`)**: Compact row-based produce ledger, category filters, keyboard-wedge barcode/scale scan (`VEG-TOM` or `VEG-TOM*2.5` + Enter), fractional kg/weight entry, lane & vehicle tagging, flat/% discounts, `Send to Packing (F9)` or `Pay & Send (F10)`.
+  - **Packing & Weighing Bay Queue (KDS)**: Real-time `QUEUED -> PACKING -> READY` columns, lane filtering, packer assignment, live SLA timers, and **actual scale-weight verification** (manual or live COM/TCP/simulator scale capture with stability & freshness watchdog) that recalculates exact integer totals and stock deltas automatically.
+  - **Pickup & Cashier Window**: Pickup verification (`Claim Code` / `Vehicle Tag` / `Order #`), cashier shift & cash drawer reconciliation (`F8`), multi-tender & provider-independent online payments (Cash, Dynamic QR Ph, GCash, Card), auditable void/recall/abandonment with stock restoration, and 80mm/58mm Browser or direct ESC/POS thermal receipt printing.
+  - **Customer Queue Display (`/customer`)**: High-contrast, lane-filterable, zero-PII "Now Preparing" / "Ready at Pickup Window" screen for a second monitor or booth TV.
 - **Reliability & Offline Data Integrity**:
   - Integer minor-unit currency (`cents`) and milli-unit weight (`1000 = 1.000 kg`) math—zero floating-point rounding drift.
-  - SQLite `WAL` + `synchronous=FULL` + `foreign_keys=ON` + transactional `audit_events`.
-  - Idempotent order creation (`client_request_id`) and optimistic concurrency (`version` -> `409 Conflict` on stale multi-station edits).
-  - Hot online SQLite backup (`VACUUM INTO`) downloadable directly from **Catalog & Tools**.
+  - SQLite `WAL` + `synchronous=FULL` + `foreign_keys=ON` + transactional `audit_events` & `system_audit_events`.
+  - Idempotent order/payment/stock creation (`client_request_id`) and optimistic concurrency (`version` -> `409 Conflict` on stale multi-station edits).
+  - Rotating 7-day daily backups, automatic pre-migration snapshots (`.pre-vX-to-vY.bak`), hot online `VACUUM INTO` backups, and verified offline `--restore` CLI.
 - **Inter-System Operation**:
-  - Versioned `/api/v1/*` JSON REST API + live Server-Sent Events (`/api/v1/events`).
-  - RFC 4180 CSV Catalog export/import (Excel / LibreOffice compatible) and daily Orders CSV export.
-  - Plain-text 80mm/58mm ESC/POS-friendly receipt export (`/api/v1/orders/{id}/receipt?format=text`).
-  - Optional LAN multi-station bind (`--listen 0.0.0.0:8787`) with optional write PIN (`AGRY_LAN_PIN`).
+  - Authoritative `/api/v1/*` JSON REST API (`contract_version: "1.0.0"`) + live Server-Sent Events (`/api/v1/events`).
+  - Formula-injection-safe RFC 4180 CSV exports (Catalog, Orders, Payments, Shifts, Inventory Valuation, Wastage, Profitability, Purchases).
+  - Direct ESC/POS printing (`winspool.drv`, TCP `:9100`, file) plus `?format=text` and `?format=escpos` receipt endpoints.
+  - Optional LAN multi-station bind (`--listen 0.0.0.0:8787`) with individual RBAC staff accounts + optional write PIN (`AGRY_LAN_PIN`).
 
 ---
 
 ## Windows Installation & Quickstart
 
 ### Single-Station (Offline Local PC / Laptop)
-1. Download and extract `agry-v0.1.0-windows-amd64.zip` to a folder such as `C:\Agry\`.
-2. Double-click **`launch-agry.bat`** (or `agry.exe`).
-3. Agry starts locally on `http://127.0.0.1:8787` and opens a dedicated Microsoft Edge app window automatically.
-4. Data is stored locally in `%LOCALAPPDATA%\Agry\agry.db` (or pass `--data-dir C:\Agry\data` for portable folder storage).
+1. Download `agry-v1.0.0-rc.1-windows-amd64.zip` and `SHA256SUMS.txt` from Releases, verify SHA256, and extract to a folder such as `C:\Agry\`.
+2. *(Optional pre-flight)* Run `powershell -ExecutionPolicy Bypass -File .\windows-hil-smoke.ps1` to verify startup, hardware APIs, and offline restore.
+3. Double-click **`launch-agry.bat`** (or `agry.exe`).
+4. Agry starts locally on `http://127.0.0.1:8787` and opens a dedicated Microsoft Edge app window automatically. Sign in as `admin` / `admin` and complete the mandatory first-run password rotation.
+5. Data is stored locally in `%LOCALAPPDATA%\Agry\agry.db` (or pass `--data-dir C:\Agry\data` for portable folder storage).
 
 ### Multi-Station Drive-Thru & Android Customer Preorder (Local Wi-Fi / LAN)
 1. On the main Windows PC, run **`launch-agry-lan.bat`** (or `agry.exe --listen 0.0.0.0:8787 --lan-pin 1234`).
@@ -94,6 +95,7 @@ Copy `agry.config.example.json` to `agry.config.json` beside `agry.exe`, or pass
 | `--no-browser` | `AGRY_NO_BROWSER` | `false` | Start headless without launching app window |
 | `--config` | `AGRY_CONFIG` | `agry.config.json` | Optional JSON config file |
 | `--dev-ui` | — | *(embedded)* | Serve `web/static` live from disk during development |
+| `--restore` | — | *(empty)* | Verify (`quick_check`, FK, schema) and restore a SQLite backup file into `--db`, then exit |
 | `--version` | — | — | Print version and commit hash |
 
 ---
@@ -104,6 +106,7 @@ Requires Go 1.26+ (per `go.mod`). Zero CGo or Node.js required for the Windows P
 
 ```bash
 go vet ./...
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...
 go test -race -count=1 ./...
 ./scripts/build-windows.sh
 ```
@@ -126,7 +129,7 @@ Agry integrates payments through a **provider-independent adapter layer** (`inte
 
 ## Optional Cloud Extension: Cloudflare Workers + D1
 
-Agry's **Go + SQLite Windows executable (`agry.exe`)** is the dependable offline-first local POS for daily sales. As an optional cloud extension (not required for offline counter sales), Agry also ships a **Cloudflare Workers (with Static Assets) + Cloudflare D1** TypeScript backend (`worker/src/*`, `migrations/0001_init.sql`..`0003_payments.sql`) sharing the exact same `web/static/` frontend.
+Agry's **Go + SQLite Windows executable (`agry.exe`)** is the dependable offline-first local POS for daily sales. As an optional cloud extension (not required for offline counter sales), Agry also ships a **Cloudflare Workers (with Static Assets) + Cloudflare D1** TypeScript backend (`worker/src/*`, `migrations/0001_init.sql`..`0005_inventory_reporting.sql`) sharing the exact same `web/static/` frontend and verified byte-for-byte via `npm run test:contract`.
 
 1. **Create D1 database:**
    ```bash
@@ -154,23 +157,26 @@ Agry's **Go + SQLite Windows executable (`agry.exe`)** is the dependable offline
 
 ## Upgrade & Rollback Procedure
 
-1. **Before upgrading**: Sign in as `ADMIN` and click **Download SQLite Backup (.db)** under **Catalog & Tools** (or stop Agry and copy `%LOCALAPPDATA%\Agry\agry.db`). Retain the previous `agry.exe` binary.
-2. **Upgrade**: Stop Agry (`Ctrl+C` or close terminal window), replace `agry.exe` with the new version, and launch. Schema migrations (including automatic pre-migration safety backup) run automatically on startup.
-3. **Rollback**: Stop the new `agry.exe`, restore the backed-up `agry.db` (if a release introduced a higher schema version), and restore the previous `agry.exe` binary.
+1. **Before upgrading**: Sign in as `ADMIN` and click **Sync Queue & Backups → Create Snapshot Now** or **Download SQLite Backup (.db)** under **Catalog & Tools**. Retain the previous `agry.exe` binary.
+2. **Upgrade**: Stop Agry (`Ctrl+C` or close terminal window), replace `agry.exe` with the new version, and launch. Schema migrations (v1→v7) run atomically on startup and automatically save a `<db>.pre-vX-to-vY.bak` safety snapshot first.
+3. **Verified Rollback / Restore**: Stop `agry.exe`, run `agry.exe --db <agry.db> --restore <backup.db>` (pre-validates integrity and saves a `.pre-restore-*.bak` copy), and restore the previous `agry.exe` binary if rolling back across versions.
 
 ---
 
 ## Compliance & Release Status Notice
 
-- **Test Candidate (`v0.5.0-rc.1`)**: Automated Go (`-race`), payment adapter & webhook tests, TypeScript/Vitest, and D1 migration gates pass, and Windows x64 binaries are built in CI. Physical Windows 10/11 hardware-in-the-loop (HIL) validation (thermal printer, USB scale/scanner, multi-laptop Wi-Fi soak, and live merchant gateway credentials) remains required before promoting to a stable release.
-- **Philippine BIR Notice**: Agry generates internal operational receipts and Philippine Standard Time (`UTC+8`) sales reports for drive-thru operations. It is **not** a BIR-accredited POS or Official Receipt / Sales Invoice system; merchants subject to Philippine BIR invoicing and POS accreditation rules must complete formal BIR Permit-to-Use (PTU) / accreditation review before issuing official tax invoices.
+- **Commercial Release Candidate (`v1.0.0-rc.1`, Prerelease)**: Automated Go (`-race`), legacy v1→v7 upgrade & rollback regression, native Windows x64 `windows-hil-smoke.ps1` CI execution, TypeScript/Vitest, D1 migrations (`0001`–`0005`), and live dual-runtime Go/SQLite ↔ Worker/D1 contract parity (`npm run test:contract`) all pass. Physical Windows 10/11 booth Hardware-in-the-Loop (HIL) validation (`HIL-01`..`HIL-09` in `docs/WINDOWS_HIL_RUNBOOK.md`) and live merchant PayMongo/Maya/Xendit settlement validation remain required before promoting to `v1.0.0` stable GA.
+- **Philippine BIR Notice**: Agry generates internal operational receipts and Philippine Standard Time (`UTC+8`) sales reports for drive-thru operations. It is **not** a BIR-accredited POS or Official Receipt / Sales Invoice system; see [Commercial Release Readiness & BIR Compliance Review](docs/RELEASE_READINESS.md) before commercial tax-invoicing use in the Philippines.
 
 ---
 
 ## Documentation Index
 
-- [Architecture & MVP Spec](docs/ARCHITECTURE.md)
+- [Commercial Release Readiness, Security & BIR Compliance Package](docs/RELEASE_READINESS.md)
+- [Architecture & Specification](docs/ARCHITECTURE.md)
+- [Authoritative API Contract & Sync Ownership](docs/API_CONTRACT.md)
+- [Windows Hardware-in-the-Loop (HIL) Runbook](docs/WINDOWS_HIL_RUNBOOK.md)
 - [Manual Code Edit Guide](docs/CODE_EDIT_GUIDE.md)
-- [QA Gates, Testing & Windows HIL Procedure](docs/TESTING.md)
+- [QA Gates, Testing & Evidence Log](docs/TESTING.md)
 - [Known Issues & Limitations](docs/KNOWN_ISSUES.md)
 - [Changelog](CHANGELOG.md)

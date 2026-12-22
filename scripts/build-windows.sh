@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-1.0.0-rc.1}"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
 STAGE_DIR="dist/agry-v${VERSION}-windows-amd64"
 ZIP_PATH="dist/agry-v${VERSION}-windows-amd64.zip"
@@ -17,8 +17,10 @@ cp scripts/launch-agry.bat "${STAGE_DIR}/"
 cp scripts/launch-agry-lan.bat "${STAGE_DIR}/"
 cp scripts/windows-hil-smoke.ps1 "${STAGE_DIR}/"
 cp docs/WINDOWS_HIL_RUNBOOK.md "${STAGE_DIR}/"
+cp docs/RELEASE_READINESS.md "${STAGE_DIR}/"
 cp agry.config.example.json "${STAGE_DIR}/"
 cp README.md "${STAGE_DIR}/"
+cp CHANGELOG.md "${STAGE_DIR}/"
 cp LICENSE "${STAGE_DIR}/"
 
 (

@@ -2,6 +2,20 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.1] — 2026-12-22 (Commercial Release Candidate — Phase 7: Production Release Preparation)
+
+### Added
+- **Commercial Release Readiness, Security & Compliance Dossier (`docs/RELEASE_READINESS.md`)**:
+  - Consolidated security assessment (RBAC, mandatory first-run password rotation, PBKDF2/lockout, CSRF/HSTS/CSP, zero-PII display, PCI/webhook posture), payment integration specification (`PayMongo`, `Maya`, `Xendit`, `Sandbox`, offline Cash), database migration & verified rollback plan (`v1`→`v7` & D1 `0001`–`0005`), Philippine BIR POS accreditation & RA 11976 compliance checklist, operator Windows install/upgrade/rollback guide, and final Gate A–F release scorecard.
+- **Legacy Schema Upgrade & Rollback Regression Suite (`internal/store/upgrade_regression_test.go`)**:
+  - Added `TestLegacyV1ToV7UpgradeAndRollbackCompatibility` proving an authentic `v0.1.0` (schema v1) booth SQLite database upgrades atomically to `v1.0.0-rc.1` (schema v7) with automatic `.pre-v1-to-v7.bak` safety snapshot, zero historical order/product loss, intact foreign keys, full v7 hardware/shift operation, and verified offline `--restore` rollback.
+- **Complete Commercial Windows Release Bundle (`scripts/build-windows.sh`, `.github/workflows/ci.yml`)**:
+  - Bundled `RELEASE_READINESS.md`, `CHANGELOG.md`, `WINDOWS_HIL_RUNBOOK.md`, and `windows-hil-smoke.ps1` alongside `agry.exe`, `launch-agry.bat`, `launch-agry-lan.bat`, `agry.config.example.json`, `README.md`, and `LICENSE` in `agry-v1.0.0-rc.1-windows-amd64.zip` with `SHA256SUMS.txt`.
+
+### Changed
+- Updated `README.md`, `docs/ARCHITECTURE.md` (added Sections 9–12 covering Phases 3–6), `docs/API_CONTRACT.md`, `docs/KNOWN_ISSUES.md`, `docs/WINDOWS_HIL_RUNBOOK.md`, and `docs/TESTING.md` to `v1.0.0-rc.1`.
+- Retained prerelease tag (`-rc.1`) honestly until physical Windows 10/11 booth HIL scenarios (`HIL-01`..`HIL-09`) and live merchant payment gateway settlement checks are physically executed on real hardware.
+
 ## [0.9.0-rc.2] — 2026-12-22 (Test Candidate — Phase 6: Windows HIL Smoke Fix)
 
 ### Fixed

@@ -74,7 +74,7 @@ jobs:
           $commit = (git rev-parse --short HEAD)
           New-Item -ItemType Directory -Force -Path dist/agry-windows-amd64 | Out-Null
           go build -trimpath -ldflags "-s -w -X main.buildVersion=$ver -X main.buildCommit=$commit" -o dist/agry-windows-amd64/agry.exe ./cmd/agry
-          Copy-Item scripts/launch-agry.bat, scripts/launch-agry-lan.bat, scripts/windows-hil-smoke.ps1, docs/WINDOWS_HIL_RUNBOOK.md, agry.config.example.json, README.md, LICENSE dist/agry-windows-amd64/
+          Copy-Item scripts/launch-agry.bat, scripts/launch-agry-lan.bat, scripts/windows-hil-smoke.ps1, docs/WINDOWS_HIL_RUNBOOK.md, docs/RELEASE_READINESS.md, agry.config.example.json, README.md, CHANGELOG.md, LICENSE dist/agry-windows-amd64/
 
       - name: Smoke test native Windows binary, hardware APIs, and --restore
         shell: pwsh
