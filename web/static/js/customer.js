@@ -60,7 +60,7 @@ function updateLaneQueryParam(lane) {
 function renderColumn(container, orders, emptyText) {
   container.replaceChildren();
   if (!orders.length) {
-    container.appendChild(el("div", { style: "color: var(--ui-ink-muted); font-size: 1.05rem;", text: emptyText }));
+    container.appendChild(el("div", { style: "grid-column: 1 / -1; color: var(--ui-ink-muted); font-size: 1.05rem;", text: emptyText }));
     return;
   }
   for (const ord of orders) {
@@ -77,9 +77,9 @@ function renderColumn(container, orders, emptyText) {
 async function refresh() {
   try {
     const data = await api.displayQueue(activeLane);
-    storeNameEl.textContent = (data && data.store_name) || "Agry Drive-Thru Market";
-    const subBase = (data && data.store_address) || "Drive-Thru Order Status";
-    storeSubEl.textContent = activeLane ? `${subBase} • Showing ${activeLane}` : subBase;
+    storeNameEl.textContent = (data && data.store_name) || "Agri Drive Thru";
+    const subBase = (data && data.store_address) || "Order Status";
+    storeSubEl.textContent = activeLane ? `${subBase} • ${activeLane}` : subBase;
 
     renderLaneBar((data && data.lane_summary) || []);
 

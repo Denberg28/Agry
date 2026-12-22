@@ -888,9 +888,9 @@ type BusinessReport struct {
 // DefaultSettings returns the authoritative initial settings for a new installation.
 func DefaultSettings() Settings {
 	return Settings{
-		StoreName:        "Agry Drive-Thru Market",
+		StoreName:        "Agri Drive Thru",
 		BranchCode:       "MAIN",
-		StoreAddress:     "Local Farm-to-Car Agri Hub",
+		StoreAddress:     "Drive-Thru Hub",
 		CurrencyCode:     "PHP",
 		CurrencySymbol:   "₱",
 		TaxRateBps:       0,

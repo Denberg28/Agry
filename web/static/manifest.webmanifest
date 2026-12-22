@@ -1,13 +1,13 @@
 {
-  "name": "Agry Drive-Thru Preorder",
-  "short_name": "Agry Preorder",
+  "name": "Agri Drive Thru",
+  "short_name": "Agri Drive",
   "description": "Preorder fresh agricultural produce for fast drive-thru pickup.",
   "start_url": "/preorder",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#f6fbf8",
-  "theme_color": "#062115",
+  "background_color": "#f4f6f5",
+  "theme_color": "#0b2219",
   "icons": [
     {
       "src": "/icons/icon-192.png",

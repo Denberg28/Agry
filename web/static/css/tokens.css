@@ -1,93 +1,98 @@
 /* ==========================================================================
-   Agry Design Tokens — Minimalist Dark Green & Light Green Palette
-   Inspired by AE Reviewer's clean monochrome architecture, tuned for drive-thru POS.
+   Agri Drive Thru — Commercial Design Tokens (Botanical Slate & Deep Forest)
+   Neutral alabaster canvas, crisp slate typography, and deep pine/emerald accents
+   engineered for commercial readability across daylight & night drive-thru shifts.
    ========================================================================== */
 
-/* UI — Theme colors (Daylight Dark Green & Light Green default)
-   Edit the --green-* ramp to retune the entire monochrome palette from one place.
-   Preserve >= 4.5:1 contrast for body text and primary buttons. */
+/* UI — Theme colors (Daylight Commercial Default)
+   Edit --green-* or --ui-* tokens here to retune the full application palette.
+   Preserve >= 4.5:1 WCAG AA contrast for body text and primary CTAs. */
 :root {
-  --green-950: #062115;
-  --green-900: #0b3321;
-  --green-800: #12472f;
-  --green-700: #1b6141;
-  --green-600: #257d54;
-  --green-400: #4fb080;
-  --green-300: #86d4ac;
-  --green-200: #c3ead6;
-  --green-100: #e7f7ee;
-  --green-50: #f4fbf7;
+  --green-950: #0b2219;
+  --green-900: #113225;
+  --green-800: #194836;
+  --green-700: #186243;
+  --green-600: #1f7a54;
+  --green-400: #34a372;
+  --green-300: #7cd4aa;
+  --green-200: #cbead9;
+  --green-100: #eaf6f0;
+  --green-50: #f4faf7;
 
   --white: #ffffff;
-  --ui-bg: #f6fbf8;
+  --ui-bg: #f4f6f5;
   --ui-surface: #ffffff;
-  --ui-surface-subtle: #eff8f2;
-  --ui-surface-hover: #e7f7ee;
-  --ui-border: #dcece3;
-  --ui-border-strong: #bcd8c8;
+  --ui-surface-subtle: #f8faf9;
+  --ui-surface-hover: #eef3f0;
+  --ui-surface-muted: #f1f5f3;
+  --ui-border: #dce3df;
+  --ui-border-strong: #c3cec8;
 
-  --ui-ink: #0b3321;
-  --ui-ink-secondary: #355847;
-  --ui-ink-muted: #5d7c6c;
+  --ui-ink: #111c17;
+  --ui-ink-secondary: #3d4f47;
+  --ui-ink-muted: #63756d;
   --ui-ink-inverse: #ffffff;
 
-  --ui-primary: var(--green-900);
+  --ui-primary: var(--green-600);
   --ui-primary-hover: var(--green-700);
   --ui-primary-soft: var(--green-100);
 
   --ui-accent: var(--green-600);
+  --ui-accent-primary: var(--green-600);
   --ui-accent-hover: var(--green-700);
   --ui-accent-soft: var(--green-100);
 
-  --ui-warn: #9a5b13;
-  --ui-warn-soft: #fef6e7;
+  --ui-warn: #b45309;
+  --ui-warn-soft: #fef3c7;
 
   --ui-danger: #b91c1c;
   --ui-danger-hover: #991b1b;
-  --ui-danger-soft: #fef2f2;
+  --ui-danger-soft: #fee2e2;
 
-  --ui-shadow-xs: 0 1px 2px rgba(6, 33, 21, 0.05);
-  --ui-shadow-sm: 0 2px 8px rgba(6, 33, 21, 0.06);
-  --ui-shadow-md: 0 10px 26px rgba(6, 33, 21, 0.12);
+  --ui-shadow-xs: 0 1px 2px rgba(17, 28, 23, 0.05);
+  --ui-shadow-sm: 0 2px 8px rgba(17, 28, 23, 0.07);
+  --ui-shadow-md: 0 12px 28px rgba(17, 28, 23, 0.14);
 }
 
-/* UI — Theme colors (Night Booth dark green mode)
-   Toggled via [data-theme="dark"] on <html> for evening drive-thru shifts. */
+/* UI — Theme colors (Night Booth Commercial Dark Mode)
+   Toggled via [data-theme="dark"] on <html> for low-glare evening drive-thru shifts. */
 :root[data-theme="dark"] {
-  --ui-bg: #07170f;
-  --ui-surface: #0d2419;
-  --ui-surface-subtle: #133123;
-  --ui-surface-hover: #193f2d;
-  --ui-border: #1f4734;
-  --ui-border-strong: #2d6249;
+  --ui-bg: #0a120f;
+  --ui-surface: #121d18;
+  --ui-surface-subtle: #182720;
+  --ui-surface-hover: #1f332a;
+  --ui-surface-muted: #16241d;
+  --ui-border: #253a30;
+  --ui-border-strong: #345244;
 
-  --ui-ink: #edf8f2;
-  --ui-ink-secondary: #b7d9c6;
-  --ui-ink-muted: #82ad96;
-  --ui-ink-inverse: #062115;
+  --ui-ink: #f1f5f3;
+  --ui-ink-secondary: #c1d1c9;
+  --ui-ink-muted: #8aa095;
+  --ui-ink-inverse: #062016;
 
-  --ui-primary: #6fd3a0;
-  --ui-primary-hover: #8be0b4;
-  --ui-primary-soft: rgba(111, 211, 160, 0.16);
+  --ui-primary: #34d399;
+  --ui-primary-hover: #5eead4;
+  --ui-primary-soft: rgba(52, 211, 153, 0.14);
 
-  --ui-accent: #4fb080;
-  --ui-accent-hover: #6fd3a0;
-  --ui-accent-soft: rgba(79, 176, 128, 0.16);
+  --ui-accent: #34d399;
+  --ui-accent-primary: #34d399;
+  --ui-accent-hover: #6ee7b7;
+  --ui-accent-soft: rgba(52, 211, 153, 0.14);
 
-  --ui-warn: #f2b450;
-  --ui-warn-soft: rgba(242, 180, 80, 0.16);
+  --ui-warn: #fbbf24;
+  --ui-warn-soft: rgba(251, 191, 36, 0.15);
 
   --ui-danger: #f87171;
   --ui-danger-hover: #fca5a5;
-  --ui-danger-soft: rgba(248, 113, 113, 0.16);
+  --ui-danger-soft: rgba(248, 113, 113, 0.15);
 
-  --ui-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --ui-shadow-sm: 0 3px 10px rgba(0, 0, 0, 0.42);
-  --ui-shadow-md: 0 12px 28px rgba(0, 0, 0, 0.55);
+  --ui-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --ui-shadow-sm: 0 3px 10px rgba(0, 0, 0, 0.48);
+  --ui-shadow-md: 0 14px 32px rgba(0, 0, 0, 0.6);
 }
 
 /* UI — Typography (size, weight, offline Windows font stack)
-   Matches AE Reviewer's compact 14px Windows Segoe UI base with tabular numerals. */
+   Crisp commercial 14px Segoe UI Variable base with tabular numerals for prices & weights. */
 :root {
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
@@ -95,9 +100,9 @@
   --text-xs: 0.75rem;    /* 12px */
   --text-sm: 0.84rem;    /* 13.5px */
   --text-base: 0.92rem;  /* 14.7px */
-  --text-lg: 1.08rem;    /* 17.3px */
-  --text-xl: 1.32rem;    /* 21px */
-  --text-2xl: 1.75rem;   /* 28px */
+  --text-lg: 1.06rem;    /* 17px */
+  --text-xl: 1.28rem;    /* 20.5px */
+  --text-2xl: 1.7rem;    /* 27px */
 
   --weight-regular: 400;
   --weight-medium: 500;
@@ -115,16 +120,16 @@
   --space-6: 24px;
 
   --radius-sm: 6px;
-  --radius-md: 10px;
+  --radius-md: 9px;
   --radius-lg: 12px;
   --radius-pill: 999px;
 }
 
 /* UI — Layout dimensions
-   Slim 40px dark-green titlebar and 216px navigation rail matching AE Reviewer. */
+   Slim 42px obsidian-forest titlebar and 204px navigation rail for crisp operational focus. */
 :root {
-  --titlebar-height: 40px;
-  --sidebar-width: 216px;
-  --ticket-rail-width: 376px;
-  --hit-min: 36px;
+  --titlebar-height: 42px;
+  --sidebar-width: 204px;
+  --ticket-rail-width: 372px;
+  --hit-min: 35px;
 }

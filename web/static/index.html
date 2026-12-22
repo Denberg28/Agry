@@ -3,70 +3,70 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="Agry offline Windows drive-thru agricultural Point-of-Sale and ordering platform." />
-  <title>Agry — Drive-Thru Agri POS</title>
+  <meta name="description" content="Agri Drive Thru — Offline Windows agricultural drive-thru POS and ordering platform." />
+  <title>Agri Drive Thru — POS</title>
   <link rel="stylesheet" href="/css/tokens.css" />
   <link rel="stylesheet" href="/css/app.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Minimalist Dark-Green Desktop Titlebar (AE Reviewer style) -->
+    <!-- Commercial Desktop Titlebar -->
     <header class="titlebar">
       <div class="titlebar-left">
-        <div class="titlebar-mark" aria-hidden="true">A</div>
-        <span class="titlebar-title">Agry POS</span>
+        <div class="titlebar-mark" aria-hidden="true">AD</div>
+        <span class="titlebar-title">Agri Drive Thru</span>
       </div>
-      <div id="titlebar-context" class="titlebar-center">Order POS</div>
+      <div id="titlebar-context" class="titlebar-center">Order</div>
       <div class="titlebar-tools">
-        <a class="tb-btn" href="/preorder" target="_blank" rel="noopener" title="Open Android Customer Preorder Storefront">Android Preorder</a>
-        <a class="tb-btn" href="/customer" target="_blank" rel="noopener" title="Open Customer Queue Display">Customer Display</a>
-        <button id="btn-cashier-shift" class="tb-btn" type="button" title="Cashier Shift &amp; Cash Drawer Reconciliation (F8)">Shift: Closed</button>
-        <button id="btn-admin-auth" class="tb-btn" type="button" title="Staff sign-in (Admin, Manager, Cashier, Packing)">Sign In</button>
-        <button id="btn-lan-pin" class="tb-btn hidden" type="button">LAN PIN</button>
-        <button id="btn-theme-toggle" class="tb-btn" type="button" title="Toggle Light / Night theme">Night</button>
+        <a class="tb-btn" href="/preorder" target="_blank" rel="noopener" title="Open Mobile Preorder Storefront">Preorder</a>
+        <a class="tb-btn" href="/customer" target="_blank" rel="noopener" title="Open Customer Queue Display">Display</a>
+        <button id="btn-cashier-shift" class="tb-btn" type="button" title="Cashier Shift &amp; Drawer (F8)">Shift: Closed</button>
+        <button id="btn-admin-auth" class="tb-btn" type="button" title="Staff Sign-In">Sign In</button>
+        <button id="btn-lan-pin" class="tb-btn hidden" type="button">PIN</button>
+        <button id="btn-theme-toggle" class="tb-btn" type="button" title="Switch Light / Night mode">Night</button>
       </div>
     </header>
 
     <div id="lan-banner" class="lan-banner hidden">
-      <span id="lan-banner-text">LAN Multi-Station Mode active</span>
+      <span id="lan-banner-text">LAN Mode Active</span>
       <span id="lan-banner-clients" class="num"></span>
     </div>
 
     <div class="workspace">
-      <!-- Dark-Green Minimal Left Navigation Rail -->
+      <!-- Deep Forest Left Navigation Rail -->
       <aside class="sidebar" aria-label="Primary Navigation">
         <div class="sidebar-brand">
-          <div class="brand-mark" aria-hidden="true">A</div>
+          <div class="brand-mark" aria-hidden="true">AD</div>
           <div class="brand-text">
-            <span id="brand-store-name" class="brand-name">Agry Market</span>
+            <span id="brand-store-name" class="brand-name">Agri Drive Thru</span>
             <span id="brand-store-sub" class="brand-sub">Drive-Thru POS</span>
           </div>
         </div>
 
         <nav class="nav-tabs" aria-label="Station Views">
           <button id="tab-pos" class="nav-tab active" data-view="pos">
-            <span>Order POS</span>
+            <span>Order</span>
           </button>
           <button id="tab-preorders" class="nav-tab" data-view="preorders">
             <span>Preorders</span>
             <span id="badge-preorders" class="tab-badge num">0</span>
           </button>
           <button id="tab-packing" class="nav-tab" data-view="packing">
-            <span>Packing Queue</span>
+            <span>Packing</span>
             <span id="badge-packing" class="tab-badge num">0</span>
           </button>
           <button id="tab-window" class="nav-tab" data-view="window">
-            <span>Pickup Window</span>
+            <span>Pickup</span>
             <span id="badge-window" class="tab-badge num">0</span>
           </button>
           <button id="tab-catalog" class="nav-tab" data-view="catalog">
-            <span>Catalog &amp; Tools</span>
+            <span>Catalog</span>
           </button>
         </nav>
 
         <div class="sidebar-footer">
           <div class="sidebar-status-box">
-            <span id="sync-status" class="status-pill" title="Live station sync status">
+            <span id="sync-status" class="status-pill" title="Station sync status">
               <span class="status-dot"></span>
               <span id="sync-status-label">Offline Ready</span>
             </span>
@@ -78,7 +78,7 @@
           <div class="shortcut-hint">
             <span><kbd>F2</kbd> Scan</span>
             <span><kbd>F8</kbd> Shift</span>
-            <span><kbd>F9</kbd> Pack</span>
+            <span><kbd>F9</kbd> Send</span>
             <span><kbd>F10</kbd> Pay</span>
           </div>
         </div>
@@ -86,36 +86,36 @@
 
       <!-- Active Station Workspace -->
       <main class="app-main">
-        <!-- Station 1: Order Window POS (Compact Row-Based Layout) -->
-        <section id="view-pos" class="pos-layout" aria-label="Order Window POS">
+        <!-- Station 1: Order POS (Compact Row Ledger + Ticket Rail) -->
+        <section id="view-pos" class="pos-layout" aria-label="Order POS">
           <div class="pos-catalog">
             <div class="pos-toolbar">
               <div class="scan-box">
-                <input id="pos-search" class="input" type="search" placeholder="Search produce or scan SKU*QTY (e.g. VEG-TOM*2.5) + Enter" autocomplete="off" />
+                <input id="pos-search" class="input" type="search" placeholder="Search item or scan SKU*QTY (e.g. VEG-TOM*2.5)" autocomplete="off" />
                 <span class="scan-hint">F2</span>
               </div>
-              <button id="btn-refresh-pos" class="btn btn-sm" type="button">Sync</button>
+              <button id="btn-refresh-pos" class="btn btn-sm" type="button">Refresh</button>
             </div>
 
-            <div id="pos-categories" class="category-strip" role="tablist" aria-label="Product Categories"></div>
+            <div id="pos-categories" class="category-strip" role="tablist" aria-label="Categories"></div>
 
             <div class="product-list-shell">
               <div class="product-list-head" aria-hidden="true">
                 <span>SKU</span>
-                <span>Product</span>
+                <span>Item</span>
                 <span>Stock</span>
                 <span>Price</span>
-                <span>Quick Add</span>
+                <span>Add</span>
               </div>
               <div id="pos-product-grid" class="product-grid"></div>
             </div>
           </div>
 
-          <aside class="ticket-rail" aria-label="Current Drive-Thru Ticket">
+          <aside class="ticket-rail" aria-label="Current Ticket">
             <div class="ticket-header">
               <div class="ticket-title-row">
                 <div class="pill-row">
-                  <h1>Current Ticket</h1>
+                  <h1>Ticket</h1>
                   <span id="ticket-item-count" class="badge badge-lane num">0 items</span>
                 </div>
                 <button id="btn-clear-ticket" class="btn btn-sm btn-ghost" type="button">Clear</button>
@@ -123,17 +123,17 @@
 
               <div class="ticket-form-row">
                 <span class="ticket-row-label">Lane</span>
-                <div id="pos-lane-strip" class="lane-strip" role="radiogroup" aria-label="Drive-Thru Lane"></div>
+                <div id="pos-lane-strip" class="lane-strip" role="radiogroup" aria-label="Lane"></div>
               </div>
 
               <div class="ticket-form-row">
                 <label class="ticket-row-label" for="ticket-vehicle">Vehicle</label>
-                <input id="ticket-vehicle" class="input ticket-row-input" type="text" maxlength="80" placeholder="Plate / Color (e.g. Red Pickup)" />
+                <input id="ticket-vehicle" class="input ticket-row-input" type="text" maxlength="80" placeholder="Plate or vehicle" />
               </div>
 
               <div class="ticket-form-row">
                 <label class="ticket-row-label" for="ticket-notes">Note</label>
-                <input id="ticket-notes" class="input ticket-row-input" type="text" maxlength="400" placeholder="Packing note (e.g. split bags)" />
+                <input id="ticket-notes" class="input ticket-row-input" type="text" maxlength="400" placeholder="Packing note" />
               </div>
             </div>
 
@@ -141,7 +141,7 @@
 
             <div class="ticket-footer">
               <div class="discount-row">
-                <select id="ticket-discount-type" class="select" aria-label="Discount type">
+                <select id="ticket-discount-type" class="select" aria-label="Discount">
                   <option value="NONE">No Discount</option>
                   <option value="FLAT">Flat Discount</option>
                   <option value="PERCENT">% Discount</option>
@@ -157,31 +157,31 @@
               </div>
 
               <div class="submit-grid">
-                <button id="btn-send-packing" class="btn btn-info" type="button" title="Shortcut F9">Send to Packing (F9)</button>
-                <button id="btn-pay-send" class="btn btn-primary" type="button" title="Shortcut F10">Pay &amp; Send (F10)</button>
+                <button id="btn-send-packing" class="btn btn-info" type="button" title="Shortcut F9">Send (F9)</button>
+                <button id="btn-pay-send" class="btn btn-primary" type="button" title="Shortcut F10">Pay (F10)</button>
               </div>
             </div>
           </aside>
         </section>
 
-        <!-- Station 1B: Android Customer Preorders Intake & QR Onboarding -->
-        <section id="view-preorders" class="view-panel hidden" aria-label="Android Customer Preorders">
+        <!-- Station 1B: Mobile Customer Preorders -->
+        <section id="view-preorders" class="view-panel hidden" aria-label="Mobile Preorders">
           <div class="card preorder-qr-card">
             <div class="preorder-qr-wrap">
-              <img id="preorder-qr-img" class="preorder-qr-img" src="/api/v1/interop/preorder-qr.svg" alt="Android Preorder QR Code" width="132" height="132" />
+              <img id="preorder-qr-img" class="preorder-qr-img" src="/api/v1/interop/preorder-qr.svg" alt="Mobile Preorder QR Code" width="128" height="128" />
             </div>
             <div class="preorder-qr-info">
               <div class="section-header" style="margin-bottom: 6px;">
-                <h2>Android Customer Preorder Hub</h2>
-                <span id="preorder-mode-badge" class="badge badge-paid">Accepting Preorders</span>
+                <h2>Mobile Preorders</h2>
+                <span id="preorder-mode-badge" class="badge badge-paid">Open</span>
               </div>
               <p style="margin: 0 0 8px 0; font-size: 13px; color: var(--ui-ink-secondary);">
-                Customers scan this QR code on Android phones over hub Wi-Fi to browse live produce stock, place a drive-thru preorder, and track their Pickup Claim Code in real time.
+                Customers scan this QR on booth Wi-Fi to order and track their pickup code.
               </p>
               <div class="pill-row" style="gap: 8px;">
                 <code id="preorder-url-text" class="preorder-url-code">http://127.0.0.1:8787/preorder</code>
                 <button id="btn-copy-preorder-url" class="btn btn-sm" type="button">Copy Link</button>
-                <a class="btn btn-sm btn-info" href="/preorder" target="_blank" rel="noopener">Open Mobile View</a>
+                <a class="btn btn-sm btn-info" href="/preorder" target="_blank" rel="noopener">Open Store</a>
                 <button id="btn-refresh-preorders" class="btn btn-sm" type="button">Refresh</button>
               </div>
               <div id="preorder-lan-hint" style="margin-top: 6px; font-size: 11.5px; color: var(--ui-ink-muted);"></div>
@@ -189,21 +189,21 @@
           </div>
 
           <div class="section-header">
-            <h2>Incoming Android Preorders (Awaiting Acceptance)</h2>
+            <h2>Pending Preorders</h2>
           </div>
           <div id="preorder-grid" class="window-grid"></div>
         </section>
 
-        <!-- Station 2: Packing & Weighing Bay Queue (KDS) -->
-        <section id="view-packing" class="view-panel hidden" aria-label="Packing and Weighing Queue">
+        <!-- Station 2: Packing & Weighing Queue -->
+        <section id="view-packing" class="view-panel hidden" aria-label="Packing Queue">
           <div class="section-header" style="margin-bottom: 10px; gap: 10px; flex-wrap: wrap;">
-            <div id="packing-lane-strip" class="lane-strip" role="tablist" aria-label="Filter Packing Queue by Lane"></div>
-            <input id="packing-search" class="input" type="search" placeholder="Match queue #, plate, claim code, or packer..." style="max-width: 280px; min-height: 30px;" autocomplete="off" />
+            <div id="packing-lane-strip" class="lane-strip" role="tablist" aria-label="Filter by Lane"></div>
+            <input id="packing-search" class="input" type="search" placeholder="Search queue, plate, or packer..." style="max-width: 260px; min-height: 30px;" autocomplete="off" />
           </div>
           <div class="kds-board">
             <div class="kds-col">
               <div class="kds-col-head">
-                <h2>1. Queued</h2>
+                <h2>Queued</h2>
                 <span id="count-queued" class="tab-badge num">0</span>
               </div>
               <div id="col-queued" class="kds-list"></div>
@@ -211,7 +211,7 @@
 
             <div class="kds-col">
               <div class="kds-col-head">
-                <h2>2. Packing &amp; Weighing</h2>
+                <h2>Packing</h2>
                 <span id="count-packing" class="tab-badge num">0</span>
               </div>
               <div id="col-packing" class="kds-list"></div>
@@ -219,7 +219,7 @@
 
             <div class="kds-col">
               <div class="kds-col-head">
-                <h2>3. Ready at Window</h2>
+                <h2>Ready</h2>
                 <span id="count-ready" class="tab-badge num">0</span>
               </div>
               <div id="col-ready" class="kds-list"></div>
@@ -228,23 +228,23 @@
         </section>
 
         <!-- Station 3: Pickup & Cashier Window -->
-        <section id="view-window" class="view-panel hidden" aria-label="Pickup and Cashier Window">
+        <section id="view-window" class="view-panel hidden" aria-label="Pickup Window">
           <div class="section-header" style="gap: 10px; flex-wrap: wrap;">
-            <h2>Ready &amp; Approaching Vehicles</h2>
+            <h2>Pickup Queue</h2>
             <div class="pill-row" style="gap: 8px; flex-wrap: wrap;">
-              <div id="window-lane-strip" class="lane-strip" role="tablist" aria-label="Filter Pickup Window by Lane"></div>
-              <input id="window-search" class="input" type="search" placeholder="Match vehicle plate, queue #, or claim code..." style="max-width: 260px; min-height: 30px;" autocomplete="off" />
-              <button id="btn-window-shift" class="btn btn-sm btn-info" type="button">Cashier Shift</button>
-              <button id="btn-refresh-window" class="btn btn-sm" type="button">Refresh Queue</button>
+              <div id="window-lane-strip" class="lane-strip" role="tablist" aria-label="Filter by Lane"></div>
+              <input id="window-search" class="input" type="search" placeholder="Plate, queue, or code..." style="max-width: 195px; min-height: 30px;" autocomplete="off" />
+              <button id="btn-window-shift" class="btn btn-sm btn-info" type="button">Shift</button>
+              <button id="btn-refresh-window" class="btn btn-sm" type="button">Refresh</button>
             </div>
           </div>
           <div id="window-ready-grid" class="window-grid"></div>
 
           <div class="card">
             <div class="section-header">
-              <h2>Today's Completed, Voided &amp; Abandoned Orders</h2>
+              <h2>Completed Orders</h2>
               <div class="pill-row">
-                <a id="link-export-orders-today" class="btn btn-sm" href="/api/v1/interop/orders.csv">Export Orders CSV</a>
+                <a id="link-export-orders-today" class="btn btn-sm" href="/api/v1/interop/orders.csv">Export CSV</a>
               </div>
             </div>
             <div class="table-wrap">
@@ -265,18 +265,18 @@
           </div>
         </section>
 
-        <!-- Station 4: Catalog, Z-Report & Inter-System Tools -->
-        <section id="view-catalog" class="view-panel hidden" aria-label="Catalog, Reports and System Tools">
+        <!-- Station 4: Catalog, Sales & Settings -->
+        <section id="view-catalog" class="view-panel hidden" aria-label="Catalog and Settings">
           <div class="card">
             <div class="section-header">
-              <h2>Daily Shift Z-Report &amp; Business Analytics (PHT)</h2>
+              <h2>Daily Sales</h2>
               <div class="pill-row">
-                <input id="report-date" class="input" type="date" style="width: 155px; min-height: 30px;" />
-                <button id="btn-load-report" class="btn btn-sm" type="button">Load Report</button>
-                <button id="btn-business-report" class="btn btn-sm btn-primary" type="button">Business &amp; Profit Report</button>
-                <button id="btn-open-shifts-report" class="btn btn-sm" type="button">Cashier Shifts</button>
-                <button id="btn-payment-reconcile" class="btn btn-sm btn-info" type="button">Payment Reconciliation</button>
-                <button id="btn-offline-payments" class="btn btn-sm hidden" type="button">Online Payments: ON</button>
+                <input id="report-date" class="input" type="date" style="width: 148px; min-height: 30px;" />
+                <button id="btn-load-report" class="btn btn-sm" type="button">Load</button>
+                <button id="btn-business-report" class="btn btn-sm btn-primary" type="button">Business Report</button>
+                <button id="btn-open-shifts-report" class="btn btn-sm" type="button">Shifts</button>
+                <button id="btn-payment-reconcile" class="btn btn-sm btn-info" type="button">Payments</button>
+                <button id="btn-offline-payments" class="btn btn-sm hidden" type="button">Online: ON</button>
                 <a id="link-export-report-csv" class="btn btn-sm" href="/api/v1/interop/orders.csv">Orders CSV</a>
                 <a id="link-export-payments-csv" class="btn btn-sm" href="/api/v1/interop/payments.csv">Payments CSV</a>
                 <a id="link-export-shifts-csv" class="btn btn-sm" href="/api/v1/interop/shifts.csv">Shifts CSV</a>
@@ -288,17 +288,17 @@
 
           <div class="card">
             <div class="section-header">
-              <h2>Agricultural Product Catalog &amp; Inventory Control</h2>
+              <h2>Catalog &amp; Inventory</h2>
               <div class="pill-row">
-                <button id="btn-suppliers-po" class="btn btn-sm btn-primary" type="button">Suppliers &amp; POs</button>
-                <button id="btn-inventory-lots" class="btn btn-sm" type="button">Lots &amp; Expiry</button>
-                <button id="btn-record-wastage" class="btn btn-sm btn-danger" type="button">Spoilage / Wastage</button>
+                <button id="btn-suppliers-po" class="btn btn-sm btn-primary" type="button">Suppliers</button>
+                <button id="btn-inventory-lots" class="btn btn-sm" type="button">Lots</button>
+                <button id="btn-record-wastage" class="btn btn-sm btn-danger" type="button">Wastage</button>
                 <button id="btn-stocktake" class="btn btn-sm" type="button">Stocktake</button>
                 <button id="btn-inventory-valuation" class="btn btn-sm btn-info" type="button">Valuation</button>
-                <button id="btn-receive-stock" class="btn btn-sm" type="button">Quick Batch Receive</button>
-                <button id="btn-add-product" class="btn btn-sm btn-primary" type="button">+ Add Product</button>
-                <button id="btn-stock-log" class="btn btn-sm" type="button">Stock Log</button>
-                <a class="btn btn-sm" href="/api/v1/interop/catalog.csv">Catalog CSV</a>
+                <button id="btn-receive-stock" class="btn btn-sm" type="button">Receive</button>
+                <button id="btn-add-product" class="btn btn-sm btn-primary" type="button">+ Product</button>
+                <button id="btn-stock-log" class="btn btn-sm" type="button">Log</button>
+                <a class="btn btn-sm" href="/api/v1/interop/catalog.csv">Export CSV</a>
                 <label id="label-import-csv" class="btn btn-sm" for="input-import-csv">Import CSV</label>
                 <input id="input-import-csv" type="file" accept=".csv,text/csv" class="hidden" />
               </div>
@@ -325,61 +325,61 @@
 
           <div class="card">
             <div class="section-header">
-              <h2>Store Settings, Staff &amp; Offline Backup</h2>
+              <h2>Settings &amp; System</h2>
               <div class="pill-row">
-                <button id="btn-hardware-setup" class="btn btn-sm btn-primary" type="button">Hardware &amp; Peripherals</button>
-                <button id="btn-manage-staff" class="btn btn-sm hidden" type="button">Manage Staff</button>
-                <button id="btn-security-audit" class="btn btn-sm hidden" type="button">Security Audit</button>
-                <button id="btn-sync-backups" class="btn btn-sm" type="button">Sync Queue &amp; Backups</button>
-                <button id="btn-verify-db" class="btn btn-sm" type="button">Verify DB Integrity</button>
-                <button id="btn-download-backup" class="btn btn-sm btn-info" type="button">Download SQLite Backup (.db)</button>
+                <button id="btn-hardware-setup" class="btn btn-sm btn-primary" type="button">Hardware</button>
+                <button id="btn-manage-staff" class="btn btn-sm hidden" type="button">Staff</button>
+                <button id="btn-security-audit" class="btn btn-sm hidden" type="button">Audit</button>
+                <button id="btn-sync-backups" class="btn btn-sm" type="button">Sync &amp; Backups</button>
+                <button id="btn-verify-db" class="btn btn-sm" type="button">Verify DB</button>
+                <button id="btn-download-backup" class="btn btn-sm btn-info" type="button">Backup (.db)</button>
               </div>
             </div>
             <form id="settings-form" class="form-grid">
               <div>
-                <label class="label" for="set-branch-code">Branch Code</label>
-                <input id="set-branch-code" class="input" type="text" maxlength="32" placeholder="e.g. MAIN, LAGUNA-01" />
+                <label class="label" for="set-branch-code">Branch</label>
+                <input id="set-branch-code" class="input" type="text" maxlength="32" placeholder="MAIN" />
               </div>
               <div>
                 <label class="label" for="set-store-name">Store Name</label>
                 <input id="set-store-name" class="input" type="text" required />
               </div>
               <div>
-                <label class="label" for="set-store-address">Address / Hub Line</label>
+                <label class="label" for="set-store-address">Address</label>
                 <input id="set-store-address" class="input" type="text" />
               </div>
               <div>
-                <label class="label" for="set-currency-code">Currency Code</label>
+                <label class="label" for="set-currency-code">Currency</label>
                 <input id="set-currency-code" class="input" type="text" maxlength="6" />
               </div>
               <div>
-                <label class="label" for="set-currency-symbol">Currency Symbol</label>
+                <label class="label" for="set-currency-symbol">Symbol</label>
                 <input id="set-currency-symbol" class="input" type="text" maxlength="4" />
               </div>
               <div>
-                <label class="label" for="set-tax-pct">Tax Rate (%)</label>
+                <label class="label" for="set-tax-pct">Tax (%)</label>
                 <input id="set-tax-pct" class="input num" type="number" step="0.01" min="0" max="50" />
               </div>
               <div>
-                <label class="label" for="set-sla-warn">SLA Warning (sec)</label>
+                <label class="label" for="set-sla-warn">SLA Warn (s)</label>
                 <input id="set-sla-warn" class="input num" type="number" min="30" />
               </div>
               <div>
-                <label class="label" for="set-sla-crit">SLA Critical (sec)</label>
+                <label class="label" for="set-sla-crit">SLA Crit (s)</label>
                 <input id="set-sla-crit" class="input num" type="number" min="60" />
               </div>
               <div>
-                <label class="label" for="set-lanes">Drive-Thru Lanes (comma-separated)</label>
+                <label class="label" for="set-lanes">Lanes (comma-separated)</label>
                 <input id="set-lanes" class="input" type="text" />
               </div>
               <div>
-                <label class="label" for="set-pickup-slots">Android Preorder Pickup Slots (comma-separated)</label>
+                <label class="label" for="set-pickup-slots">Pickup Slots (comma-separated)</label>
                 <input id="set-pickup-slots" class="input" type="text" />
               </div>
               <div style="display: flex; align-items: flex-end; padding-bottom: 6px;">
                 <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;">
                   <input id="set-preorders-enabled" type="checkbox" checked />
-                  Enable Android Customer Preorders
+                  Enable Mobile Preorders
                 </label>
               </div>
               <div style="grid-column: 1 / -1;">

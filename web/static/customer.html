@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="Agry Drive-Thru Customer Order Queue Display." />
-  <title>Agry — Customer Queue Display</title>
+  <meta name="description" content="Agri Drive Thru — Customer Queue Display." />
+  <title>Agri Drive Thru — Queue Display</title>
   <link rel="stylesheet" href="/css/tokens.css" />
   <link rel="stylesheet" href="/css/app.css" />
   <style>
-    /* UI — High-Contrast Customer Display Screen (Dark Green & Light Green) */
+    /* UI — High-Contrast Commercial Customer Display */
     .cust-shell {
       min-height: 100vh;
       display: flex;
@@ -19,7 +19,7 @@
       padding: var(--space-4) var(--space-6);
       background: var(--green-950);
       color: #ffffff;
-      border-bottom: 3px solid var(--green-300);
+      border-bottom: 3px solid var(--green-600);
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -32,8 +32,8 @@
       letter-spacing: -0.015em;
     }
     .cust-sub {
-      color: var(--green-300);
-      font-size: 0.95rem;
+      color: rgba(255, 255, 255, 0.72);
+      font-size: 0.92rem;
       font-weight: 500;
     }
     .cust-clock {
@@ -56,7 +56,7 @@
       color: var(--ui-ink);
       border-radius: 999px;
       padding: 6px 14px;
-      font-size: 0.9rem;
+      font-size: 0.88rem;
       font-weight: 700;
       cursor: pointer;
     }
@@ -81,8 +81,8 @@
     }
     .cust-col h2 {
       margin: 0 0 var(--space-4) 0;
-      font-size: 1.35rem;
-      color: var(--green-900);
+      font-size: 1.3rem;
+      color: var(--ui-ink);
       padding-bottom: var(--space-3);
       border-bottom: 1px solid var(--ui-border);
       display: flex;
@@ -90,7 +90,8 @@
       align-items: center;
     }
     .cust-col.ready h2 {
-      border-bottom: 3px solid var(--green-700);
+      color: var(--green-700);
+      border-bottom: 3px solid var(--green-600);
     }
     .cust-grid {
       display: grid;
@@ -101,12 +102,12 @@
       padding: var(--space-4);
       border-radius: var(--radius-md);
       background: var(--ui-surface-subtle);
-      border: 2px solid var(--ui-border);
+      border: 1px solid var(--ui-border-strong);
       text-align: center;
     }
     .cust-col.ready .cust-ticket {
       background: var(--green-100);
-      border-color: var(--green-700);
+      border: 2px solid var(--green-600);
       color: var(--green-950);
     }
     .cust-num {
@@ -114,7 +115,7 @@
       font-weight: 800;
       line-height: 1.05;
       font-variant-numeric: tabular-nums;
-      color: var(--green-950);
+      color: var(--ui-ink);
     }
     .cust-lane-tag {
       display: inline-block;
@@ -123,13 +124,13 @@
       border-radius: 999px;
       background: var(--green-900);
       color: #ffffff;
-      font-size: 0.82rem;
+      font-size: 0.8rem;
       font-weight: 700;
     }
     .cust-meta {
       margin-top: 6px;
-      font-size: 0.92rem;
-      font-weight: 700;
+      font-size: 0.9rem;
+      font-weight: 600;
       color: var(--ui-ink-secondary);
     }
     @media (max-width: 820px) {
@@ -141,25 +142,25 @@
   <div class="cust-shell">
     <header class="cust-header">
       <div>
-        <h1 id="cust-store-name">Agry Drive-Thru Market</h1>
-        <div id="cust-store-sub" class="cust-sub">Drive-Thru Order Status</div>
+        <h1 id="cust-store-name">Agri Drive Thru</h1>
+        <div id="cust-store-sub" class="cust-sub">Order Status</div>
       </div>
       <div id="cust-clock" class="num cust-clock"></div>
     </header>
 
-    <div id="cust-lane-bar" class="cust-lane-bar" aria-label="Lane Queue Filter"></div>
+    <div id="cust-lane-bar" class="cust-lane-bar" aria-label="Lane Filter"></div>
 
     <main class="cust-board">
       <section class="cust-col preparing">
         <h2>
-          <span>Now Preparing &amp; Weighing</span>
+          <span>Preparing</span>
           <span id="cust-preparing-count" class="tab-badge num">0</span>
         </h2>
         <div id="cust-preparing" class="cust-grid"></div>
       </section>
       <section class="cust-col ready">
         <h2>
-          <span>Ready at Pickup Window</span>
+          <span>Ready for Pickup</span>
           <span id="cust-ready-count" class="tab-badge num">0</span>
         </h2>
         <div id="cust-ready" class="cust-grid"></div>

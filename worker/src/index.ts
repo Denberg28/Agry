@@ -188,7 +188,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     ]);
     return jsonResponse({
       status: "ok",
-      app: "Agry",
+      app: "Agri Drive Thru",
       version: APP_VERSION,
       contract_version: API_CONTRACT_VERSION,
       deployment_mode: env.AGRY_DEPLOYMENT_MODE || "cloudflare",

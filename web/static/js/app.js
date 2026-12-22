@@ -19,8 +19,8 @@ const state = {
   view: "pos",
   health: null,
   settings: {
-    store_name: "Agry Drive-Thru Market",
-    store_address: "Local Farm-to-Car Agri Hub",
+    store_name: "Agri Drive Thru",
+    store_address: "Drive-Thru Hub",
     currency_code: "PHP",
     currency_symbol: "₱",
     tax_rate_bps: 0,
@@ -462,8 +462,8 @@ async function syncAll() {
 }
 
 function renderHeaderAndBadges() {
-  $("brand-store-name").textContent = state.settings.store_name || "Agry POS";
-  $("brand-store-sub").textContent = state.settings.store_address || "Drive-Thru Agricultural Market";
+  $("brand-store-name").textContent = state.settings.store_name || "Agri Drive Thru";
+  $("brand-store-sub").textContent = state.settings.store_address || "Drive-Thru POS";
 
   const preorderCount = (state.pendingPreorders || []).length;
   const packingCount = state.activeOrders.filter((o) => o.status === "QUEUED" || o.status === "PACKING").length;
@@ -484,14 +484,14 @@ function renderHeaderAndBadges() {
   if (conflictCount > 0 || queuedOffline > 0) {
     $("lan-banner").classList.remove("hidden");
     const parts = [];
-    if (queuedOffline > 0) parts.push(`${queuedOffline} offline queued order${queuedOffline === 1 ? "" : "s"}`);
-    if (conflictCount > 0) parts.push(`${conflictCount} sync conflict${conflictCount === 1 ? "" : "s"} quarantined`);
+    if (queuedOffline > 0) parts.push(`${queuedOffline} queued`);
+    if (conflictCount > 0) parts.push(`${conflictCount} conflict${conflictCount === 1 ? "" : "s"}`);
     $("lan-banner-text").textContent = `Sync Attention: ${parts.join(" • ")}`;
-    $("lan-banner-clients").textContent = "Click Sync Queue & Backups";
+    $("lan-banner-clients").textContent = "Open Sync & Backups";
   } else if (state.health && state.health.lan_exposed) {
     $("lan-banner").classList.remove("hidden");
-    $("lan-banner-text").textContent = `LAN Multi-Station Active (${state.health.listen_addr})${state.health.lan_pin_required ? " • Write PIN Enabled" : ""}`;
-    $("lan-banner-clients").textContent = `Live screens: ${state.health.sse_clients}`;
+    $("lan-banner-text").textContent = `LAN Mode (${state.health.listen_addr})${state.health.lan_pin_required ? " • PIN On" : ""}`;
+    $("lan-banner-clients").textContent = `Screens: ${state.health.sse_clients}`;
   } else {
     $("lan-banner").classList.add("hidden");
   }
@@ -514,34 +514,34 @@ function renderHeaderAndBadges() {
     if (state.admin.authenticated) {
       const roleTag = state.admin.role ? ` (${state.admin.role})` : "";
       adminBtn.textContent = `${state.admin.username}${roleTag}`;
-      adminBtn.title = `Signed in as ${state.admin.username}${roleTag} — click for account, password, or staff options`;
+      adminBtn.title = `Signed in as ${state.admin.username}${roleTag}`;
     } else {
       adminBtn.textContent = "Sign In";
-      adminBtn.title = "Sign in with Staff / Manager / Admin account";
+      adminBtn.title = "Staff Sign-In";
     }
     adminBtn.classList.toggle("tb-admin-active", state.admin.authenticated);
   }
 
   if (state.health && state.health.lan_pin_required) {
     $("btn-lan-pin").classList.remove("hidden");
-    $("btn-lan-pin").textContent = getStoredPin() ? "Staff PIN ✓" : "Set Staff PIN";
+    $("btn-lan-pin").textContent = getStoredPin() ? "PIN ✓" : "Set PIN";
   } else {
     $("btn-lan-pin").classList.add("hidden");
   }
 }
 
 const VIEW_LABELS = {
-  pos: "Order POS",
-  preorders: "Android Customer Preorders",
-  packing: "Packing & Weighing Queue",
-  window: "Pickup & Cashier Window",
-  catalog: "Catalog, Z-Report & Tools",
+  pos: "Order",
+  preorders: "Preorders",
+  packing: "Packing",
+  window: "Pickup",
+  catalog: "Catalog & Settings",
 };
 
 function switchView(view) {
   state.view = view;
   if ($("titlebar-context")) {
-    $("titlebar-context").textContent = VIEW_LABELS[view] || "Order POS";
+    $("titlebar-context").textContent = VIEW_LABELS[view] || "Order";
   }
   for (const btn of document.querySelectorAll(".nav-tab")) {
     btn.classList.toggle("active", btn.dataset.view === view);
@@ -582,26 +582,26 @@ function renderPreordersView() {
   const badge = $("preorder-mode-badge");
   if (state.settings.preorders_enabled) {
     badge.className = "badge badge-paid";
-    badge.textContent = "Accepting Preorders";
+    badge.textContent = "Open";
   } else {
     badge.className = "badge badge-void";
-    badge.textContent = "Preorders Paused";
+    badge.textContent = "Paused";
   }
 
   const hint = $("preorder-lan-hint");
   if (state.health && !state.health.lan_exposed) {
-    hint.textContent = "Tip: Start Agry with launch-agry-lan.bat (--listen 0.0.0.0:8787) so Android phones on your hub Wi-Fi can scan and connect.";
+    hint.textContent = "Start with launch-agry-lan.bat to accept orders from phones on booth Wi-Fi.";
   } else if (state.health && state.health.lan_ips && state.health.lan_ips.length > 1) {
-    hint.textContent = `Detected hub IPs: ${state.health.lan_ips.join(", ")}`;
+    hint.textContent = `Hub IPs: ${state.health.lan_ips.join(", ")}`;
   } else {
-    hint.textContent = "Connected to LAN — Android phones on the same Wi-Fi can scan the QR code directly.";
+    hint.textContent = "LAN active — phones on booth Wi-Fi can scan this QR directly.";
   }
 
   const grid = $("preorder-grid");
   const pending = state.pendingPreorders || [];
   if (!pending.length) {
     grid.replaceChildren(
-      el("div", { class: "card", text: "No pending Android customer preorders. New mobile orders will appear here live." })
+      el("div", { class: "card", text: "No pending preorders." })
     );
     return;
   }
@@ -3165,11 +3165,11 @@ function openAdminLoginModal(onSuccess = null) {
 
   const isLocalSetup = state.admin.using_default_password && !(state.health && state.health.deployment_mode === "cloudflare");
   openModal(
-    "Staff Sign-In — Agry POS",
+    "Staff Sign-In — Agri Drive Thru",
     [
       el("p", {
         style: "margin: 0; font-size: 13px; color: var(--ui-ink-secondary);",
-        text: "Sign in with your individual staff account (Admin, Manager, Cashier, or Packing). Accounts lock for 5 minutes after 5 failed attempts.",
+        text: "Sign in with your staff account (Admin, Manager, Cashier, or Packing).",
       }),
       el("div", {}, [
         el("label", { class: "label", for: "admin-login-user", text: "Username" }),
@@ -5135,7 +5135,7 @@ function renderSettingsForm() {
   if (state.health && state.health.db) {
     const db = state.health.db;
     $("health-summary").textContent =
-      `Agry v${state.health.version} • Branch ${s.branch_code || "MAIN"} • ${state.health.sync_ownership || "local-sqlite-primary"} • SQLite ${db.journal_mode.toUpperCase()} (schema v${db.schema_version}) • DB: ${db.db_path}`;
+      `Agri Drive Thru v${state.health.version} • ${s.branch_code || "MAIN"} • SQLite ${db.journal_mode.toUpperCase()} v${db.schema_version}`;
   }
 }
 

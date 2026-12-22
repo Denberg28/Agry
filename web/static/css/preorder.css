@@ -44,7 +44,7 @@ button {
   background: var(--green-950);
   color: #ffffff;
   padding: 12px 16px;
-  border-bottom: 2px solid var(--green-300);
+  border-bottom: 2px solid var(--green-600);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -62,12 +62,13 @@ button {
   width: 34px;
   height: 34px;
   border-radius: 8px;
-  background: var(--green-300);
-  color: var(--green-950);
+  background: var(--green-600);
+  color: #ffffff;
   display: grid;
   place-items: center;
   font-weight: 800;
-  font-size: 16px;
+  font-size: 14px;
+  letter-spacing: -0.02em;
   flex-shrink: 0;
 }
 
@@ -82,7 +83,7 @@ button {
 
 .m-store-sub {
   font-size: 11.5px;
-  color: var(--green-300);
+  color: rgba(255, 255, 255, 0.72);
 }
 
 .m-pill-btn {

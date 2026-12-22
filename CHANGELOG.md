@@ -2,6 +2,14 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.2] — 2026-12-22 (Commercial Release Candidate — Agri Drive Thru Rebrand, Commercial Palette & Simplified UI)
+
+### Changed
+- **Application Rebrand to `Agri Drive Thru`**: Updated visible application branding, page titles, `AD` emblem & inline SVG favicon, PWA manifest (`Agri Drive Thru` / `Agri Drive`), Go & Cloudflare Worker default `store_name` (`Agri Drive Thru`, `Drive-Thru Hub`), `/api/v1/health` `app` field, and Windows launcher banners while preserving full binary/header/DB backward compatibility.
+- **Professional Commercial Palette (`web/static/css/tokens.css`, `app.css`, `preorder.css`, `customer.html`)**: Upgraded to a **Botanical Slate & Deep Forest** color scheme — neutral alabaster workspace (`#F4F6F5`), crisp white elevated cards (`#FFFFFF`), high-contrast forest-charcoal typography (`#111C17`), obsidian-forest titlebar (`#0B2219`), deep pine sidebar (`#113225`), restrained emerald primary CTAs (`#1F7A54`), and a polished low-glare Night Booth dark theme (`[data-theme="dark"]`).
+- **UI & Text Simplification (`web/static/index.html`, `customer.html`, `preorder.html`, `app.js`, `customer.js`, `preorder.js`)**: Streamlined navigation tabs (`Order`, `Preorders`, `Packing`, `Pickup`, `Catalog`), concise action buttons (`Send (F9)`, `Pay (F10)`, `Hardware`, `Suppliers`, `Wastage`, `Stocktake`, `Valuation`, `Backup (.db)`), scannable Customer Display headings (`Preparing` / `Ready for Pickup`), and simplified Mobile Preorder checkout/tracker labels without removing any feature, ID, or shortcut.
+- **Browser Visual Verification Polish**: Scoped dark-sidebar `.tab-badge` separately from light-surface `.tab-badge` for high contrast on Packing and Customer Display headers, tightened Pickup search width to prevent toolbar wrapping at 1280px, and spanned Customer Display empty-state messages across the full grid width.
+
 ## [1.0.0-rc.1] — 2026-12-22 (Commercial Release Candidate — Phase 7: Production Release Preparation)
 
 ### Added

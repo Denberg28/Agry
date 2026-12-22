@@ -61,8 +61,8 @@ export function validateStrongPassword(username: string, password: string): void
 export function defaultSettings(): Settings {
   return {
     branch_code: "MAIN",
-    store_name: "Agry Drive-Thru Market",
-    store_address: "Local Farm-to-Car Agri Hub",
+    store_name: "Agri Drive Thru",
+    store_address: "Drive-Thru Hub",
     currency_code: "PHP",
     currency_symbol: "₱",
     tax_rate_bps: 0,

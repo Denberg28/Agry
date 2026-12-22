@@ -15,8 +15,8 @@ import (
 // Edit these defaults to change out-of-the-box bind address, database filename,
 // and server timeouts. Keep DefaultListenAddr loopback-only for offline safety.
 const (
-	AppName            = "Agry"
-	AppVersion         = "1.0.0-rc.1"
+	AppName            = "Agri Drive Thru"
+	AppVersion         = "1.0.0-rc.2"
 	APIContractVersion = "1.0.0"
 	DefaultListenAddr  = "127.0.0.1:8787"
 	DefaultDBFileName  = "agry.db"

@@ -1,7 +1,7 @@
 /* ==========================================================================
-   Agry POS Stylesheet — Simplified Minimalist Dark Green & Light Green UI
-   Follows AE Reviewer's clean desktop shell: slim titlebar + dark-green sidebar
-   + pure white cards on light-green-tinted canvas.
+   Agri Drive Thru — Commercial POS Stylesheet
+   Neutral alabaster workspace, obsidian-forest topbar, deep pine rail,
+   and crisp white cards with restrained emerald primary actions.
    ========================================================================== */
 
 /* UI — Base reset & typography */
@@ -43,9 +43,9 @@ kbd {
   font-size: 10.5px;
   font-weight: 600;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: #ffffff;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: rgba(255, 255, 255, 0.92);
 }
 
 :focus-visible {
@@ -57,7 +57,7 @@ kbd {
   display: none !important;
 }
 
-/* UI — Minimalist Desktop Shell (Slim Dark-Green Titlebar + Left Sidebar) */
+/* UI — Commercial Desktop Shell (Slim Titlebar + Deep Forest Sidebar) */
 .app-shell {
   display: flex;
   flex-direction: column;
@@ -69,12 +69,12 @@ kbd {
 .titlebar {
   height: var(--titlebar-height);
   background: var(--green-950);
-  color: #ffffff;
+  color: #f8faf9;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 var(--space-3);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   flex-shrink: 0;
   gap: var(--space-3);
 }
@@ -87,28 +87,30 @@ kbd {
 }
 
 .titlebar-mark {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  background: var(--green-300);
-  color: var(--green-950);
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--green-600);
+  color: #ffffff;
   display: grid;
   place-items: center;
   font-weight: 800;
-  font-size: 12px;
+  font-size: 11px;
+  letter-spacing: -0.02em;
   flex-shrink: 0;
 }
 
 .titlebar-title {
   font-weight: 700;
   font-size: 13px;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   white-space: nowrap;
 }
 
 .titlebar-center {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.72);
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.68);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -122,11 +124,11 @@ kbd {
 }
 
 .tb-btn {
-  height: 26px;
+  height: 27px;
   padding: 0 10px;
-  border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: transparent;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
   color: rgba(255, 255, 255, 0.9);
   font-size: 11.5px;
   font-weight: 600;
@@ -135,11 +137,12 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .tb-btn:hover {
   background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.24);
   color: #ffffff;
 }
 
@@ -164,16 +167,16 @@ kbd {
   overflow: hidden;
 }
 
-/* UI — Dark Green Left Navigation Rail (AE Reviewer layout) */
+/* UI — Deep Forest Left Navigation Rail */
 .sidebar {
   width: var(--sidebar-width);
   background: var(--green-900);
   color: #ffffff;
   display: flex;
   flex-direction: column;
-  padding: 16px 12px 12px;
+  padding: 14px 10px 12px;
   flex-shrink: 0;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
 }
 
 .sidebar-brand {
@@ -181,7 +184,7 @@ kbd {
   align-items: center;
   gap: 10px;
   padding: 2px 6px 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
   margin-bottom: 12px;
 }
 
@@ -189,12 +192,13 @@ kbd {
   width: 34px;
   height: 34px;
   border-radius: 8px;
-  background: var(--green-300);
-  color: var(--green-950);
+  background: var(--green-600);
+  color: #ffffff;
   display: grid;
   place-items: center;
   font-weight: 800;
-  font-size: 16px;
+  font-size: 14px;
+  letter-spacing: -0.02em;
   flex-shrink: 0;
 }
 
@@ -202,12 +206,12 @@ kbd {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  line-height: 1.2;
+  line-height: 1.25;
 }
 
 .brand-name {
   font-weight: 700;
-  font-size: 14px;
+  font-size: 13.5px;
   color: #ffffff;
   white-space: nowrap;
   overflow: hidden;
@@ -216,7 +220,7 @@ kbd {
 
 .brand-sub {
   font-size: 11px;
-  color: var(--green-300);
+  color: rgba(255, 255, 255, 0.64);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -225,18 +229,18 @@ kbd {
 .nav-tabs {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   flex: 1;
 }
 
 .nav-tab {
   width: 100%;
-  min-height: 38px;
-  padding: 8px 11px;
+  min-height: 37px;
+  padding: 7px 11px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: rgba(255, 255, 255, 0.8);
+  color: rgba(255, 255, 255, 0.78);
   font-weight: 500;
   font-size: 13.5px;
   white-space: nowrap;
@@ -254,7 +258,7 @@ kbd {
 }
 
 .nav-tab.active {
-  background: var(--green-800);
+  background: rgba(255, 255, 255, 0.13);
   color: #ffffff;
   font-weight: 600;
   box-shadow: inset 3px 0 0 var(--green-300);
@@ -262,16 +266,29 @@ kbd {
 
 .tab-badge {
   min-width: 22px;
-  height: 19px;
-  padding: 0 6px;
+  height: 20px;
+  padding: 0 7px;
   border-radius: var(--radius-pill);
-  background: var(--green-300);
-  color: var(--green-950);
+  background: var(--green-100);
+  border: 1px solid var(--green-200);
+  color: var(--green-900);
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+:root[data-theme="dark"] .tab-badge {
+  background: rgba(52, 211, 153, 0.16);
+  border-color: rgba(52, 211, 153, 0.3);
+  color: #a7f3d0;
+}
+
+.sidebar .tab-badge {
+  background: rgba(124, 212, 170, 0.22);
+  border-color: transparent;
+  color: #e2f7ec;
 }
 
 .sidebar-footer {

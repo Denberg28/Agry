@@ -10,8 +10,8 @@ const PROFILE_KEY = "agry_android_profile";
 
 const state = {
   view: "shop", // shop | checkout | tracker
-  storeName: "Agry Market",
-  storeAddress: "Drive-Thru Preorder",
+  storeName: "Agri Drive Thru",
+  storeAddress: "Mobile Preorder",
   symbol: "₱",
   taxRateBps: 0,
   preordersEnabled: true,
@@ -62,8 +62,8 @@ function setView(view) {
 async function loadCatalog() {
   try {
     const data = await fetchJSON("/api/v1/preorder/catalog");
-    state.storeName = data.store_name || "Agry Market";
-    state.storeAddress = data.store_address || "Drive-Thru Preorder";
+    state.storeName = data.store_name || "Agri Drive Thru";
+    state.storeAddress = data.store_address || "Mobile Preorder";
     state.symbol = data.currency_symbol || "₱";
     state.taxRateBps = data.tax_rate_bps || 0;
     state.preordersEnabled = Boolean(data.preorders_enabled);
