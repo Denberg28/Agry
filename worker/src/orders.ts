@@ -68,6 +68,7 @@ interface OrderItemRow {
   unit: string;
   weighted: number;
   unit_price_cents: number;
+  unit_cost_cents: number;
   ordered_qty_milli: number;
   qty_milli: number;
   weight_verified: number;
@@ -148,6 +149,7 @@ function mapOrderItem(r: OrderItemRow): OrderItem {
     unit: r.unit,
     weighted: Number(r.weighted) !== 0,
     unit_price_cents: Number(r.unit_price_cents),
+    unit_cost_cents: Number(r.unit_cost_cents || 0),
     ordered_qty_milli: ordered,
     qty_milli: qty,
     weight_verified: Number(r.weight_verified) !== 0,
@@ -192,7 +194,7 @@ export async function getOrder(db: D1Database, id: number, includeToken = false)
     db
       .prepare(
         `SELECT id, order_id, product_id, sku, product_name, unit, weighted,
-                unit_price_cents, ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
+                unit_price_cents, unit_cost_cents, ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
          FROM order_items WHERE order_id = ? ORDER BY id ASC;`
       )
       .bind(id),
@@ -255,7 +257,7 @@ export async function listOrders(
   const itemsRes = await db
     .prepare(
       `SELECT id, order_id, product_id, sku, product_name, unit, weighted,
-              unit_price_cents, ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
+              unit_price_cents, unit_cost_cents, ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
        FROM order_items WHERE order_id IN (${ph}) ORDER BY id ASC;`
     )
     .bind(...ids)
@@ -314,7 +316,7 @@ export async function createOrder(
   }
   const ph = uniqueIds.map(() => "?").join(",");
   const prodRes = await db
-    .prepare(`SELECT id, sku, name, unit, price_cents, weighted, stock_milli, active FROM products WHERE id IN (${ph});`)
+    .prepare(`SELECT id, sku, name, unit, price_cents, cost_cents, weighted, stock_milli, active FROM products WHERE id IN (${ph});`)
     .bind(...uniqueIds)
     .all<{
       id: number;
@@ -322,6 +324,7 @@ export async function createOrder(
       name: string;
       unit: string;
       price_cents: number;
+      cost_cents: number;
       weighted: number;
       stock_milli: number;
       active: number;
@@ -339,6 +342,7 @@ export async function createOrder(
     if (Number(prod.active) === 0) throw new HttpError(400, `product ${prod.sku} is inactive`);
 
     const unitPrice = Number(prod.price_cents);
+    const unitCost = Number(prod.cost_cents || 0);
     const lineTotal = computeLineTotalCents(unitPrice, qtyMilli);
     const isWeighted = Number(prod.weighted) !== 0;
     return {
@@ -348,6 +352,7 @@ export async function createOrder(
       unit: prod.unit,
       weighted: isWeighted,
       unit_price_cents: unitPrice,
+      unit_cost_cents: unitCost,
       ordered_qty_milli: qtyMilli,
       qty_milli: qtyMilli,
       weight_verified: !isWeighted,
@@ -447,9 +452,9 @@ export async function createOrder(
       db
         .prepare(
           `INSERT INTO order_items (
-             order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+             order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, unit_cost_cents,
              ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
         )
         .bind(
           orderId,
@@ -459,6 +464,7 @@ export async function createOrder(
           it.unit,
           it.weighted ? 1 : 0,
           it.unit_price_cents,
+          it.unit_cost_cents,
           it.ordered_qty_milli,
           it.qty_milli,
           it.weight_verified ? 1 : 0,
@@ -963,7 +969,7 @@ export async function createPreorder(
   }
   const ph = uniqueIds.map(() => "?").join(",");
   const prodRes = await db
-    .prepare(`SELECT id, sku, name, unit, price_cents, weighted, stock_milli, active FROM products WHERE id IN (${ph});`)
+    .prepare(`SELECT id, sku, name, unit, price_cents, cost_cents, weighted, stock_milli, active FROM products WHERE id IN (${ph});`)
     .bind(...uniqueIds)
     .all<{
       id: number;
@@ -971,6 +977,7 @@ export async function createPreorder(
       name: string;
       unit: string;
       price_cents: number;
+      cost_cents: number;
       weighted: number;
       stock_milli: number;
       active: number;
@@ -994,6 +1001,7 @@ export async function createPreorder(
       unit: prod.unit,
       weighted: Number(prod.weighted) !== 0,
       unit_price_cents: Number(prod.price_cents),
+      unit_cost_cents: Number(prod.cost_cents || 0),
       qty_milli: qtyMilli,
       line_total_cents: lineTotal,
       notes: sanitizePlainText(spec.notes, 120),
@@ -1087,9 +1095,9 @@ export async function createPreorder(
         db
           .prepare(
             `INSERT INTO order_items (
-               order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+               order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, unit_cost_cents,
                ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
           )
           .bind(
             orderId,
@@ -1099,6 +1107,7 @@ export async function createPreorder(
             it.unit,
             it.weighted ? 1 : 0,
             it.unit_price_cents,
+            it.unit_cost_cents,
             it.qty_milli,
             it.qty_milli,
             it.weighted ? 0 : 1,

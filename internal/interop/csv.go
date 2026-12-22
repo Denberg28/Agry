@@ -334,6 +334,192 @@ func WriteShiftsCSV(w io.Writer, shifts []domain.CashierShift) error {
 	return cw.Error()
 }
 
+// WriteInventoryValuationCSV exports exact per-SKU stock cost, retail value, and reorder status.
+func WriteInventoryValuationCSV(w io.Writer, rep domain.InventoryValuationReport) error {
+	cw := csv.NewWriter(w)
+	header := []string{
+		"branch_code",
+		"as_of_date",
+		"sku",
+		"product_name",
+		"category",
+		"unit",
+		"stock_qty",
+		"low_stock_threshold",
+		"reorder_qty",
+		"unit_cost",
+		"unit_price",
+		"cost_value",
+		"retail_value",
+		"low_stock",
+	}
+	if err := cw.Write(header); err != nil {
+		return err
+	}
+	for _, r := range rep.Products {
+		row := []string{
+			safeCSVText(rep.BranchCode),
+			rep.AsOfDate,
+			safeCSVText(r.SKU),
+			safeCSVText(r.Name),
+			safeCSVText(r.Category),
+			safeCSVText(r.Unit),
+			FormatMilliPlain(r.StockMilli),
+			FormatMilliPlain(r.LowStockMilli),
+			FormatMilliPlain(r.ReorderQtyMilli),
+			FormatCentsPlain(r.CostCents),
+			FormatCentsPlain(r.PriceCents),
+			FormatCentsPlain(r.CostValueCents),
+			FormatCentsPlain(r.RetailValueCents),
+			strconv.FormatBool(r.LowStock),
+		}
+		if err := cw.Write(row); err != nil {
+			return err
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// WriteWastageCSV exports spoilage, wastage, shrinkage, stocktake, and adjustment records.
+func WriteWastageCSV(w io.Writer, rows []domain.InventoryAdjustment) error {
+	cw := csv.NewWriter(w)
+	header := []string{
+		"adjustment_id",
+		"business_date",
+		"adjustment_type",
+		"sku",
+		"product_name",
+		"unit",
+		"lot_code",
+		"delta_qty",
+		"before_qty",
+		"after_qty",
+		"unit_cost",
+		"cost_impact",
+		"reason",
+		"actor",
+		"created_at",
+	}
+	if err := cw.Write(header); err != nil {
+		return err
+	}
+	for _, a := range rows {
+		row := []string{
+			strconv.FormatInt(a.ID, 10),
+			a.BusinessDate,
+			safeCSVText(a.AdjustmentType),
+			safeCSVText(a.SKU),
+			safeCSVText(a.ProductName),
+			safeCSVText(a.Unit),
+			safeCSVText(a.LotCode),
+			FormatMilliPlain(a.DeltaMilli),
+			FormatMilliPlain(a.BeforeMilli),
+			FormatMilliPlain(a.AfterMilli),
+			FormatCentsPlain(a.UnitCostCents),
+			FormatCentsPlain(a.CostImpactCents),
+			safeCSVText(a.Reason),
+			safeCSVText(a.Actor),
+			a.CreatedAt,
+		}
+		if err := cw.Write(row); err != nil {
+			return err
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// WriteProfitabilityCSV exports per-product revenue, COGS, gross profit, and margin % for a PHT date range.
+func WriteProfitabilityCSV(w io.Writer, rep domain.BusinessReport) error {
+	cw := csv.NewWriter(w)
+	header := []string{
+		"branch_code",
+		"from_date",
+		"to_date",
+		"sku",
+		"product_name",
+		"unit",
+		"qty_sold",
+		"revenue",
+		"cogs",
+		"gross_profit",
+		"margin_pct",
+	}
+	if err := cw.Write(header); err != nil {
+		return err
+	}
+	for _, p := range rep.ProductProfit {
+		row := []string{
+			safeCSVText(rep.BranchCode),
+			rep.FromDate,
+			rep.ToDate,
+			safeCSVText(p.SKU),
+			safeCSVText(p.ProductName),
+			safeCSVText(p.Unit),
+			FormatMilliPlain(p.QtySoldMilli),
+			FormatCentsPlain(p.RevenueCents),
+			FormatCentsPlain(p.COGSCents),
+			FormatCentsPlain(p.ProfitCents),
+			FormatCentsPlain(p.MarginBps),
+		}
+		if err := cw.Write(row); err != nil {
+			return err
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// WritePurchasesCSV exports supplier purchase orders with ordered vs received amounts for accounting.
+func WritePurchasesCSV(w io.Writer, pos []domain.PurchaseOrder) error {
+	cw := csv.NewWriter(w)
+	header := []string{
+		"po_id",
+		"po_number",
+		"supplier_id",
+		"supplier_name",
+		"status",
+		"expected_date",
+		"total_cost",
+		"received_cost",
+		"created_by",
+		"created_at",
+		"received_at",
+		"notes",
+		"items_summary",
+	}
+	if err := cw.Write(header); err != nil {
+		return err
+	}
+	for _, po := range pos {
+		parts := make([]string, 0, len(po.Items))
+		for _, it := range po.Items {
+			parts = append(parts, fmt.Sprintf("%s/%s %s %s @%s", FormatMilliTrim(it.ReceivedQtyMilli), FormatMilliTrim(it.OrderedQtyMilli), it.Unit, it.ProductName, FormatCentsPlain(it.UnitCostCents)))
+		}
+		row := []string{
+			strconv.FormatInt(po.ID, 10),
+			safeCSVText(po.PONumber),
+			strconv.FormatInt(po.SupplierID, 10),
+			safeCSVText(po.SupplierName),
+			safeCSVText(po.Status),
+			po.ExpectedDate,
+			FormatCentsPlain(po.TotalCostCents),
+			FormatCentsPlain(po.ReceivedCostCents),
+			safeCSVText(po.CreatedBy),
+			po.CreatedAt,
+			po.ReceivedAt,
+			safeCSVText(po.Notes),
+			safeCSVText(strings.Join(parts, "; ")),
+		}
+		if err := cw.Write(row); err != nil {
+			return err
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
 // Interop — CSV formula injection protection
 // Neutralizes leading spreadsheet trigger characters (=, +, -, @, tab, CR) on text
 // fields so Windows Excel never executes untrusted vehicle notes or void reasons.

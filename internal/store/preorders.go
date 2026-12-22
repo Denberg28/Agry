@@ -91,10 +91,7 @@ func (s *Store) CreatePreorder(ctx context.Context, in domain.CreatePreorderInpu
 		if spec.ProductID <= 0 {
 			return domain.PreorderTrackView{}, false, fmt.Errorf("%w: invalid product_id", domain.ErrInvalidInput)
 		}
-		row := tx.QueryRowContext(ctx, `
-			SELECT id, sku, name, category, unit, price_cents, weighted, stock_milli, low_stock_milli, active, updated_at
-			FROM products WHERE id = ?;
-		`, spec.ProductID)
+		row := tx.QueryRowContext(ctx, "SELECT "+productSelectCols+" FROM products WHERE id = ?;", spec.ProductID)
 		prod, err := scanProduct(row)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.PreorderTrackView{}, false, fmt.Errorf("%w: product %d not found", domain.ErrNotFound, spec.ProductID)
@@ -132,6 +129,7 @@ func (s *Store) CreatePreorder(ctx context.Context, in domain.CreatePreorderInpu
 			Unit:           prod.Unit,
 			Weighted:       prod.Weighted,
 			UnitPriceCents: prod.PriceCents,
+			UnitCostCents:  prod.CostCents,
 			QtyMilli:       spec.QtyMilli,
 			LineTotalCents: lineTotal,
 			Notes:          trimMax(spec.Notes, 120),
@@ -190,9 +188,9 @@ func (s *Store) CreatePreorder(ctx context.Context, in domain.CreatePreorderInpu
 
 	itemStmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO order_items (
-			order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+			order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, unit_cost_cents,
 			ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`)
 	if err != nil {
 		return domain.PreorderTrackView{}, false, err
@@ -202,7 +200,7 @@ func (s *Store) CreatePreorder(ctx context.Context, in domain.CreatePreorderInpu
 	for i := range items {
 		if _, err := itemStmt.ExecContext(
 			ctx, orderID, items[i].ProductID, items[i].SKU, items[i].ProductName,
-			items[i].Unit, boolToInt(items[i].Weighted), items[i].UnitPriceCents,
+			items[i].Unit, boolToInt(items[i].Weighted), items[i].UnitPriceCents, items[i].UnitCostCents,
 			items[i].QtyMilli, items[i].QtyMilli, boolToInt(!items[i].Weighted),
 			items[i].LineTotalCents, items[i].Notes,
 		); err != nil {

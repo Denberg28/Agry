@@ -32,6 +32,10 @@ func (s *Store) GetSettings(ctx context.Context) (domain.Settings, error) {
 			if strings.TrimSpace(v) != "" {
 				cfg.StoreName = v
 			}
+		case "branch_code":
+			if strings.TrimSpace(v) != "" {
+				cfg.BranchCode = strings.ToUpper(strings.TrimSpace(v))
+			}
 		case "store_address":
 			cfg.StoreAddress = v
 		case "currency_code":
@@ -78,6 +82,7 @@ func (s *Store) GetSettings(ctx context.Context) (domain.Settings, error) {
 // UpdateSettings validates and atomically persists store settings.
 func (s *Store) UpdateSettings(ctx context.Context, in domain.Settings) (domain.Settings, error) {
 	in.StoreName = strings.TrimSpace(in.StoreName)
+	in.BranchCode = strings.ToUpper(strings.TrimSpace(in.BranchCode))
 	in.StoreAddress = strings.TrimSpace(in.StoreAddress)
 	in.CurrencyCode = strings.ToUpper(strings.TrimSpace(in.CurrencyCode))
 	in.CurrencySymbol = strings.TrimSpace(in.CurrencySymbol)
@@ -85,6 +90,12 @@ func (s *Store) UpdateSettings(ctx context.Context, in domain.Settings) (domain.
 
 	if in.StoreName == "" {
 		return in, fmt.Errorf("%w: store_name is required", domain.ErrInvalidInput)
+	}
+	if in.BranchCode == "" {
+		in.BranchCode = "MAIN"
+	}
+	if len(in.BranchCode) > 24 {
+		in.BranchCode = in.BranchCode[:24]
 	}
 	if in.CurrencyCode == "" {
 		in.CurrencyCode = "PHP"
@@ -135,6 +146,7 @@ func (s *Store) UpdateSettings(ctx context.Context, in domain.Settings) (domain.
 
 	pairs := map[string]string{
 		"store_name":        in.StoreName,
+		"branch_code":       in.BranchCode,
 		"store_address":     in.StoreAddress,
 		"currency_code":     in.CurrencyCode,
 		"currency_symbol":   in.CurrencySymbol,

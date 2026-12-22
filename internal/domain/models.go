@@ -54,17 +54,21 @@ const (
 
 // Product represents an agricultural catalog item priced per 1.000 unit.
 type Product struct {
-	ID            int64  `json:"id"`
-	SKU           string `json:"sku"`
-	Name          string `json:"name"`
-	Category      string `json:"category"`
-	Unit          string `json:"unit"`
-	PriceCents    int64  `json:"price_cents"`
-	Weighted      bool   `json:"weighted"`
-	StockMilli    int64  `json:"stock_milli"`
-	LowStockMilli int64  `json:"low_stock_milli"`
-	Active        bool   `json:"active"`
-	UpdatedAt     string `json:"updated_at"`
+	ID              int64  `json:"id"`
+	SKU             string `json:"sku"`
+	Name            string `json:"name"`
+	Category        string `json:"category"`
+	Unit            string `json:"unit"`
+	PriceCents      int64  `json:"price_cents"`
+	CostCents       int64  `json:"cost_cents"`
+	Weighted        bool   `json:"weighted"`
+	StockMilli      int64  `json:"stock_milli"`
+	LowStockMilli   int64  `json:"low_stock_milli"`
+	ReorderQtyMilli int64  `json:"reorder_qty_milli"`
+	PackUnit        string `json:"pack_unit,omitempty"`
+	PackSizeMilli   int64  `json:"pack_size_milli,omitempty"`
+	Active          bool   `json:"active"`
+	UpdatedAt       string `json:"updated_at"`
 }
 
 // OrderItem represents a single product line on a drive-thru ticket.
@@ -78,6 +82,7 @@ type OrderItem struct {
 	Unit            string `json:"unit"`
 	Weighted        bool   `json:"weighted"`
 	UnitPriceCents  int64  `json:"unit_price_cents"`
+	UnitCostCents   int64  `json:"unit_cost_cents"`
 	OrderedQtyMilli int64  `json:"ordered_qty_milli"`
 	QtyMilli        int64  `json:"qty_milli"`
 	WeightVerified  bool   `json:"weight_verified"`
@@ -130,9 +135,10 @@ type Order struct {
 	Items                    []OrderItem   `json:"items"`
 }
 
-// Settings stores operator-editable store details, tax rate, preorder slots, and SLA targets.
+// Settings stores operator-editable store details, branch code, tax rate, preorder slots, and SLA targets.
 type Settings struct {
 	StoreName        string   `json:"store_name"`
+	BranchCode       string   `json:"branch_code"`
 	StoreAddress     string   `json:"store_address"`
 	CurrencyCode     string   `json:"currency_code"`
 	CurrencySymbol   string   `json:"currency_symbol"`
@@ -625,10 +631,265 @@ type CloseShiftInput struct {
 	ClosedBy         string `json:"closed_by"`
 }
 
+// Domain — Phase 4 Agricultural Inventory Management & Business Reporting
+
+const (
+	POStatusDraft     = "DRAFT"
+	POStatusOrdered   = "ORDERED"
+	POStatusPartial   = "PARTIAL"
+	POStatusReceived  = "RECEIVED"
+	POStatusCancelled = "CANCELLED"
+
+	LotStatusActive   = "ACTIVE"
+	LotStatusDepleted = "DEPLETED"
+	LotStatusExpired  = "EXPIRED"
+	LotStatusDisposed = "DISPOSED"
+
+	AdjSpoilage   = "SPOILAGE"
+	AdjWastage    = "WASTAGE"
+	AdjDamage     = "DAMAGE"
+	AdjShrinkage  = "SHRINKAGE"
+	AdjStocktake  = "STOCKTAKE"
+	AdjCorrection = "CORRECTION"
+)
+
+// Supplier represents an agricultural farm, trader, or wholesale vendor.
+type Supplier struct {
+	ID          int64  `json:"id"`
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	ContactName string `json:"contact_name"`
+	Phone       string `json:"phone"`
+	Address     string `json:"address"`
+	Notes       string `json:"notes"`
+	Active      bool   `json:"active"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
+}
+
+// PurchaseOrderItem represents one ordered/received line item on a supplier purchase order.
+type PurchaseOrderItem struct {
+	ID               int64  `json:"id"`
+	POID             int64  `json:"po_id"`
+	ProductID        int64  `json:"product_id"`
+	SKU              string `json:"sku"`
+	ProductName      string `json:"product_name"`
+	Unit             string `json:"unit"`
+	OrderedQtyMilli  int64  `json:"ordered_qty_milli"`
+	ReceivedQtyMilli int64  `json:"received_qty_milli"`
+	UnitCostCents    int64  `json:"unit_cost_cents"`
+	LineCostCents    int64  `json:"line_cost_cents"`
+	LotCode          string `json:"lot_code,omitempty"`
+	ExpiryDate       string `json:"expiry_date,omitempty"`
+}
+
+// PurchaseOrder tracks a farm/wholesale procurement order and receiving lifecycle.
+type PurchaseOrder struct {
+	ID                int64               `json:"id"`
+	PONumber          string              `json:"po_number"`
+	SupplierID        int64               `json:"supplier_id"`
+	SupplierName      string              `json:"supplier_name"`
+	Status            string              `json:"status"`
+	ExpectedDate      string              `json:"expected_date,omitempty"`
+	TotalCostCents    int64               `json:"total_cost_cents"`
+	ReceivedCostCents int64               `json:"received_cost_cents"`
+	Notes             string              `json:"notes"`
+	CreatedBy         string              `json:"created_by"`
+	CreatedAt         string              `json:"created_at"`
+	UpdatedAt         string              `json:"updated_at"`
+	ReceivedAt        string              `json:"received_at,omitempty"`
+	Items             []PurchaseOrderItem `json:"items"`
+}
+
+// CreatePOItemInput specifies one item line when creating a supplier purchase order.
+// PackCount > 0 converts using the product's pack_size_milli (e.g., 2 sacks * 25 kg = 50 kg).
+type CreatePOItemInput struct {
+	ProductID       int64  `json:"product_id"`
+	OrderedQtyMilli int64  `json:"ordered_qty_milli"`
+	PackCount       int64  `json:"pack_count,omitempty"`
+	UnitCostCents   int64  `json:"unit_cost_cents"`
+	LotCode         string `json:"lot_code,omitempty"`
+	ExpiryDate      string `json:"expiry_date,omitempty"`
+}
+
+// CreatePOInput creates a new supplier purchase order.
+type CreatePOInput struct {
+	SupplierID   int64               `json:"supplier_id"`
+	PONumber     string              `json:"po_number,omitempty"`
+	ExpectedDate string              `json:"expected_date,omitempty"`
+	Notes        string              `json:"notes"`
+	CreatedBy    string              `json:"created_by,omitempty"`
+	Items        []CreatePOItemInput `json:"items"`
+}
+
+// ReceivePOItemInput specifies actual accepted quantity, unit cost, lot code, and expiry on receiving.
+type ReceivePOItemInput struct {
+	POItemID         int64  `json:"po_item_id"`
+	ReceivedQtyMilli int64  `json:"received_qty_milli"`
+	UnitCostCents    int64  `json:"unit_cost_cents,omitempty"`
+	LotCode          string `json:"lot_code,omitempty"`
+	ExpiryDate       string `json:"expiry_date,omitempty"`
+}
+
+// ReceivePOInput receives/accepts partial or full supplier PO items into stock and lot ledger.
+type ReceivePOInput struct {
+	Notes string               `json:"notes"`
+	Actor string               `json:"actor,omitempty"`
+	Items []ReceivePOItemInput `json:"items"`
+}
+
+// InventoryLot tracks a received agricultural batch with optional expiry date (FEFO).
+type InventoryLot struct {
+	ID                int64  `json:"id"`
+	ProductID         int64  `json:"product_id"`
+	SKU               string `json:"sku"`
+	ProductName       string `json:"product_name"`
+	Unit              string `json:"unit"`
+	SupplierID        int64  `json:"supplier_id"`
+	SupplierName      string `json:"supplier_name"`
+	POID              int64  `json:"po_id"`
+	LotCode           string `json:"lot_code"`
+	ReceivedQtyMilli  int64  `json:"received_qty_milli"`
+	RemainingQtyMilli int64  `json:"remaining_qty_milli"`
+	UnitCostCents     int64  `json:"unit_cost_cents"`
+	ReceivedAt        string `json:"received_at"`
+	ExpiryDate        string `json:"expiry_date,omitempty"`
+	Status            string `json:"status"`
+	Notes             string `json:"notes"`
+}
+
+// InventoryAdjustment records spoilage, wastage, damage, shrinkage, stocktake, or correction.
+type InventoryAdjustment struct {
+	ID              int64  `json:"id"`
+	BusinessDate    string `json:"business_date"`
+	ProductID       int64  `json:"product_id"`
+	SKU             string `json:"sku"`
+	ProductName     string `json:"product_name"`
+	Unit            string `json:"unit"`
+	LotID           int64  `json:"lot_id,omitempty"`
+	LotCode         string `json:"lot_code,omitempty"`
+	AdjustmentType  string `json:"adjustment_type"`
+	DeltaMilli      int64  `json:"delta_milli"`
+	BeforeMilli     int64  `json:"before_milli"`
+	AfterMilli      int64  `json:"after_milli"`
+	UnitCostCents   int64  `json:"unit_cost_cents"`
+	CostImpactCents int64  `json:"cost_impact_cents"`
+	Reason          string `json:"reason"`
+	Actor           string `json:"actor"`
+	CreatedAt       string `json:"created_at"`
+}
+
+// InventoryAdjustmentInput records a mandatory-reason wastage, spoilage, or manual stock adjustment.
+type InventoryAdjustmentInput struct {
+	ProductID      int64  `json:"product_id"`
+	LotID          int64  `json:"lot_id,omitempty"`
+	AdjustmentType string `json:"adjustment_type"` // SPOILAGE, WASTAGE, DAMAGE, SHRINKAGE, CORRECTION
+	DeltaMilli     int64  `json:"delta_milli"`     // negative for loss/wastage, positive for gain
+	Reason         string `json:"reason"`
+	Actor          string `json:"actor,omitempty"`
+}
+
+// StocktakeLineInput records physical count for one product during a stocktake session.
+type StocktakeLineInput struct {
+	ProductID    int64 `json:"product_id"`
+	CountedMilli int64 `json:"counted_milli"`
+}
+
+// StocktakeInput commits an atomic physical inventory stocktake across multiple products.
+type StocktakeInput struct {
+	Reason string               `json:"reason"`
+	Actor  string               `json:"actor,omitempty"`
+	Items  []StocktakeLineInput `json:"items"`
+}
+
+// ProductValuationRow summarizes exact cost and retail valuation for one active product.
+type ProductValuationRow struct {
+	ProductID        int64  `json:"product_id"`
+	SKU              string `json:"sku"`
+	Name             string `json:"name"`
+	Category         string `json:"category"`
+	Unit             string `json:"unit"`
+	StockMilli       int64  `json:"stock_milli"`
+	LowStockMilli    int64  `json:"low_stock_milli"`
+	ReorderQtyMilli  int64  `json:"reorder_qty_milli"`
+	CostCents        int64  `json:"cost_cents"`
+	PriceCents       int64  `json:"price_cents"`
+	CostValueCents   int64  `json:"cost_value_cents"`
+	RetailValueCents int64  `json:"retail_value_cents"`
+	LowStock         bool   `json:"low_stock"`
+}
+
+// InventoryValuationReport summarizes total stock cost/retail value, reorder alerts, and expiring lots.
+type InventoryValuationReport struct {
+	BranchCode            string                `json:"branch_code"`
+	StoreName             string                `json:"store_name"`
+	AsOfDate              string                `json:"as_of_date"`
+	TotalSKUs             int                   `json:"total_skus"`
+	LowStockCount         int                   `json:"low_stock_count"`
+	ExpiringSoonCount     int                   `json:"expiring_soon_count"`
+	ExpiredLotsCount      int                   `json:"expired_lots_count"`
+	TotalCostValueCents   int64                 `json:"total_cost_value_cents"`
+	TotalRetailValueCents int64                 `json:"total_retail_value_cents"`
+	PotentialMarginCents  int64                 `json:"potential_margin_cents"`
+	Products              []ProductValuationRow `json:"products"`
+	ExpiringLots          []InventoryLot        `json:"expiring_lots"`
+}
+
+// ProductProfitRow aggregates revenue, COGS, and gross profit per SKU over a date range.
+type ProductProfitRow struct {
+	SKU          string `json:"sku"`
+	ProductName  string `json:"product_name"`
+	Unit         string `json:"unit"`
+	QtySoldMilli int64  `json:"qty_sold_milli"`
+	RevenueCents int64  `json:"revenue_cents"`
+	COGSCents    int64  `json:"cogs_cents"`
+	ProfitCents  int64  `json:"profit_cents"`
+	MarginBps    int64  `json:"margin_bps"`
+}
+
+// SupplierPurchaseSummary aggregates procurement volume per supplier.
+type SupplierPurchaseSummary struct {
+	SupplierID        int64  `json:"supplier_id"`
+	SupplierName      string `json:"supplier_name"`
+	POCount           int    `json:"po_count"`
+	TotalCostCents    int64  `json:"total_cost_cents"`
+	ReceivedCostCents int64  `json:"received_cost_cents"`
+	LastReceivedAt    string `json:"last_received_at,omitempty"`
+}
+
+// BusinessReport provides Philippine-time sales, profitability, refund/void, wastage, and supplier analytics.
+type BusinessReport struct {
+	BranchCode        string                    `json:"branch_code"`
+	StoreName         string                    `json:"store_name"`
+	FromDate          string                    `json:"from_date"`
+	ToDate            string                    `json:"to_date"`
+	CompletedOrders   int                       `json:"completed_orders"`
+	VoidedOrders      int                       `json:"voided_orders"`
+	CancelledOrders   int                       `json:"cancelled_orders"`
+	AbandonedOrders   int                       `json:"abandoned_orders"`
+	GrossSalesCents   int64                     `json:"gross_sales_cents"`
+	DiscountsCents    int64                     `json:"discounts_cents"`
+	TaxCents          int64                     `json:"tax_cents"`
+	NetSalesCents     int64                     `json:"net_sales_cents"`
+	COGSCents         int64                     `json:"cogs_cents"`
+	GrossProfitCents  int64                     `json:"gross_profit_cents"`
+	MarginBps         int64                     `json:"margin_bps"`
+	VoidedSalesCents  int64                     `json:"voided_sales_cents"`
+	RefundCount       int                       `json:"refund_count"`
+	RefundedCents     int64                     `json:"refunded_cents"`
+	WastageCount      int                       `json:"wastage_count"`
+	WastageCostCents  int64                     `json:"wastage_cost_cents"`
+	ByPaymentMethod   map[string]int64          `json:"by_payment_method"`
+	ProductProfit     []ProductProfitRow        `json:"product_profit"`
+	SupplierPurchases []SupplierPurchaseSummary `json:"supplier_purchases"`
+	RecentWastage     []InventoryAdjustment     `json:"recent_wastage"`
+}
+
 // DefaultSettings returns the authoritative initial settings for a new installation.
 func DefaultSettings() Settings {
 	return Settings{
 		StoreName:        "Agry Drive-Thru Market",
+		BranchCode:       "MAIN",
 		StoreAddress:     "Local Farm-to-Car Agri Hub",
 		CurrencyCode:     "PHP",
 		CurrencySymbol:   "₱",

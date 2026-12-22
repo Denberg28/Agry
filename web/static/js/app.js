@@ -3380,9 +3380,13 @@ function openQuickPriceModal(product) {
       category: product.category,
       unit: product.unit,
       price_cents: newPriceCents,
+      cost_cents: product.cost_cents || 0,
       weighted: product.weighted,
       stock_milli: product.stock_milli,
       low_stock_milli: product.low_stock_milli,
+      reorder_qty_milli: product.reorder_qty_milli || 0,
+      pack_unit: product.pack_unit || "",
+      pack_size_milli: product.pack_size_milli || 0,
       active: product.active,
     };
     try {
@@ -3466,8 +3470,12 @@ function openProductModal(existing = null) {
     category: el("input", { id: "prod-category", class: "input", value: existing?.category || "Vegetables" }),
     unit: el("input", { id: "prod-unit", class: "input", value: existing?.unit || "kg" }),
     price: el("input", { id: "prod-price", class: "input num", type: "number", step: "0.01", min: "0", value: existing ? (existing.price_cents / 100).toFixed(2) : "0.00" }),
+    cost: el("input", { id: "prod-cost", class: "input num", type: "number", step: "0.01", min: "0", value: existing ? ((existing.cost_cents || 0) / 100).toFixed(2) : "0.00" }),
     stock: el("input", { id: "prod-stock", class: "input num", type: "number", step: "0.1", value: existing ? formatMilli(existing.stock_milli) : "50" }),
     low: el("input", { id: "prod-low", class: "input num", type: "number", step: "0.1", min: "0", value: existing ? formatMilli(existing.low_stock_milli) : "5" }),
+    reorder: el("input", { id: "prod-reorder", class: "input num", type: "number", step: "0.1", min: "0", value: existing ? formatMilli(existing.reorder_qty_milli || 0) : "0" }),
+    packUnit: el("input", { id: "prod-pack-unit", class: "input", value: existing?.pack_unit || "", placeholder: "e.g. sack, crate" }),
+    packSize: el("input", { id: "prod-pack-size", class: "input num", type: "number", step: "0.1", min: "0", value: existing ? formatMilli(existing.pack_size_milli || 0) : "0" }),
     weighted: el("input", { type: "checkbox", checked: existing ? existing.weighted : true }),
     active: el("input", { type: "checkbox", checked: existing ? existing.active : true }),
   };
@@ -3480,13 +3488,17 @@ function openProductModal(existing = null) {
         el("div", {}, [el("label", { class: "label", for: "prod-sku", text: "SKU / Barcode" }), f.sku]),
         el("div", {}, [el("label", { class: "label", for: "prod-name", text: "Product Name" }), f.name]),
         el("div", {}, [el("label", { class: "label", for: "prod-category", text: "Category" }), f.category]),
-        el("div", {}, [el("label", { class: "label", for: "prod-unit", text: "Unit (kg, sack, tray, bundle, pc)" }), f.unit]),
+        el("div", {}, [el("label", { class: "label", for: "prod-unit", text: "Base Unit (kg, pc, tray)" }), f.unit]),
       ]),
-      el("div", { class: "modal-section-label", text: "Pricing & Inventory" }),
+      el("div", { class: "modal-section-label", text: "Pricing, Cost & Stock Control" }),
       el("div", { class: "form-grid" }, [
-        el("div", {}, [el("label", { class: "label", for: "prod-price", text: `Price per unit (${state.settings.currency_symbol})` }), f.price]),
+        el("div", {}, [el("label", { class: "label", for: "prod-price", text: `Sell Price / unit (${state.settings.currency_symbol})` }), f.price]),
+        el("div", {}, [el("label", { class: "label", for: "prod-cost", text: `Unit Cost / COGS (${state.settings.currency_symbol})` }), f.cost]),
         el("div", {}, [el("label", { class: "label", for: "prod-stock", text: "Stock on hand" }), f.stock]),
-        el("div", {}, [el("label", { class: "label", for: "prod-low", text: "Low-stock alert threshold" }), f.low]),
+        el("div", {}, [el("label", { class: "label", for: "prod-low", text: "Low-stock threshold" }), f.low]),
+        el("div", {}, [el("label", { class: "label", for: "prod-reorder", text: "Suggested reorder qty" }), f.reorder]),
+        el("div", {}, [el("label", { class: "label", for: "prod-pack-unit", text: "Bulk Pack Unit (e.g. sack)" }), f.packUnit]),
+        el("div", {}, [el("label", { class: "label", for: "prod-pack-size", text: "Base units per bulk pack" }), f.packSize]),
       ]),
       el("div", { class: "pill-row" }, [
         el("label", { style: "display: inline-flex; align-items: center; gap: 6px; font-size: 14px;" }, [f.weighted, "Weighted produce (allow decimals)"]),
@@ -3507,9 +3519,13 @@ function openProductModal(existing = null) {
             category: f.category.value.trim(),
             unit: f.unit.value.trim(),
             price_cents: parseDecimalToCents(f.price.value),
+            cost_cents: parseDecimalToCents(f.cost.value),
             weighted: f.weighted.checked,
             stock_milli: Math.round((Number(f.stock.value) || 0) * 1000),
             low_stock_milli: Math.max(0, Math.round((Number(f.low.value) || 0) * 1000)),
+            reorder_qty_milli: Math.max(0, Math.round((Number(f.reorder.value) || 0) * 1000)),
+            pack_unit: f.packUnit.value.trim(),
+            pack_size_milli: Math.max(0, Math.round((Number(f.packSize.value) || 0) * 1000)),
             active: f.active.checked,
           };
           try {
@@ -3831,8 +3847,716 @@ async function handleVerifyDB() {
   }
 }
 
+// ==========================================================================
+// Phase 4 — Agricultural Procurement, Lots, Wastage, Stocktake & Business Reports
+// ==========================================================================
+async function openSuppliersPOModal() {
+  try {
+    const [supRes, poRes] = await Promise.all([api.listSuppliers(true), api.listPurchaseOrders({ limit: 50 })]);
+    const suppliers = supRes.suppliers || [];
+    const pos = poRes.purchase_orders || [];
+    const sym = state.settings.currency_symbol;
+
+    const codeIn = el("input", { class: "input", placeholder: "Code (optional, e.g. SUP-BENGUET)" });
+    const nameIn = el("input", { class: "input", placeholder: "Farm / Supplier Name *" });
+    const contactIn = el("input", { class: "input", placeholder: "Contact Person" });
+    const phoneIn = el("input", { class: "input", placeholder: "Phone" });
+
+    const addSupRow = el("div", { class: "form-grid", style: "margin-bottom: 10px;" }, [
+      el("div", {}, [el("label", { class: "label", text: "Supplier Code" }), codeIn]),
+      el("div", {}, [el("label", { class: "label", text: "Supplier Name" }), nameIn]),
+      el("div", {}, [el("label", { class: "label", text: "Contact" }), contactIn]),
+      el("div", {}, [el("label", { class: "label", text: "Phone" }), phoneIn]),
+    ]);
+
+    const supTable = suppliers.length
+      ? el("table", { class: "data-table" }, [
+          el("thead", {}, [el("tr", {}, [el("th", { text: "Code" }), el("th", { text: "Supplier" }), el("th", { text: "Contact / Phone" })])]),
+          el(
+            "tbody",
+            {},
+            suppliers.map((s) =>
+              el("tr", {}, [
+                el("td", { class: "sku-tag", text: s.code }),
+                el("td", { style: "font-weight: 600;", text: s.name }),
+                el("td", { text: [s.contact_name, s.phone].filter(Boolean).join(" • ") || "—" }),
+              ])
+            )
+          ),
+        ])
+      : el("p", { style: "margin: 0; font-size: 13px; color: var(--ui-ink-muted);", text: "No suppliers yet. Add your first farm/coop supplier above." });
+
+    const poTable = pos.length
+      ? el("table", { class: "data-table" }, [
+          el("thead", {}, [
+            el("tr", {}, [
+              el("th", { text: "PO #" }),
+              el("th", { text: "Supplier" }),
+              el("th", { text: "Status" }),
+              el("th", { text: "Ordered / Received" }),
+              el("th", { text: "Actions" }),
+            ]),
+          ]),
+          el(
+            "tbody",
+            {},
+            pos.map((po) =>
+              el("tr", {}, [
+                el("td", { class: "sku-tag", text: po.po_number }),
+                el("td", { text: po.supplier_name }),
+                el("td", {}, [
+                  el("span", {
+                    class: `badge ${po.status === "RECEIVED" ? "badge-paid" : po.status === "CANCELLED" ? "badge-void" : "badge-warn"}`,
+                    text: po.status,
+                  }),
+                ]),
+                el("td", {
+                  class: "money",
+                  text: `${formatMoney(po.total_cost_cents, sym)} / ${formatMoney(po.received_cost_cents, sym)}`,
+                }),
+                el("td", {}, [
+                  po.status === "ORDERED" || po.status === "PARTIAL"
+                    ? el("div", { class: "pill-row" }, [
+                        el("button", {
+                          class: "btn btn-sm btn-primary",
+                          type: "button",
+                          text: "Receive",
+                          onClick: () => openReceivePOModal(po),
+                        }),
+                        po.status === "ORDERED"
+                          ? el("button", {
+                              class: "btn btn-sm btn-danger",
+                              type: "button",
+                              text: "Cancel",
+                              onClick: async () => {
+                                try {
+                                  await api.cancelPurchaseOrder(po.id);
+                                  toast(`Cancelled ${po.po_number}`);
+                                  openSuppliersPOModal();
+                                } catch (err) {
+                                  if (!handleAdminAuthError(err)) toast(err.message, true);
+                                }
+                              },
+                            })
+                          : null,
+                      ])
+                    : el("span", { style: "font-size: 12px; color: var(--ui-ink-muted);", text: po.received_at ? po.received_at.slice(0, 10) : "—" }),
+                ]),
+              ])
+            )
+          ),
+        ])
+      : el("p", { style: "margin: 0; font-size: 13px; color: var(--ui-ink-muted);", text: "No purchase orders created yet." });
+
+    openModal(
+      "Suppliers & Purchase Orders",
+      [
+        el("div", { class: "modal-section-label", text: "Add Farm / Cooperative Supplier" }),
+        addSupRow,
+        el("div", { class: "pill-row", style: "margin-bottom: 12px;" }, [
+          el("button", {
+            class: "btn btn-sm btn-primary",
+            type: "button",
+            text: "+ Save Supplier",
+            onClick: async () => {
+              if (!nameIn.value.trim()) {
+                toast("Supplier name is required", true);
+                return;
+              }
+              try {
+                await api.createSupplier({
+                  code: codeIn.value.trim(),
+                  name: nameIn.value.trim(),
+                  contact_name: contactIn.value.trim(),
+                  phone: phoneIn.value.trim(),
+                });
+                toast(`Added supplier ${nameIn.value.trim()}`);
+                openSuppliersPOModal();
+              } catch (err) {
+                if (!handleAdminAuthError(err)) toast(err.message, true);
+              }
+            },
+          }),
+          el("button", {
+            class: "btn btn-sm btn-info",
+            type: "button",
+            text: "+ Create Purchase Order",
+            onClick: () => openCreatePOModal(suppliers),
+          }),
+          el("a", { class: "btn btn-sm", href: "/api/v1/interop/purchases.csv", text: "Export Purchases CSV" }),
+        ]),
+        el("div", { class: "modal-section-label", text: `Purchase Orders (${pos.length})` }),
+        el("div", { class: "table-wrap", style: "max-height: 220px; overflow-y: auto;" }, [poTable]),
+        el("div", { class: "modal-section-label", text: `Registered Suppliers (${suppliers.length})` }),
+        el("div", { class: "table-wrap", style: "max-height: 160px; overflow-y: auto;" }, [supTable]),
+      ],
+      [el("button", { class: "btn", type: "button", text: "Close", onClick: closeModal })]
+    );
+  } catch (err) {
+    if (!handleAdminAuthError(err, () => openSuppliersPOModal())) toast(err.message, true);
+  }
+}
+
+function openCreatePOModal(suppliers) {
+  if (!suppliers || !suppliers.length) {
+    toast("Add a supplier first before creating a Purchase Order", true);
+    return;
+  }
+  const supSel = el(
+    "select",
+    { class: "select" },
+    suppliers.filter((s) => s.active).map((s) => el("option", { value: String(s.id), text: `${s.name} (${s.code})` }))
+  );
+  const expIn = el("input", { class: "input", type: "date", value: todayLocalISO() });
+  const prodSel = el(
+    "select",
+    { class: "select" },
+    state.allProducts.map((p) =>
+      el("option", {
+        value: String(p.id),
+        text: `${p.sku} — ${p.name} (${p.unit}${p.pack_size_milli > 0 ? `, 1 ${p.pack_unit || "pack"}=${formatMilli(p.pack_size_milli)} ${p.unit}` : ""})`,
+      })
+    )
+  );
+  const qtyIn = el("input", { class: "input num", type: "number", step: "0.1", min: "0", value: "25" });
+  const packIn = el("input", { class: "input num", type: "number", step: "1", min: "0", value: "0", placeholder: "Optional pack count" });
+  const costIn = el("input", { class: "input num", type: "number", step: "0.01", min: "0", value: "0.00" });
+  const lotIn = el("input", { class: "input", placeholder: "Optional lot code" });
+  const expiryIn = el("input", { class: "input", type: "date" });
+  const notesIn = el("input", { class: "input", placeholder: "Delivery / farm batch notes" });
+
+  function syncProdDefaults() {
+    const p = state.allProducts.find((x) => String(x.id) === prodSel.value);
+    if (p) costIn.value = ((p.cost_cents || 0) / 100).toFixed(2);
+  }
+  prodSel.addEventListener("change", syncProdDefaults);
+  syncProdDefaults();
+
+  openModal(
+    "Create Purchase Order",
+    [
+      el("div", { class: "form-grid" }, [
+        el("div", {}, [el("label", { class: "label", text: "Supplier" }), supSel]),
+        el("div", {}, [el("label", { class: "label", text: "Expected Delivery Date" }), expIn]),
+        el("div", { style: "grid-column: 1 / -1;" }, [el("label", { class: "label", text: "Agricultural Product" }), prodSel]),
+        el("div", {}, [el("label", { class: "label", text: "Order Qty (base units)" }), qtyIn]),
+        el("div", {}, [el("label", { class: "label", text: "OR Bulk Pack Count" }), packIn]),
+        el("div", {}, [el("label", { class: "label", text: `Unit Cost (${state.settings.currency_symbol})` }), costIn]),
+        el("div", {}, [el("label", { class: "label", text: "Lot / Harvest Batch Code" }), lotIn]),
+        el("div", {}, [el("label", { class: "label", text: "Expiry / Best-Before Date" }), expiryIn]),
+        el("div", { style: "grid-column: 1 / -1;" }, [el("label", { class: "label", text: "Notes" }), notesIn]),
+      ]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Back", onClick: () => openSuppliersPOModal() }),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Create Purchase Order",
+        onClick: async () => {
+          const packs = Math.trunc(Number(packIn.value) || 0);
+          const qtyMilli = packs > 0 ? 0 : Math.round((Number(qtyIn.value) || 0) * 1000);
+          try {
+            const po = await api.createPurchaseOrder({
+              supplier_id: Number(supSel.value),
+              expected_date: expIn.value,
+              notes: notesIn.value.trim(),
+              items: [
+                {
+                  product_id: Number(prodSel.value),
+                  ordered_qty_milli: qtyMilli,
+                  pack_count: packs,
+                  unit_cost_cents: parseDecimalToCents(costIn.value),
+                  lot_code: lotIn.value.trim(),
+                  expiry_date: expiryIn.value,
+                },
+              ],
+            });
+            toast(`Created ${po.po_number}`);
+            openSuppliersPOModal();
+          } catch (err) {
+            if (!handleAdminAuthError(err)) toast(err.message, true);
+          }
+        },
+      }),
+    ]
+  );
+}
+
+function openReceivePOModal(po) {
+  const rows = (po.items || []).map((it) => {
+    const rem = Math.max(0, it.ordered_qty_milli - it.received_qty_milli);
+    return {
+      po_item_id: it.id,
+      sku: it.sku,
+      name: it.product_name,
+      unit: it.unit,
+      qtyIn: el("input", { class: "input num", type: "number", step: "0.1", min: "0", value: formatMilli(rem || it.ordered_qty_milli), style: "width: 90px;" }),
+      costIn: el("input", { class: "input num", type: "number", step: "0.01", min: "0", value: (it.unit_cost_cents / 100).toFixed(2), style: "width: 95px;" }),
+      lotIn: el("input", { class: "input", value: it.lot_code || "", placeholder: "Auto LOT", style: "width: 120px;" }),
+      expIn: el("input", { class: "input", type: "date", value: it.expiry_date || "", style: "width: 140px;" }),
+    };
+  });
+  const notesIn = el("input", { class: "input", placeholder: "Receiving / quality inspection notes" });
+
+  openModal(
+    `Receive Purchase Order — ${po.po_number}`,
+    [
+      el("p", { style: "margin: 0; font-size: 13px; color: var(--ui-ink-secondary);", text: `Supplier: ${po.supplier_name}. Receiving updates product stock, recalculates weighted moving-average unit cost, and creates traceable harvest lots.` }),
+      el("div", { class: "table-wrap" }, [
+        el("table", { class: "data-table" }, [
+          el("thead", {}, [
+            el("tr", {}, [
+              el("th", { text: "Product" }),
+              el("th", { text: "Recv Qty" }),
+              el("th", { text: "Unit Cost" }),
+              el("th", { text: "Lot Code" }),
+              el("th", { text: "Expiry" }),
+            ]),
+          ]),
+          el(
+            "tbody",
+            {},
+            rows.map((r) =>
+              el("tr", {}, [
+                el("td", { text: `${r.sku} — ${r.name} (${r.unit})` }),
+                el("td", {}, [r.qtyIn]),
+                el("td", {}, [r.costIn]),
+                el("td", {}, [r.lotIn]),
+                el("td", {}, [r.expIn]),
+              ])
+            )
+          ),
+        ]),
+      ]),
+      el("div", {}, [el("label", { class: "label", text: "Receiving Notes" }), notesIn]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Back", onClick: () => openSuppliersPOModal() }),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Confirm Stock Acceptance",
+        onClick: async () => {
+          const items = rows
+            .map((r) => ({
+              po_item_id: r.po_item_id,
+              received_qty_milli: Math.round((Number(r.qtyIn.value) || 0) * 1000),
+              unit_cost_cents: parseDecimalToCents(r.costIn.value),
+              lot_code: r.lotIn.value.trim(),
+              expiry_date: r.expIn.value,
+            }))
+            .filter((x) => x.received_qty_milli > 0);
+          if (!items.length) {
+            toast("Enter a positive received quantity", true);
+            return;
+          }
+          try {
+            const updated = await api.receivePurchaseOrder(po.id, { notes: notesIn.value.trim(), items });
+            toast(`Received ${updated.po_number} (${updated.status})`);
+            await syncAll();
+            openSuppliersPOModal();
+          } catch (err) {
+            if (!handleAdminAuthError(err)) toast(err.message, true);
+          }
+        },
+      }),
+    ]
+  );
+}
+
+async function openLotsModal(expiringOnly = false) {
+  try {
+    const res = await api.listInventoryLots(expiringOnly ? { status: "ACTIVE", expiring_days: 7 } : { status: "ACTIVE" });
+    const lots = res.lots || [];
+    const sym = state.settings.currency_symbol;
+    const today = todayLocalISO();
+
+    const table = lots.length
+      ? el("table", { class: "data-table" }, [
+          el("thead", {}, [
+            el("tr", {}, [
+              el("th", { text: "Lot Code" }),
+              el("th", { text: "Product" }),
+              el("th", { text: "Supplier" }),
+              el("th", { text: "Remaining" }),
+              el("th", { text: "Cost" }),
+              el("th", { text: "Expiry" }),
+              el("th", { text: "Action" }),
+            ]),
+          ]),
+          el(
+            "tbody",
+            {},
+            lots.map((l) => {
+              const expired = l.expiry_date && l.expiry_date < today;
+              return el("tr", {}, [
+                el("td", { class: "sku-tag", text: l.lot_code }),
+                el("td", { style: "font-weight: 600;", text: `${l.product_name} (${l.sku})` }),
+                el("td", { text: l.supplier_name || "—" }),
+                el("td", { class: "num", text: `${formatMilli(l.remaining_qty_milli)} / ${formatMilli(l.received_qty_milli)} ${l.unit}` }),
+                el("td", { class: "money", text: formatMoney(l.unit_cost_cents, sym) }),
+                el("td", {}, [
+                  el("span", {
+                    class: `badge ${expired ? "badge-void" : l.expiry_date ? "badge-warn" : "badge-paid"}`,
+                    text: l.expiry_date || "No expiry",
+                  }),
+                ]),
+                el("td", {}, [
+                  el("button", {
+                    class: "btn btn-sm btn-danger",
+                    type: "button",
+                    text: "Dispose",
+                    onClick: () => requireAdminAction(() => openWastageModal(l), ["ADMIN", "MANAGER"]),
+                  }),
+                ]),
+              ]);
+            })
+          ),
+        ])
+      : el("p", { style: "margin: 0; color: var(--ui-ink-muted);", text: expiringOnly ? "No lots expiring within 7 days." : "No active lots recorded yet. Receive a Purchase Order to track harvest lots and expiry dates." });
+
+    openModal(
+      expiringOnly ? "Expiring Lots (Next 7 Days — FEFO)" : "Inventory Lots & Expiry (FEFO)",
+      [
+        el("div", { class: "pill-row" }, [
+          el("button", { class: `btn btn-sm ${!expiringOnly ? "btn-primary" : ""}`, type: "button", text: "All Active Lots", onClick: () => openLotsModal(false) }),
+          el("button", { class: `btn btn-sm ${expiringOnly ? "btn-danger" : ""}`, type: "button", text: "Expiring ≤ 7 Days", onClick: () => openLotsModal(true) }),
+        ]),
+        el("div", { class: "table-wrap", style: "max-height: 360px; overflow-y: auto;" }, [table]),
+      ],
+      [el("button", { class: "btn", type: "button", text: "Close", onClick: closeModal })]
+    );
+  } catch (err) {
+    if (!handleAdminAuthError(err)) toast(err.message, true);
+  }
+}
+
+async function openWastageModal(prefillLot = null) {
+  const sym = state.settings.currency_symbol;
+  const prodSel = el(
+    "select",
+    { class: "select" },
+    state.allProducts.map((p) =>
+      el("option", { value: String(p.id), selected: prefillLot && prefillLot.product_id === p.id, text: `${p.sku} — ${p.name} (Stock: ${formatMilli(p.stock_milli)} ${p.unit})` })
+    )
+  );
+  const typeSel = el("select", { class: "select" }, [
+    el("option", { value: "SPOILAGE", text: "SPOILAGE — Perishable / rotten produce" }),
+    el("option", { value: "WASTAGE", text: "WASTAGE — Trim / unsellable waste" }),
+    el("option", { value: "DAMAGE", text: "DAMAGE — Crushed / broken packaging" }),
+    el("option", { value: "SHRINKAGE", text: "SHRINKAGE — Moisture / weighing loss" }),
+    el("option", { value: "CORRECTION", text: "CORRECTION — Manual +/- inventory fix" }),
+  ]);
+  const qtyIn = el("input", {
+    class: "input num",
+    type: "number",
+    step: "0.1",
+    value: prefillLot ? formatMilli(prefillLot.remaining_qty_milli) : "1",
+  });
+  const reasonIn = el("input", {
+    class: "input",
+    maxlength: "240",
+    placeholder: "Mandatory reason (e.g. bruised tomatoes after storm, expired harvest lot)",
+  });
+
+  let recentRows = [];
+  try {
+    const res = await api.listInventoryAdjustments({ limit: 15 });
+    recentRows = res.adjustments || [];
+  } catch (_) {}
+
+  const histTable = recentRows.length
+    ? el("table", { class: "data-table" }, [
+        el("thead", {}, [el("tr", {}, [el("th", { text: "Date" }), el("th", { text: "Type" }), el("th", { text: "Product" }), el("th", { text: "Delta" }), el("th", { text: "Cost Impact" }), el("th", { text: "Reason" })])]),
+        el(
+          "tbody",
+          {},
+          recentRows.map((a) =>
+            el("tr", {}, [
+              el("td", { class: "num", text: a.business_date }),
+              el("td", {}, [el("span", { class: "badge badge-void", text: a.adjustment_type })]),
+              el("td", { text: `${a.sku} — ${a.product_name}` }),
+              el("td", { class: "num", text: `${formatMilli(a.delta_milli)} ${a.unit}` }),
+              el("td", { class: "money", text: formatMoney(a.cost_impact_cents, sym) }),
+              el("td", { text: a.reason }),
+            ])
+          )
+        ),
+      ])
+    : el("p", { style: "margin: 0; font-size: 12.5px; color: var(--ui-ink-muted);", text: "No wastage or adjustments logged yet." });
+
+  openModal(
+    prefillLot ? `Dispose Lot ${prefillLot.lot_code} — ${prefillLot.product_name}` : "Record Spoilage, Wastage & Inventory Adjustment",
+    [
+      el("div", { class: "form-grid" }, [
+        el("div", { style: "grid-column: 1 / -1;" }, [el("label", { class: "label", text: "Product" }), prodSel]),
+        el("div", {}, [el("label", { class: "label", text: "Adjustment Type" }), typeSel]),
+        el("div", {}, [el("label", { class: "label", text: "Quantity (base units)" }), qtyIn]),
+        el("div", { style: "grid-column: 1 / -1;" }, [el("label", { class: "label", text: "Mandatory Reason" }), reasonIn]),
+      ]),
+      el("div", { class: "pill-row" }, [
+        el("a", { class: "btn btn-sm", href: "/api/v1/interop/wastage.csv", text: "Export Wastage CSV" }),
+      ]),
+      el("div", { class: "modal-section-label", text: "Recent Wastage & Adjustments" }),
+      el("div", { class: "table-wrap", style: "max-height: 200px; overflow-y: auto;" }, [histTable]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        class: "btn btn-danger",
+        type: "button",
+        text: "Record Adjustment",
+        onClick: async () => {
+          const reason = reasonIn.value.trim();
+          if (!reason) {
+            toast("Mandatory adjustment reason is required", true);
+            return;
+          }
+          const deltaMilli = Math.round((Number(qtyIn.value) || 0) * 1000);
+          if (!deltaMilli) {
+            toast("Enter a non-zero quantity", true);
+            return;
+          }
+          try {
+            const adj = await api.recordInventoryAdjustment({
+              product_id: Number(prodSel.value),
+              lot_id: prefillLot ? prefillLot.id : 0,
+              adjustment_type: typeSel.value,
+              delta_milli: deltaMilli,
+              reason,
+            });
+            toast(`Logged ${adj.adjustment_type} (${formatMilli(adj.delta_milli)} ${adj.unit}, impact ${formatMoney(adj.cost_impact_cents, sym)})`);
+            await syncAll();
+            openWastageModal(null);
+          } catch (err) {
+            if (!handleAdminAuthError(err)) toast(err.message, true);
+          }
+        },
+      }),
+    ]
+  );
+  reasonIn.focus();
+}
+
+function openStocktakeModal() {
+  const reasonIn = el("input", { class: "input", value: `Physical Count ${todayLocalISO()}`, placeholder: "Mandatory stocktake label/reason" });
+  const rows = state.allProducts.map((p) => ({
+    product: p,
+    input: el("input", {
+      class: "input num",
+      type: "number",
+      step: "0.1",
+      min: "0",
+      placeholder: formatMilli(p.stock_milli),
+      style: "width: 100px;",
+    }),
+  }));
+
+  openModal(
+    "Physical Stocktake (Atomic Count Reconciliation)",
+    [
+      el("p", { style: "margin: 0; font-size: 13px; color: var(--ui-ink-secondary);", text: "Enter actual counted quantities for any SKUs being audited. Leave blank to skip a product. Variances are posted atomically to stock_movements and inventory_adjustments." }),
+      el("div", {}, [el("label", { class: "label", text: "Stocktake Label / Reason (Required)" }), reasonIn]),
+      el("div", { class: "table-wrap", style: "max-height: 320px; overflow-y: auto;" }, [
+        el("table", { class: "data-table" }, [
+          el("thead", {}, [el("tr", {}, [el("th", { text: "SKU" }), el("th", { text: "Product" }), el("th", { text: "System Stock" }), el("th", { text: "Counted Qty" })])]),
+          el(
+            "tbody",
+            {},
+            rows.map((r) =>
+              el("tr", {}, [
+                el("td", { class: "sku-tag", text: r.product.sku }),
+                el("td", { text: r.product.name }),
+                el("td", { class: "num", text: `${formatMilli(r.product.stock_milli)} ${r.product.unit}` }),
+                el("td", {}, [r.input]),
+              ])
+            )
+          ),
+        ]),
+      ]),
+    ],
+    [
+      el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }),
+      el("button", {
+        class: "btn btn-primary",
+        type: "button",
+        text: "Commit Stocktake",
+        onClick: async () => {
+          const reason = reasonIn.value.trim();
+          if (!reason) {
+            toast("Stocktake reason/label is required", true);
+            return;
+          }
+          const items = rows
+            .filter((r) => r.input.value.trim() !== "")
+            .map((r) => ({
+              product_id: r.product.id,
+              counted_milli: Math.max(0, Math.round((Number(r.input.value) || 0) * 1000)),
+            }));
+          if (!items.length) {
+            toast("Enter at least one counted quantity", true);
+            return;
+          }
+          try {
+            const res = await api.commitStocktake({ reason, items });
+            closeModal();
+            toast(`Committed stocktake for ${(res.adjustments || []).length} product(s)`);
+            await syncAll();
+          } catch (err) {
+            if (!handleAdminAuthError(err)) toast(err.message, true);
+          }
+        },
+      }),
+    ]
+  );
+}
+
+async function openInventoryValuationModal() {
+  try {
+    const rep = await api.inventoryValuation(7);
+    const sym = state.settings.currency_symbol;
+    openModal(
+      `Inventory Valuation — Branch ${rep.branch_code} (${rep.as_of_date})`,
+      [
+        el("div", { class: "kpi-row" }, [
+          kpiCard("Cost Value", formatMoney(rep.total_cost_value_cents, sym)),
+          kpiCard("Retail Value", formatMoney(rep.total_retail_value_cents, sym)),
+          kpiCard("Potential Margin", formatMoney(rep.potential_margin_cents, sym)),
+          kpiCard("Low Stock SKUs", String(rep.low_stock_count)),
+          kpiCard("Expiring / Expired Lots", `${rep.expiring_soon_count} / ${rep.expired_lots_count}`),
+        ]),
+        el("div", { class: "table-wrap", style: "max-height: 330px; overflow-y: auto;" }, [
+          el("table", { class: "data-table" }, [
+            el("thead", {}, [
+              el("tr", {}, [
+                el("th", { text: "SKU" }),
+                el("th", { text: "Product" }),
+                el("th", { text: "Stock" }),
+                el("th", { text: "Unit Cost" }),
+                el("th", { text: "Cost Val" }),
+                el("th", { text: "Retail Val" }),
+                el("th", { text: "Status" }),
+              ]),
+            ]),
+            el(
+              "tbody",
+              {},
+              (rep.products || []).map((r) =>
+                el("tr", {}, [
+                  el("td", { class: "sku-tag", text: r.sku }),
+                  el("td", { text: r.name }),
+                  el("td", { class: "num", text: `${formatMilli(r.stock_milli)} ${r.unit}` }),
+                  el("td", { class: "money", text: formatMoney(r.cost_cents, sym) }),
+                  el("td", { class: "money", text: formatMoney(r.cost_value_cents, sym) }),
+                  el("td", { class: "money", text: formatMoney(r.retail_value_cents, sym) }),
+                  el("td", {}, [
+                    el("span", {
+                      class: `badge ${r.low_stock ? "badge-void" : "badge-paid"}`,
+                      text: r.low_stock ? `REORDER${r.reorder_qty_milli ? ` (${formatMilli(r.reorder_qty_milli)})` : ""}` : "OK",
+                    }),
+                  ]),
+                ])
+              )
+            ),
+          ]),
+        ]),
+      ],
+      [
+        el("a", { class: "btn btn-info", href: "/api/v1/interop/inventory-valuation.csv", text: "Export Valuation CSV" }),
+        el("button", { class: "btn", type: "button", text: "Close", onClick: closeModal }),
+      ]
+    );
+  } catch (err) {
+    if (!handleAdminAuthError(err)) toast(err.message, true);
+  }
+}
+
+async function openBusinessReportModal(fromDate = "", toDate = "") {
+  const f = fromDate || $("report-date")?.value || todayLocalISO();
+  const t = toDate || f;
+  try {
+    const rep = await api.businessReport(f, t);
+    const sym = state.settings.currency_symbol;
+    const fromIn = el("input", { class: "input", type: "date", value: rep.from_date, style: "width: 150px;" });
+    const toIn = el("input", { class: "input", type: "date", value: rep.to_date, style: "width: 150px;" });
+
+    const profitTable = (rep.product_profit || []).length
+      ? el("table", { class: "data-table" }, [
+          el("thead", {}, [el("tr", {}, [el("th", { text: "SKU" }), el("th", { text: "Product" }), el("th", { text: "Sold" }), el("th", { text: "Revenue" }), el("th", { text: "COGS" }), el("th", { text: "Gross Profit" }), el("th", { text: "Margin" })])]),
+          el(
+            "tbody",
+            {},
+            rep.product_profit.map((p) =>
+              el("tr", {}, [
+                el("td", { class: "sku-tag", text: p.sku }),
+                el("td", { text: p.product_name }),
+                el("td", { class: "num", text: `${formatMilli(p.qty_sold_milli)} ${p.unit}` }),
+                el("td", { class: "money", text: formatMoney(p.revenue_cents, sym) }),
+                el("td", { class: "money", text: formatMoney(p.cogs_cents, sym) }),
+                el("td", { class: "money", style: "font-weight: 700;", text: formatMoney(p.profit_cents, sym) }),
+                el("td", { class: "num", text: `${(p.margin_bps / 100).toFixed(2)}%` }),
+              ])
+            )
+          ),
+        ])
+      : el("p", { style: "margin: 0; font-size: 13px; color: var(--ui-ink-muted);", text: "No completed product sales in this PHT date range." });
+
+    const supTable = (rep.supplier_purchases || []).length
+      ? el("table", { class: "data-table" }, [
+          el("thead", {}, [el("tr", {}, [el("th", { text: "Supplier" }), el("th", { text: "POs" }), el("th", { text: "Ordered" }), el("th", { text: "Received" })])]),
+          el(
+            "tbody",
+            {},
+            rep.supplier_purchases.map((s) =>
+              el("tr", {}, [
+                el("td", { style: "font-weight: 600;", text: s.supplier_name }),
+                el("td", { class: "num", text: String(s.po_count) }),
+                el("td", { class: "money", text: formatMoney(s.total_cost_cents, sym) }),
+                el("td", { class: "money", text: formatMoney(s.received_cost_cents, sym) }),
+              ])
+            )
+          ),
+        ])
+      : el("p", { style: "margin: 0; font-size: 13px; color: var(--ui-ink-muted);", text: "No supplier purchase orders in this date range." });
+
+    const qs = `from=${encodeURIComponent(rep.from_date)}&to=${encodeURIComponent(rep.to_date)}`;
+    openModal(
+      `Business & Profitability Report — Branch ${rep.branch_code} (PHT)`,
+      [
+        el("div", { class: "pill-row" }, [
+          fromIn,
+          el("span", { text: "to", style: "font-size: 13px;" }),
+          toIn,
+          el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Refresh Range", onClick: () => openBusinessReportModal(fromIn.value, toIn.value) }),
+        ]),
+        el("div", { class: "kpi-row" }, [
+          kpiCard("Net Sales", formatMoney(rep.net_sales_cents, sym)),
+          kpiCard("COGS", formatMoney(rep.cogs_cents, sym)),
+          kpiCard("Gross Profit", `${formatMoney(rep.gross_profit_cents, sym)} (${(rep.margin_bps / 100).toFixed(1)}%)`),
+          kpiCard("Wastage Loss", `${rep.wastage_count} (${formatMoney(rep.wastage_cost_cents, sym)})`),
+          kpiCard("Voids / Refunds", `${formatMoney(rep.voided_sales_cents, sym)} / ${formatMoney(rep.refunded_cents, sym)}`),
+        ]),
+        el("div", { class: "modal-section-label", text: "Per-Product Profitability (Immutable Order Cost Snapshots)" }),
+        el("div", { class: "table-wrap", style: "max-height: 200px; overflow-y: auto;" }, [profitTable]),
+        el("div", { class: "modal-section-label", text: "Supplier Purchase History" }),
+        el("div", { class: "table-wrap", style: "max-height: 150px; overflow-y: auto;" }, [supTable]),
+      ],
+      [
+        el("a", { class: "btn btn-info", href: `/api/v1/interop/profitability.csv?${qs}`, text: "Profitability CSV" }),
+        el("a", { class: "btn", href: `/api/v1/interop/wastage.csv?${qs}`, text: "Wastage CSV" }),
+        el("a", { class: "btn", href: "/api/v1/interop/purchases.csv", text: "Purchases CSV" }),
+        el("button", { class: "btn", type: "button", text: "Close", onClick: closeModal }),
+      ]
+    );
+  } catch (err) {
+    if (!handleAdminAuthError(err)) toast(err.message, true);
+  }
+}
+
 function renderSettingsForm() {
   const s = state.settings;
+  if ($("set-branch-code")) $("set-branch-code").value = s.branch_code || "MAIN";
   $("set-store-name").value = s.store_name || "";
   $("set-store-address").value = s.store_address || "";
   $("set-currency-code").value = s.currency_code || "PHP";
@@ -3848,7 +4572,7 @@ function renderSettingsForm() {
   if (state.health && state.health.db) {
     const db = state.health.db;
     $("health-summary").textContent =
-      `Agry v${state.health.version} • SQLite ${db.journal_mode.toUpperCase()} (schema v${db.schema_version}) • DB: ${db.db_path}`;
+      `Agry v${state.health.version} • Branch ${s.branch_code || "MAIN"} • SQLite ${db.journal_mode.toUpperCase()} (schema v${db.schema_version}) • DB: ${db.db_path}`;
   }
 }
 
@@ -3937,6 +4661,12 @@ function bindEvents() {
   $("btn-lan-pin").addEventListener("click", openLanPinModal);
   if ($("btn-manage-staff")) $("btn-manage-staff").addEventListener("click", () => requireAdminAction(() => openStaffManagementModal(), ["ADMIN"]));
   if ($("btn-security-audit")) $("btn-security-audit").addEventListener("click", () => requireAdminAction(() => openSecurityAuditModal(), ["ADMIN", "MANAGER"]));
+  if ($("btn-suppliers-po")) $("btn-suppliers-po").addEventListener("click", () => requireAdminAction(() => openSuppliersPOModal(), ["ADMIN", "MANAGER"]));
+  if ($("btn-inventory-lots")) $("btn-inventory-lots").addEventListener("click", () => openLotsModal(false));
+  if ($("btn-record-wastage")) $("btn-record-wastage").addEventListener("click", () => requireAdminAction(() => openWastageModal(null), ["ADMIN", "MANAGER"]));
+  if ($("btn-stocktake")) $("btn-stocktake").addEventListener("click", () => requireAdminAction(() => openStocktakeModal(), ["ADMIN", "MANAGER"]));
+  if ($("btn-inventory-valuation")) $("btn-inventory-valuation").addEventListener("click", () => openInventoryValuationModal());
+  if ($("btn-business-report")) $("btn-business-report").addEventListener("click", () => openBusinessReportModal());
   if ($("btn-receive-stock")) $("btn-receive-stock").addEventListener("click", () => requireAdminAction(() => openReceiveStockModal(), ["ADMIN", "MANAGER"]));
   if ($("btn-stock-log")) $("btn-stock-log").addEventListener("click", openStockLogModal);
   if ($("btn-verify-db")) $("btn-verify-db").addEventListener("click", () => requireAdminAction(() => handleVerifyDB(), ["ADMIN"]));
@@ -3997,6 +4727,7 @@ function bindEvents() {
   $("settings-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const payload = {
+      branch_code: $("set-branch-code") ? $("set-branch-code").value.trim() : "MAIN",
       store_name: $("set-store-name").value.trim(),
       store_address: $("set-store-address").value.trim(),
       currency_code: $("set-currency-code").value.trim(),

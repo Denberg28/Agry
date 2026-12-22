@@ -269,14 +269,15 @@
         <section id="view-catalog" class="view-panel hidden" aria-label="Catalog, Reports and System Tools">
           <div class="card">
             <div class="section-header">
-              <h2>Daily Shift Z-Report</h2>
+              <h2>Daily Shift Z-Report &amp; Business Analytics (PHT)</h2>
               <div class="pill-row">
                 <input id="report-date" class="input" type="date" style="width: 155px; min-height: 30px;" />
                 <button id="btn-load-report" class="btn btn-sm" type="button">Load Report</button>
+                <button id="btn-business-report" class="btn btn-sm btn-primary" type="button">Business &amp; Profit Report</button>
                 <button id="btn-open-shifts-report" class="btn btn-sm" type="button">Cashier Shifts</button>
                 <button id="btn-payment-reconcile" class="btn btn-sm btn-info" type="button">Payment Reconciliation</button>
                 <button id="btn-offline-payments" class="btn btn-sm hidden" type="button">Online Payments: ON</button>
-                <a id="link-export-report-csv" class="btn btn-sm btn-primary" href="/api/v1/interop/orders.csv">Export Orders CSV</a>
+                <a id="link-export-report-csv" class="btn btn-sm" href="/api/v1/interop/orders.csv">Orders CSV</a>
                 <a id="link-export-payments-csv" class="btn btn-sm" href="/api/v1/interop/payments.csv">Payments CSV</a>
                 <a id="link-export-shifts-csv" class="btn btn-sm" href="/api/v1/interop/shifts.csv">Shifts CSV</a>
               </div>
@@ -287,13 +288,18 @@
 
           <div class="card">
             <div class="section-header">
-              <h2>Agricultural Product Catalog</h2>
+              <h2>Agricultural Product Catalog &amp; Inventory Control</h2>
               <div class="pill-row">
-                <button id="btn-receive-stock" class="btn btn-sm btn-info" type="button">Receive Stock (Batch)</button>
+                <button id="btn-suppliers-po" class="btn btn-sm btn-primary" type="button">Suppliers &amp; POs</button>
+                <button id="btn-inventory-lots" class="btn btn-sm" type="button">Lots &amp; Expiry</button>
+                <button id="btn-record-wastage" class="btn btn-sm btn-danger" type="button">Spoilage / Wastage</button>
+                <button id="btn-stocktake" class="btn btn-sm" type="button">Stocktake</button>
+                <button id="btn-inventory-valuation" class="btn btn-sm btn-info" type="button">Valuation</button>
+                <button id="btn-receive-stock" class="btn btn-sm" type="button">Quick Batch Receive</button>
                 <button id="btn-add-product" class="btn btn-sm btn-primary" type="button">+ Add Product</button>
                 <button id="btn-stock-log" class="btn btn-sm" type="button">Stock Log</button>
-                <a class="btn btn-sm" href="/api/v1/interop/catalog.csv">Export Catalog CSV</a>
-                <label id="label-import-csv" class="btn btn-sm" for="input-import-csv">Import Catalog CSV</label>
+                <a class="btn btn-sm" href="/api/v1/interop/catalog.csv">Catalog CSV</a>
+                <label id="label-import-csv" class="btn btn-sm" for="input-import-csv">Import CSV</label>
                 <input id="input-import-csv" type="file" accept=".csv,text/csv" class="hidden" />
               </div>
             </div>
@@ -328,6 +334,10 @@
               </div>
             </div>
             <form id="settings-form" class="form-grid">
+              <div>
+                <label class="label" for="set-branch-code">Branch Code</label>
+                <input id="set-branch-code" class="input" type="text" maxlength="32" placeholder="e.g. MAIN, LAGUNA-01" />
+              </div>
               <div>
                 <label class="label" for="set-store-name">Store Name</label>
                 <input id="set-store-name" class="input" type="text" required />

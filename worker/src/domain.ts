@@ -60,6 +60,7 @@ export function validateStrongPassword(username: string, password: string): void
 
 export function defaultSettings(): Settings {
   return {
+    branch_code: "MAIN",
     store_name: "Agry Drive-Thru Market",
     store_address: "Local Farm-to-Car Agri Hub",
     currency_code: "PHP",

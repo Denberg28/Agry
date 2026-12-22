@@ -54,6 +54,11 @@ Designed for budget Windows 10/11 PCs and laptops: **single standalone executabl
 - **Packing Assignment, Scale Verification & Recall**: Assign packers or re-route lanes, verify actual scale weights (**Needs Scale** → **Weighed ✓** with exact centavo recalculation), recall ready tickets with a mandatory audit reason, verify customer pickup (**Claim Code / Vehicle Tag / Order #**), and flag no-show/abandoned orders with stock restoration control.
 - **Cashier Shift & Cash Drawer Reconciliation**: Open shifts with an opening float, record `PAID_IN` / `PAID_OUT` / `CASH_DROP` movements, track real-time expected cash drawer balance, close shifts with physical cash count & Over/Short variance, and export **Shifts CSV** (`/api/v1/interop/shifts.csv`).
 
+### Agricultural Inventory Management & Philippine-Time Business Reporting
+- **Suppliers, Purchase Orders & Bulk Pack Conversion**: Register farm/coop suppliers, configure bulk pack conversions (`1 sack = 25 kg`), create purchase orders, and receive partial/full deliveries that update stock, recalculate weighted moving-average `cost_cents`, and log traceable **Lots & Expiry** (FEFO).
+- **Spoilage/Wastage & Physical Stocktake**: Log `SPOILAGE`, `WASTAGE`, `DAMAGE`, `SHRINKAGE`, or `CORRECTION` with a mandatory reason and optional lot disposal, or commit multi-SKU **Physical Stocktake** variance counts atomically.
+- **Valuation, Profitability & Excel/LibreOffice CSVs (PHT)**: Track exact stock cost/retail valuation, low-stock reorder alerts, expiring lots, and Philippine-time (`UTC+8`) sales/COGS/gross profit using immutable order-item cost snapshots. Export formula-safe CSVs: `/api/v1/interop/inventory-valuation.csv`, `wastage.csv`, `profitability.csv`, and `purchases.csv`.
+
 ### Staff Accounts, RBAC & Batch Stock Acceptance
 - Agry uses individual staff accounts with **Role-Based Access Control (RBAC)**:
   - **`ADMIN`**: Full access, Staff Account management (**Manage Staff**), **Verify DB Integrity**, and **Download SQLite Backup (.db)**.

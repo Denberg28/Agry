@@ -148,11 +148,18 @@ func requiresLANPin(r *http.Request) bool {
 			strings.HasPrefix(r.URL.Path, "/api/v1/audit/"),
 			strings.HasPrefix(r.URL.Path, "/api/v1/users"),
 			strings.HasPrefix(r.URL.Path, "/api/v1/shifts"),
+			strings.HasPrefix(r.URL.Path, "/api/v1/suppliers"),
+			strings.HasPrefix(r.URL.Path, "/api/v1/purchase-orders"),
+			strings.HasPrefix(r.URL.Path, "/api/v1/inventory/"),
 			r.URL.Path == "/api/v1/payments/reconciliation",
 			r.URL.Path == "/api/v1/payments/webhooks",
 			r.URL.Path == "/api/v1/interop/orders.csv",
 			r.URL.Path == "/api/v1/interop/payments.csv",
 			r.URL.Path == "/api/v1/interop/shifts.csv",
+			r.URL.Path == "/api/v1/interop/inventory-valuation.csv",
+			r.URL.Path == "/api/v1/interop/wastage.csv",
+			r.URL.Path == "/api/v1/interop/profitability.csv",
+			r.URL.Path == "/api/v1/interop/purchases.csv",
 			r.URL.Path == "/api/v1/interop/backup.db":
 			return true
 		default:
@@ -197,6 +204,21 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/inventory/receive", s.handleReceiveStockBatch)
 	s.mux.HandleFunc("GET /api/v1/inventory/movements", s.handleListStockMovements)
 
+	// API — Agricultural Procurement, Lots, Wastage, Stocktake & Valuation (Phase 4)
+	s.mux.HandleFunc("GET /api/v1/suppliers", s.handleListSuppliers)
+	s.mux.HandleFunc("POST /api/v1/suppliers", s.handleCreateSupplier)
+	s.mux.HandleFunc("PUT /api/v1/suppliers/{id}", s.handleUpdateSupplier)
+	s.mux.HandleFunc("GET /api/v1/purchase-orders", s.handleListPurchaseOrders)
+	s.mux.HandleFunc("POST /api/v1/purchase-orders", s.handleCreatePurchaseOrder)
+	s.mux.HandleFunc("GET /api/v1/purchase-orders/{id}", s.handleGetPurchaseOrder)
+	s.mux.HandleFunc("POST /api/v1/purchase-orders/{id}/receive", s.handleReceivePurchaseOrder)
+	s.mux.HandleFunc("POST /api/v1/purchase-orders/{id}/cancel", s.handleCancelPurchaseOrder)
+	s.mux.HandleFunc("GET /api/v1/inventory/lots", s.handleListInventoryLots)
+	s.mux.HandleFunc("GET /api/v1/inventory/adjustments", s.handleListInventoryAdjustments)
+	s.mux.HandleFunc("POST /api/v1/inventory/adjustments", s.handleRecordInventoryAdjustment)
+	s.mux.HandleFunc("POST /api/v1/inventory/stocktake", s.handleCommitStocktake)
+	s.mux.HandleFunc("GET /api/v1/inventory/valuation", s.handleInventoryValuation)
+
 	s.mux.HandleFunc("GET /api/v1/orders", s.handleListOrders)
 	s.mux.HandleFunc("POST /api/v1/orders", s.handleCreateOrder)
 	s.mux.HandleFunc("GET /api/v1/orders/{id}", s.handleGetOrder)
@@ -234,6 +256,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/webhooks/payments/{provider}", s.handlePaymentWebhook)
 
 	s.mux.HandleFunc("GET /api/v1/reports/daily", s.handleDailyReport)
+	s.mux.HandleFunc("GET /api/v1/reports/business", s.handleBusinessReport)
 
 	// API — Public Android Customer Preorder endpoints (least-privilege)
 	s.mux.HandleFunc("GET /api/v1/preorder/catalog", s.handlePreorderCatalog)
@@ -246,6 +269,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/interop/orders.csv", s.handleExportOrdersCSV)
 	s.mux.HandleFunc("GET /api/v1/interop/payments.csv", s.handleExportPaymentsCSV)
 	s.mux.HandleFunc("GET /api/v1/interop/shifts.csv", s.handleExportShiftsCSV)
+	s.mux.HandleFunc("GET /api/v1/interop/inventory-valuation.csv", s.handleExportInventoryValuationCSV)
+	s.mux.HandleFunc("GET /api/v1/interop/wastage.csv", s.handleExportWastageCSV)
+	s.mux.HandleFunc("GET /api/v1/interop/profitability.csv", s.handleExportProfitabilityCSV)
+	s.mux.HandleFunc("GET /api/v1/interop/purchases.csv", s.handleExportPurchasesCSV)
 	s.mux.HandleFunc("GET /api/v1/interop/backup.db", s.handleDownloadBackup)
 	s.mux.HandleFunc("GET /api/v1/interop/preorder-qr.svg", s.handlePreorderQR)
 

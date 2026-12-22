@@ -94,6 +94,45 @@ export const api = {
   receiveStockBatch: (payload) => request("/api/v1/inventory/receive", { method: "POST", body: payload }),
   listStockMovements: (limit = 50) => request(`/api/v1/inventory/movements?limit=${limit}`),
 
+  // Phase 4 — Suppliers, Purchase Orders, Lots, Wastage, Stocktake, Valuation & Business Reporting
+  listSuppliers: (includeInactive = false) =>
+    request(`/api/v1/suppliers?include_inactive=${includeInactive ? "1" : "0"}`),
+  createSupplier: (payload) => request("/api/v1/suppliers", { method: "POST", body: payload }),
+  updateSupplier: (id, payload) => request(`/api/v1/suppliers/${id}`, { method: "PUT", body: payload }),
+  listPurchaseOrders: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set("status", params.status);
+    if (params.supplier_id) qs.set("supplier_id", String(params.supplier_id));
+    if (params.limit) qs.set("limit", String(params.limit));
+    return request(`/api/v1/purchase-orders?${qs.toString()}`);
+  },
+  createPurchaseOrder: (payload) => request("/api/v1/purchase-orders", { method: "POST", body: payload }),
+  receivePurchaseOrder: (id, payload) =>
+    request(`/api/v1/purchase-orders/${id}/receive`, { method: "POST", body: payload }),
+  cancelPurchaseOrder: (id) => request(`/api/v1/purchase-orders/${id}/cancel`, { method: "POST", body: {} }),
+  listInventoryLots: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.product_id) qs.set("product_id", String(params.product_id));
+    if (params.status) qs.set("status", params.status);
+    if (params.expiring_days) qs.set("expiring_days", String(params.expiring_days));
+    return request(`/api/v1/inventory/lots?${qs.toString()}`);
+  },
+  listInventoryAdjustments: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.from) qs.set("from", params.from);
+    if (params.to) qs.set("to", params.to);
+    if (params.type) qs.set("type", params.type);
+    if (params.limit) qs.set("limit", String(params.limit));
+    return request(`/api/v1/inventory/adjustments?${qs.toString()}`);
+  },
+  recordInventoryAdjustment: (payload) =>
+    request("/api/v1/inventory/adjustments", { method: "POST", body: payload }),
+  commitStocktake: (payload) => request("/api/v1/inventory/stocktake", { method: "POST", body: payload }),
+  inventoryValuation: (expiringDays = 7) =>
+    request(`/api/v1/inventory/valuation?expiring_days=${encodeURIComponent(String(expiringDays))}`),
+  businessReport: (from, to) =>
+    request(`/api/v1/reports/business?from=${encodeURIComponent(from || "")}&to=${encodeURIComponent(to || "")}`),
+
   listOrders: (params = {}) => {
     const qs = new URLSearchParams();
     if (params.active) qs.set("active", "1");
@@ -224,7 +263,7 @@ export function connectEvents({ onEvent, onStatus, syncMode = "sse", pollInterva
       retryDelay = 1000;
       onStatus(true);
     });
-    for (const evtName of ["order.created", "order.updated", "preorder.created", "product.updated", "settings.updated"]) {
+    for (const evtName of ["order.created", "order.updated", "preorder.created", "product.updated", "inventory.updated", "settings.updated"]) {
       source.addEventListener(evtName, (e) => {
         onStatus(true);
         let parsed = {};

@@ -873,7 +873,7 @@ export async function handleVerifyDB(req: Request, env: Env): Promise<Response> 
     foreign_key_issues: fkIssues,
     journal_mode: "d1-replicated",
     synchronous_mode: 2,
-    schema_version: 6,
+    schema_version: 7,
     db_size_bytes: 0,
     wal_size_bytes: 0,
     latest_auto_backup: "Cloudflare D1 Time Travel",

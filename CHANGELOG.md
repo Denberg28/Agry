@@ -2,6 +2,26 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.7.0-rc.1] — 2026-12-22 (Test Candidate — Phase 4: Agricultural Inventory Management & Business Reporting)
+
+### Added
+- **Suppliers, Purchase Orders & Pack-to-Base Receiving (SQLite Schema v7 & D1 Migration `0005_inventory_reporting.sql`)**:
+  - Added `suppliers`, `purchase_orders`, and `purchase_order_items` tables with `/api/v1/suppliers` (`GET`/`POST`/`PUT`) and `/api/v1/purchase-orders` (`GET`/`POST`, `/{id}`, `/{id}/receive`, `/{id}/cancel`).
+  - Extended `products` with `cost_cents`, `reorder_qty_milli`, `pack_unit`, and `pack_size_milli` (e.g., `1 sack = 25.000 kg`) so POs accept `pack_count` and convert cleanly to exact milli-units.
+  - Partial/full PO receiving atomically increases stock, recalculates exact integer weighted moving-average `cost_cents`, logs `stock_movements`, and creates traceable harvest lots.
+- **Lot / Batch & Expiry Tracking (FEFO), Spoilage/Wastage & Physical Stocktake**:
+  - Added `inventory_lots` (`GET /api/v1/inventory/lots?product_id=&status=&expiring_days=`) ordered First-Expired-First-Out (FEFO) with expiring-soon and expired alerts.
+  - Added `inventory_adjustments` (`GET`/`POST /api/v1/inventory/adjustments`) for `SPOILAGE`, `WASTAGE`, `DAMAGE`, `SHRINKAGE`, and `CORRECTION` with **mandatory reason**, optional `lot_id` disposal (`DISPOSED`/`DEPLETED`), and exact integer `cost_impact_cents`.
+  - Added atomic multi-product **Physical Stocktake** (`POST /api/v1/inventory/stocktake`) recording `STOCKTAKE` variances across `stock_movements` and `inventory_adjustments`.
+- **Immutable Order Cost Snapshots, Inventory Valuation & Philippine-Time Business Reporting**:
+  - Added `order_items.unit_cost_cents` snapshotted from `products.cost_cents` at order/preorder creation so historical COGS and gross profit remain immutable even after future supplier cost updates.
+  - Added `settings.branch_code` (default `MAIN`), `GET /api/v1/inventory/valuation`, and `GET /api/v1/reports/business?from=YYYY-MM-DD&to=YYYY-MM-DD` (Philippine Standard Time `UTC+8` bounds) reporting sales, COGS, gross profit, margin bps, refunds/voids, wastage losses, per-SKU profitability, and supplier purchase history.
+  - Added 4 Excel/LibreOffice formula-injection-safe CSV exports (`ADMIN`/`MANAGER`): `/api/v1/interop/inventory-valuation.csv`, `/api/v1/interop/wastage.csv`, `/api/v1/interop/profitability.csv`, and `/api/v1/interop/purchases.csv`.
+- **POS UI & Full Go/Cloudflare Parity**:
+  - Added **Suppliers & POs**, **Lots & Expiry**, **Spoilage / Wastage**, **Stocktake**, **Valuation**, and **Business & Profit Report** modals in `web/static/js/app.js` + `index.html`, plus product Cost/Reorder/Pack fields and `Branch Code` setting.
+  - Ported all Phase 4 endpoints and CSV exports 1:1 to `worker/src/procurement.ts` and `worker/src/index.ts`.
+- **Automated Tests**: Added `internal/api/procurement_test.go` (full Go E2E including pack conversion, moving-average cost, immutable COGS snapshot, FEFO lots, spoilage, stocktake, valuation, PHT business report, RBAC `403`, and formula-safe CSVs) and expanded `worker/test/worker.test.ts` (8/8 tests).
+
 ## [0.6.0-rc.1] — 2026-12-21 (Test Candidate — Phase 3: Drive-Through Operational Improvements & Cashier Shifts)
 
 ### Added

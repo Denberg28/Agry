@@ -75,10 +75,7 @@ func (s *Store) CreateOrder(ctx context.Context, in domain.CreateOrderInput) (do
 		if spec.ProductID <= 0 {
 			return domain.Order{}, false, fmt.Errorf("%w: invalid product_id", domain.ErrInvalidInput)
 		}
-		row := tx.QueryRowContext(ctx, `
-			SELECT id, sku, name, category, unit, price_cents, weighted, stock_milli, low_stock_milli, active, updated_at
-			FROM products WHERE id = ?;
-		`, spec.ProductID)
+		row := tx.QueryRowContext(ctx, "SELECT "+productSelectCols+" FROM products WHERE id = ?;", spec.ProductID)
 		prod, err := scanProduct(row)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.Order{}, false, fmt.Errorf("%w: product %d not found", domain.ErrNotFound, spec.ProductID)
@@ -108,6 +105,7 @@ func (s *Store) CreateOrder(ctx context.Context, in domain.CreateOrderInput) (do
 			Unit:            prod.Unit,
 			Weighted:        prod.Weighted,
 			UnitPriceCents:  prod.PriceCents,
+			UnitCostCents:   prod.CostCents,
 			OrderedQtyMilli: spec.QtyMilli,
 			QtyMilli:        spec.QtyMilli,
 			WeightVerified:  !prod.Weighted,
@@ -193,9 +191,9 @@ func (s *Store) CreateOrder(ctx context.Context, in domain.CreateOrderInput) (do
 
 	itemStmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO order_items (
-			order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+			order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, unit_cost_cents,
 			ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`)
 	if err != nil {
 		return domain.Order{}, false, err
@@ -206,7 +204,7 @@ func (s *Store) CreateOrder(ctx context.Context, in domain.CreateOrderInput) (do
 		items[i].OrderID = orderID
 		r, err := itemStmt.ExecContext(
 			ctx, orderID, items[i].ProductID, items[i].SKU, items[i].ProductName,
-			items[i].Unit, boolToInt(items[i].Weighted), items[i].UnitPriceCents,
+			items[i].Unit, boolToInt(items[i].Weighted), items[i].UnitPriceCents, items[i].UnitCostCents,
 			items[i].OrderedQtyMilli, items[i].QtyMilli, boolToInt(items[i].WeightVerified),
 			items[i].LineTotalCents, items[i].Notes,
 		)
@@ -350,7 +348,7 @@ func (s *Store) ListOrders(ctx context.Context, f OrderFilter) ([]domain.Order, 
 		itemArgs[i] = orders[i].ID
 	}
 	itemRows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
-		SELECT id, order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+		SELECT id, order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, unit_cost_cents,
 		       ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
 		FROM order_items WHERE order_id IN (%s) ORDER BY id ASC;
 	`, strings.Join(placeholders, ",")), itemArgs...)
@@ -877,7 +875,7 @@ func scanOrder(r rowScanner) (domain.Order, error) {
 
 func (s *Store) listOrderItems(ctx context.Context, orderID int64) ([]domain.OrderItem, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+		SELECT id, order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, unit_cost_cents,
 		       ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
 		FROM order_items WHERE order_id = ? ORDER BY id ASC;
 	`, orderID)
@@ -890,7 +888,7 @@ func (s *Store) listOrderItems(ctx context.Context, orderID int64) ([]domain.Ord
 
 func listOrderItemsTx(ctx context.Context, tx *sql.Tx, orderID int64) ([]domain.OrderItem, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, order_id, product_id, sku, product_name, unit, weighted, unit_price_cents,
+		SELECT id, order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, unit_cost_cents,
 		       ordered_qty_milli, qty_milli, weight_verified, line_total_cents, notes
 		FROM order_items WHERE order_id = ? ORDER BY id ASC;
 	`, orderID)
@@ -908,7 +906,7 @@ func scanOrderItems(rows *sql.Rows) ([]domain.OrderItem, error) {
 		var weighted, verified int
 		if err := rows.Scan(
 			&it.ID, &it.OrderID, &it.ProductID, &it.SKU, &it.ProductName, &it.Unit,
-			&weighted, &it.UnitPriceCents, &it.OrderedQtyMilli, &it.QtyMilli,
+			&weighted, &it.UnitPriceCents, &it.UnitCostCents, &it.OrderedQtyMilli, &it.QtyMilli,
 			&verified, &it.LineTotalCents, &it.Notes,
 		); err != nil {
 			return nil, err

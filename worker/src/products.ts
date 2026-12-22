@@ -29,12 +29,19 @@ interface ProductRow {
   category: string;
   unit: string;
   price_cents: number;
+  cost_cents: number;
   weighted: number;
   stock_milli: number;
   low_stock_milli: number;
+  reorder_qty_milli: number;
+  pack_unit: string;
+  pack_size_milli: number;
   active: number;
   updated_at: string;
 }
+
+const PRODUCT_SELECT_COLS =
+  "id, sku, name, category, unit, price_cents, cost_cents, weighted, stock_milli, low_stock_milli, reorder_qty_milli, pack_unit, pack_size_milli, active, updated_at";
 
 function mapProduct(r: ProductRow): Product {
   return {
@@ -44,9 +51,13 @@ function mapProduct(r: ProductRow): Product {
     category: r.category,
     unit: r.unit,
     price_cents: Number(r.price_cents),
+    cost_cents: Number(r.cost_cents || 0),
     weighted: Number(r.weighted) !== 0,
     stock_milli: Number(r.stock_milli),
     low_stock_milli: Number(r.low_stock_milli),
+    reorder_qty_milli: Number(r.reorder_qty_milli || 0),
+    pack_unit: r.pack_unit || "",
+    pack_size_milli: Number(r.pack_size_milli || 0),
     active: Number(r.active) !== 0,
     updated_at: r.updated_at,
   };
@@ -60,6 +71,9 @@ export async function getSettings(db: D1Database): Promise<Settings> {
     const k = row.key;
     const v = row.value;
     switch (k) {
+      case "branch_code":
+        if (v.trim()) cfg.branch_code = v.trim();
+        break;
       case "store_name":
         if (v.trim()) cfg.store_name = v;
         break;
@@ -112,6 +126,7 @@ export async function getSettings(db: D1Database): Promise<Settings> {
 
 export async function updateSettings(db: D1Database, input: Partial<Settings>): Promise<Settings> {
   const base = defaultSettings();
+  const branchCode = sanitizePlainText(input.branch_code, 32).toUpperCase() || "MAIN";
   const storeName = sanitizePlainText(input.store_name, 100);
   if (!storeName) throw new HttpError(400, "store_name is required");
 
@@ -132,6 +147,7 @@ export async function updateSettings(db: D1Database, input: Partial<Settings>): 
     : [];
 
   const updated: Settings = {
+    branch_code: branchCode,
     store_name: storeName,
     store_address: sanitizePlainText(input.store_address, 160),
     currency_code: sanitizePlainText(input.currency_code, 8).toUpperCase() || "PHP",
@@ -146,6 +162,7 @@ export async function updateSettings(db: D1Database, input: Partial<Settings>): 
   };
 
   const pairs: [string, string][] = [
+    ["branch_code", updated.branch_code],
     ["store_name", updated.store_name],
     ["store_address", updated.store_address],
     ["currency_code", updated.currency_code],
@@ -175,8 +192,12 @@ export function sanitizeProductInput(raw: Partial<Product>): Omit<Product, "id" 
   const category = sanitizePlainText(raw.category, 60) || "Produce";
   const unit = sanitizePlainText(raw.unit, 24).toLowerCase() || "kg";
   const priceCents = Math.trunc(Number(raw.price_cents ?? 0));
+  let costCents = Math.trunc(Number(raw.cost_cents ?? 0));
   const stockMilli = Math.trunc(Number(raw.stock_milli ?? 0));
   let lowStockMilli = Math.trunc(Number(raw.low_stock_milli ?? 5000));
+  let reorderQtyMilli = Math.trunc(Number(raw.reorder_qty_milli ?? 0));
+  const packUnit = sanitizePlainText(raw.pack_unit, 24).toLowerCase();
+  let packSizeMilli = Math.trunc(Number(raw.pack_size_milli ?? 0));
 
   if (!sku || sku.length > 32 || containsControlChars(sku)) {
     throw new HttpError(400, "SKU must be 1..32 printable characters");
@@ -187,11 +208,20 @@ export function sanitizeProductInput(raw: Partial<Product>): Omit<Product, "id" 
   if (!Number.isSafeInteger(priceCents) || priceCents < 0 || priceCents > MAX_PRICE_CENTS) {
     throw new HttpError(400, "price_cents out of bounds");
   }
+  if (!Number.isSafeInteger(costCents) || costCents < 0 || costCents > MAX_PRICE_CENTS) {
+    costCents = 0;
+  }
   if (!Number.isSafeInteger(stockMilli) || stockMilli < -MAX_STOCK_MILLI || stockMilli > MAX_STOCK_MILLI) {
     throw new HttpError(400, "stock_milli out of bounds");
   }
   if (!Number.isSafeInteger(lowStockMilli) || lowStockMilli < 0 || lowStockMilli > MAX_STOCK_MILLI) {
     lowStockMilli = 0;
+  }
+  if (!Number.isSafeInteger(reorderQtyMilli) || reorderQtyMilli < 0 || reorderQtyMilli > MAX_STOCK_MILLI) {
+    reorderQtyMilli = 0;
+  }
+  if (!Number.isSafeInteger(packSizeMilli) || packSizeMilli < 0 || packSizeMilli > MAX_STOCK_MILLI) {
+    packSizeMilli = 0;
   }
 
   return {
@@ -200,17 +230,21 @@ export function sanitizeProductInput(raw: Partial<Product>): Omit<Product, "id" 
     category,
     unit,
     price_cents: priceCents,
+    cost_cents: costCents,
     weighted: Boolean(raw.weighted),
     stock_milli: stockMilli,
     low_stock_milli: lowStockMilli,
+    reorder_qty_milli: reorderQtyMilli,
+    pack_unit: packUnit,
+    pack_size_milli: packSizeMilli,
     active: raw.active !== undefined ? Boolean(raw.active) : true,
   };
 }
 
 export async function listProducts(db: D1Database, includeInactive: boolean): Promise<Product[]> {
   const sql = includeInactive
-    ? "SELECT id, sku, name, category, unit, price_cents, weighted, stock_milli, low_stock_milli, active, updated_at FROM products ORDER BY category ASC, name ASC;"
-    : "SELECT id, sku, name, category, unit, price_cents, weighted, stock_milli, low_stock_milli, active, updated_at FROM products WHERE active = 1 ORDER BY category ASC, name ASC;";
+    ? `SELECT ${PRODUCT_SELECT_COLS} FROM products ORDER BY category ASC, name ASC;`
+    : `SELECT ${PRODUCT_SELECT_COLS} FROM products WHERE active = 1 ORDER BY category ASC, name ASC;`;
   const res = await db.prepare(sql).all<ProductRow>();
   return (res.results || []).map(mapProduct);
 }
@@ -221,8 +255,8 @@ export async function createProduct(db: D1Database, input: Partial<Product>): Pr
   try {
     const res = await db
       .prepare(
-        `INSERT INTO products (sku, name, category, unit, price_cents, weighted, stock_milli, low_stock_milli, active, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
+        `INSERT INTO products (sku, name, category, unit, price_cents, cost_cents, weighted, stock_milli, low_stock_milli, reorder_qty_milli, pack_unit, pack_size_milli, active, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
       )
       .bind(
         p.sku,
@@ -230,9 +264,13 @@ export async function createProduct(db: D1Database, input: Partial<Product>): Pr
         p.category,
         p.unit,
         p.price_cents,
+        p.cost_cents,
         p.weighted ? 1 : 0,
         p.stock_milli,
         p.low_stock_milli,
+        p.reorder_qty_milli,
+        p.pack_unit,
+        p.pack_size_milli,
         p.active ? 1 : 0,
         now
       )
@@ -255,8 +293,9 @@ export async function updateProduct(db: D1Database, id: number, input: Partial<P
     const res = await db
       .prepare(
         `UPDATE products
-         SET sku = ?, name = ?, category = ?, unit = ?, price_cents = ?, weighted = ?,
-             stock_milli = ?, low_stock_milli = ?, active = ?, updated_at = ?
+         SET sku = ?, name = ?, category = ?, unit = ?, price_cents = ?, cost_cents = ?, weighted = ?,
+             stock_milli = ?, low_stock_milli = ?, reorder_qty_milli = ?, pack_unit = ?, pack_size_milli = ?,
+             active = ?, updated_at = ?
          WHERE id = ?;`
       )
       .bind(
@@ -265,9 +304,13 @@ export async function updateProduct(db: D1Database, id: number, input: Partial<P
         p.category,
         p.unit,
         p.price_cents,
+        p.cost_cents,
         p.weighted ? 1 : 0,
         p.stock_milli,
         p.low_stock_milli,
+        p.reorder_qty_milli,
+        p.pack_unit,
+        p.pack_size_milli,
         p.active ? 1 : 0,
         now,
         id
@@ -297,13 +340,19 @@ export async function deleteProduct(
     .first<{ sku: string; name: string }>();
   if (!prod) throw new HttpError(404, "record not found");
 
-  const [orderRefs, stockRefs] = await db.batch([
+  const [orderRefs, stockRefs, poRefs, lotRefs, adjRefs] = await db.batch([
     db.prepare("SELECT COUNT(*) AS cnt FROM order_items WHERE product_id = ?;").bind(id),
     db.prepare("SELECT COUNT(*) AS cnt FROM stock_movements WHERE product_id = ?;").bind(id),
+    db.prepare("SELECT COUNT(*) AS cnt FROM purchase_order_items WHERE product_id = ?;").bind(id),
+    db.prepare("SELECT COUNT(*) AS cnt FROM inventory_lots WHERE product_id = ?;").bind(id),
+    db.prepare("SELECT COUNT(*) AS cnt FROM inventory_adjustments WHERE product_id = ?;").bind(id),
   ]);
   const totalRefs =
     Number((orderRefs.results?.[0] as { cnt: number } | undefined)?.cnt || 0) +
-    Number((stockRefs.results?.[0] as { cnt: number } | undefined)?.cnt || 0);
+    Number((stockRefs.results?.[0] as { cnt: number } | undefined)?.cnt || 0) +
+    Number((poRefs.results?.[0] as { cnt: number } | undefined)?.cnt || 0) +
+    Number((lotRefs.results?.[0] as { cnt: number } | undefined)?.cnt || 0) +
+    Number((adjRefs.results?.[0] as { cnt: number } | undefined)?.cnt || 0);
 
   if (totalRefs === 0) {
     await db.prepare("DELETE FROM products WHERE id = ?;").bind(id).run();
@@ -335,8 +384,8 @@ export async function upsertProductsBulk(db: D1Database, items: Partial<Product>
       const p = sanitizeProductInput(raw);
       return db
         .prepare(
-          `INSERT INTO products (sku, name, category, unit, price_cents, weighted, stock_milli, low_stock_milli, active, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO products (sku, name, category, unit, price_cents, cost_cents, weighted, stock_milli, low_stock_milli, reorder_qty_milli, pack_unit, pack_size_milli, active, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(sku) DO UPDATE SET
              name = excluded.name,
              category = excluded.category,
@@ -354,9 +403,13 @@ export async function upsertProductsBulk(db: D1Database, items: Partial<Product>
           p.category,
           p.unit,
           p.price_cents,
+          p.cost_cents,
           p.weighted ? 1 : 0,
           p.stock_milli,
           p.low_stock_milli,
+          p.reorder_qty_milli,
+          p.pack_unit,
+          p.pack_size_milli,
           p.active ? 1 : 0,
           now
         );

@@ -27,9 +27,13 @@ export interface Product {
   category: string;
   unit: string;
   price_cents: number;
+  cost_cents: number;
   weighted: boolean;
   stock_milli: number;
   low_stock_milli: number;
+  reorder_qty_milli: number;
+  pack_unit: string;
+  pack_size_milli: number;
   active: boolean;
   updated_at: string;
 }
@@ -43,6 +47,7 @@ export interface OrderItem {
   unit: string;
   weighted: boolean;
   unit_price_cents: number;
+  unit_cost_cents: number;
   ordered_qty_milli: number;
   qty_milli: number;
   weight_verified: boolean;
@@ -141,6 +146,7 @@ export interface AuditEvent {
 }
 
 export interface Settings {
+  branch_code: string;
   store_name: string;
   store_address: string;
   currency_code: string;
@@ -198,6 +204,169 @@ export interface StockReceiveResult {
   movements: StockMovement[];
 }
 
+// Phase 4 — Suppliers, Purchase Orders, Lots, Adjustments, Valuation & Business Reporting
+export interface Supplier {
+  id: number;
+  code: string;
+  name: string;
+  contact_name: string;
+  phone: string;
+  address: string;
+  notes: string;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PurchaseOrderItem {
+  id: number;
+  po_id: number;
+  product_id: number;
+  sku: string;
+  product_name: string;
+  unit: string;
+  ordered_qty_milli: number;
+  received_qty_milli: number;
+  unit_cost_cents: number;
+  line_cost_cents: number;
+  lot_code: string;
+  expiry_date: string;
+}
+
+export interface PurchaseOrder {
+  id: number;
+  po_number: string;
+  supplier_id: number;
+  supplier_name: string;
+  status: string;
+  expected_date: string;
+  total_cost_cents: number;
+  received_cost_cents: number;
+  notes: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  received_at: string;
+  items: PurchaseOrderItem[];
+}
+
+export interface InventoryLot {
+  id: number;
+  product_id: number;
+  sku: string;
+  product_name: string;
+  unit: string;
+  supplier_id: number;
+  supplier_name: string;
+  po_id: number;
+  lot_code: string;
+  received_qty_milli: number;
+  remaining_qty_milli: number;
+  unit_cost_cents: number;
+  received_at: string;
+  expiry_date: string;
+  status: string;
+  notes: string;
+}
+
+export interface InventoryAdjustment {
+  id: number;
+  business_date: string;
+  product_id: number;
+  sku: string;
+  product_name: string;
+  unit: string;
+  lot_id: number;
+  lot_code: string;
+  adjustment_type: string;
+  delta_milli: number;
+  before_milli: number;
+  after_milli: number;
+  unit_cost_cents: number;
+  cost_impact_cents: number;
+  reason: string;
+  actor: string;
+  created_at: string;
+}
+
+export interface ProductValuationRow {
+  product_id: number;
+  sku: string;
+  name: string;
+  category: string;
+  unit: string;
+  stock_milli: number;
+  low_stock_milli: number;
+  reorder_qty_milli: number;
+  cost_cents: number;
+  price_cents: number;
+  cost_value_cents: number;
+  retail_value_cents: number;
+  low_stock: boolean;
+}
+
+export interface InventoryValuationReport {
+  branch_code: string;
+  store_name: string;
+  as_of_date: string;
+  total_skus: number;
+  low_stock_count: number;
+  expiring_soon_count: number;
+  expired_lots_count: number;
+  total_cost_value_cents: number;
+  total_retail_value_cents: number;
+  potential_margin_cents: number;
+  products: ProductValuationRow[];
+  expiring_lots: InventoryLot[];
+}
+
+export interface ProductProfitRow {
+  sku: string;
+  product_name: string;
+  unit: string;
+  qty_sold_milli: number;
+  revenue_cents: number;
+  cogs_cents: number;
+  profit_cents: number;
+  margin_bps: number;
+}
+
+export interface SupplierPurchaseSummary {
+  supplier_id: number;
+  supplier_name: string;
+  po_count: number;
+  total_cost_cents: number;
+  received_cost_cents: number;
+  last_received_at: string;
+}
+
+export interface BusinessReport {
+  branch_code: string;
+  store_name: string;
+  from_date: string;
+  to_date: string;
+  completed_orders: number;
+  voided_orders: number;
+  cancelled_orders: number;
+  abandoned_orders: number;
+  gross_sales_cents: number;
+  discounts_cents: number;
+  tax_cents: number;
+  net_sales_cents: number;
+  cogs_cents: number;
+  gross_profit_cents: number;
+  margin_bps: number;
+  voided_sales_cents: number;
+  refunded_cents: number;
+  refund_count: number;
+  wastage_count: number;
+  wastage_cost_cents: number;
+  by_payment_method: Record<string, number>;
+  product_profit: ProductProfitRow[];
+  supplier_purchases: SupplierPurchaseSummary[];
+  recent_wastage: InventoryAdjustment[];
+}
+
 export type UserRole = "ADMIN" | "MANAGER" | "CASHIER" | "PACKING";
 
 export interface User {
@@ -238,7 +407,7 @@ export class HttpError extends Error {
   }
 }
 
-export const APP_VERSION = "0.6.0-rc.1";
+export const APP_VERSION = "0.7.0-rc.1";
 export const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 
 export function securityHeaders(isHTTPS = false): Record<string, string> {

@@ -69,6 +69,26 @@ import {
   simulateSandboxPayment,
 } from "./payments";
 import {
+  businessReport,
+  cancelPurchaseOrder,
+  commitStocktake,
+  createPurchaseOrder,
+  createSupplier,
+  exportInventoryValuationCSV,
+  exportProfitabilityCSV,
+  exportPurchasesCSV,
+  exportWastageCSV,
+  getPurchaseOrder,
+  inventoryValuationReport,
+  listInventoryAdjustments,
+  listInventoryLots,
+  listPurchaseOrders,
+  listSuppliers,
+  receivePurchaseOrder,
+  recordInventoryAdjustment,
+  updateSupplier,
+} from "./procurement";
+import {
   createProduct,
   deleteProduct,
   getSettings,
@@ -180,7 +200,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       db: {
         db_path: "cloudflare-d1",
         journal_mode: "d1-replicated",
-        schema_version: 6,
+        schema_version: 7,
         product_count: Number((prodRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
         active_order_count: Number((activeRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
         pending_preorder_count: Number((preRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
@@ -362,6 +382,165 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
   if (pathname === "/api/v1/inventory/movements" && method === "GET") {
     const limit = parseInt(url.searchParams.get("limit") || "50", 10) || 50;
     return jsonResponse({ movements: await listStockMovements(env.DB, limit) });
+  }
+
+  // Phase 4 — Suppliers, Purchase Orders, Lots, Wastage, Stocktake & Valuation
+  if (pathname === "/api/v1/suppliers" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    const inc = url.searchParams.get("include_inactive");
+    return jsonResponse({ suppliers: await listSuppliers(env.DB, inc === "1" || inc === "true") });
+  }
+  if (pathname === "/api/v1/suppliers" && method === "POST") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const created = await createSupplier(env.DB, body as never);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "SUPPLIER_CREATED",
+      target_type: "supplier",
+      target_id: String(created.id),
+      detail: `code=${created.code} name=${created.name}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(created, 201);
+  }
+  const supMatch = pathname.match(/^\/api\/v1\/suppliers\/(\d+)$/);
+  if (supMatch && method === "PUT") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const updated = await updateSupplier(env.DB, parsePathId(supMatch[1]), body as never);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "SUPPLIER_UPDATED",
+      target_type: "supplier",
+      target_id: String(updated.id),
+      detail: `code=${updated.code} name=${updated.name} active=${updated.active}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(updated);
+  }
+
+  if (pathname === "/api/v1/purchase-orders" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    const status = url.searchParams.get("status") || "";
+    const supplierId = parseInt(url.searchParams.get("supplier_id") || "0", 10) || 0;
+    const limit = parseInt(url.searchParams.get("limit") || "50", 10) || 50;
+    return jsonResponse({ purchase_orders: await listPurchaseOrders(env.DB, status, supplierId, limit) });
+  }
+  if (pathname === "/api/v1/purchase-orders" && method === "POST") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    body.created_by = actor.username;
+    const created = await createPurchaseOrder(env.DB, body as never);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "PO_CREATED",
+      target_type: "purchase_order",
+      target_id: String(created.id),
+      detail: `po=${created.po_number} supplier=${created.supplier_name} total_cost_cents=${created.total_cost_cents}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(created, 201);
+  }
+  const poGetMatch = pathname.match(/^\/api\/v1\/purchase-orders\/(\d+)$/);
+  if (poGetMatch && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    return jsonResponse(await getPurchaseOrder(env.DB, parsePathId(poGetMatch[1])));
+  }
+  const poRcvMatch = pathname.match(/^\/api\/v1\/purchase-orders\/(\d+)\/receive$/);
+  if (poRcvMatch && method === "POST") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    body.actor = actor.username;
+    const updated = await receivePurchaseOrder(env.DB, parsePathId(poRcvMatch[1]), body as never);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "PO_RECEIVED",
+      target_type: "purchase_order",
+      target_id: String(updated.id),
+      detail: `po=${updated.po_number} status=${updated.status} received_cost_cents=${updated.received_cost_cents}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(updated);
+  }
+  const poCancelMatch = pathname.match(/^\/api\/v1\/purchase-orders\/(\d+)\/cancel$/);
+  if (poCancelMatch && method === "POST") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const updated = await cancelPurchaseOrder(env.DB, parsePathId(poCancelMatch[1]));
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "PO_CANCELLED",
+      target_type: "purchase_order",
+      target_id: String(updated.id),
+      detail: `po=${updated.po_number}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(updated);
+  }
+
+  if (pathname === "/api/v1/inventory/lots" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    const productId = parseInt(url.searchParams.get("product_id") || "0", 10) || 0;
+    const status = url.searchParams.get("status") || "";
+    const expiringDays = parseInt(url.searchParams.get("expiring_days") || "0", 10) || 0;
+    return jsonResponse({ lots: await listInventoryLots(env.DB, productId, status, expiringDays) });
+  }
+  if (pathname === "/api/v1/inventory/adjustments" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    const from = url.searchParams.get("from") || "";
+    const to = url.searchParams.get("to") || "";
+    const type = url.searchParams.get("type") || "";
+    const limit = parseInt(url.searchParams.get("limit") || "100", 10) || 100;
+    return jsonResponse({ adjustments: await listInventoryAdjustments(env.DB, from, to, type, limit) });
+  }
+  if (pathname === "/api/v1/inventory/adjustments" && method === "POST") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    body.actor = actor.username;
+    const created = await recordInventoryAdjustment(env.DB, body as never);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "INVENTORY_ADJUSTED",
+      target_type: "product",
+      target_id: String(created.product_id),
+      detail: `type=${created.adjustment_type} sku=${created.sku} delta_milli=${created.delta_milli} reason=${created.reason}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(created, 201);
+  }
+  if (pathname === "/api/v1/inventory/stocktake" && method === "POST") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    body.actor = actor.username;
+    const adjustments = await commitStocktake(env.DB, body as never);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "STOCKTAKE_COMMITTED",
+      target_type: "inventory",
+      target_id: "stocktake",
+      detail: `items=${adjustments.length} reason=${String(body.reason || "")}`,
+      ip_addr: ip,
+    });
+    return jsonResponse({ adjustments }, 201);
+  }
+  if (pathname === "/api/v1/inventory/valuation" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    const expDays = parseInt(url.searchParams.get("expiring_days") || "7", 10) || 7;
+    return jsonResponse(await inventoryValuationReport(env.DB, expDays));
   }
 
   // Orders
@@ -750,11 +929,16 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     return jsonResponse(res);
   }
 
-  // Daily Z-Report
+  // Daily Z-Report & Comprehensive Philippine-Time Business Report (Phase 4)
   if (pathname === "/api/v1/reports/daily" && method === "GET") {
     if (url.search.includes(";")) throw new HttpError(400, "malformed query string");
     const date = parseOptionalDate(url.searchParams.get("date"));
     return jsonResponse(await dailyReport(env.DB, date));
+  }
+  if (pathname === "/api/v1/reports/business" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    if (url.search.includes(";")) throw new HttpError(400, "malformed query string");
+    return jsonResponse(await businessReport(env.DB, url.searchParams.get("from") || "", url.searchParams.get("to") || ""));
   }
 
   // Public Android Customer Preorder endpoints
@@ -859,6 +1043,64 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       },
     });
   }
+  if (pathname === "/api/v1/interop/inventory-valuation.csv" && method === "GET") {
+    await requireRoles(req, env, "ADMIN", "MANAGER");
+    const rep = await inventoryValuationReport(env.DB, 7);
+    return new Response(exportInventoryValuationCSV(rep), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="agry-inventory-valuation-${rep.as_of_date}.csv"`,
+        "Cache-Control": "no-store",
+        ...securityHeaders(),
+      },
+    });
+  }
+  if (pathname === "/api/v1/interop/wastage.csv" && method === "GET") {
+    await requireRoles(req, env, "ADMIN", "MANAGER");
+    const from = url.searchParams.get("from") || "";
+    const to = url.searchParams.get("to") || "";
+    const type = url.searchParams.get("type") || "";
+    const rows = await listInventoryAdjustments(env.DB, from, to, type, 250);
+    const label = from || "all";
+    return new Response(exportWastageCSV(rows), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="agry-wastage-adjustments-${label}.csv"`,
+        "Cache-Control": "no-store",
+        ...securityHeaders(),
+      },
+    });
+  }
+  if (pathname === "/api/v1/interop/profitability.csv" && method === "GET") {
+    await requireRoles(req, env, "ADMIN", "MANAGER");
+    const rep = await businessReport(env.DB, url.searchParams.get("from") || "", url.searchParams.get("to") || "");
+    return new Response(exportProfitabilityCSV(rep), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="agry-profitability-${rep.from_date}-to-${rep.to_date}.csv"`,
+        "Cache-Control": "no-store",
+        ...securityHeaders(),
+      },
+    });
+  }
+  if (pathname === "/api/v1/interop/purchases.csv" && method === "GET") {
+    await requireRoles(req, env, "ADMIN", "MANAGER");
+    const status = url.searchParams.get("status") || "";
+    const supplierId = parseInt(url.searchParams.get("supplier_id") || "0", 10) || 0;
+    const pos = await listPurchaseOrders(env.DB, status, supplierId, 200);
+    return new Response(exportPurchasesCSV(pos), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="agry-supplier-purchases.csv"',
+        "Cache-Control": "no-store",
+        ...securityHeaders(),
+      },
+    });
+  }
   if (pathname === "/api/v1/interop/preorder-qr.svg" && method === "GET") {
     const target = (url.searchParams.get("url") || "").trim() || `${url.origin}/preorder`;
     if (target.length > 256 || (!target.startsWith("http://") && !target.startsWith("https://"))) {
@@ -893,7 +1135,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     });
     const stamp = nowUTC().replace(/[-:T]/g, "").slice(0, 14);
     return new Response(
-      JSON.stringify({ exported_at_utc: nowUTC(), schema_version: 6, settings, products, orders, movements }, null, 2),
+      JSON.stringify({ exported_at_utc: nowUTC(), schema_version: 7, settings, products, orders, movements }, null, 2),
       {
         status: 200,
         headers: {

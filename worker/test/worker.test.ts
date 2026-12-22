@@ -13,6 +13,12 @@ import {
 import { exportCatalogCSV, formatReceiptText, generateQRSVG, parseCatalogCSV } from "../src/interop";
 import { exportShiftsCSV } from "../src/operations";
 import { exportPaymentsCSV } from "../src/payments";
+import {
+  exportInventoryValuationCSV,
+  exportProfitabilityCSV,
+  exportPurchasesCSV,
+  exportWastageCSV,
+} from "../src/procurement";
 import { defaultSettings } from "../src/domain";
 
 describe("Worker Exact Integer Pricing & State Machine", () => {
@@ -146,9 +152,13 @@ describe("Worker CSV Interop, Receipt & Offline QR", () => {
         category: "Vegetables",
         unit: "kg",
         price_cents: 9500,
+        cost_cents: 6000,
         weighted: true,
         stock_milli: 80000,
         low_stock_milli: 10000,
+        reorder_qty_milli: 25000,
+        pack_unit: "crate",
+        pack_size_milli: 20000,
         active: true,
         updated_at: "2026-12-15T00:00:00Z",
       },
@@ -209,6 +219,7 @@ describe("Worker CSV Interop, Receipt & Offline QR", () => {
             unit: "kg",
             weighted: true,
             unit_price_cents: 9500,
+            unit_cost_cents: 6000,
             ordered_qty_milli: 1000,
             qty_milli: 1000,
             weight_verified: true,
@@ -223,5 +234,122 @@ describe("Worker CSV Interop, Receipt & Offline QR", () => {
     expect(txt).toContain("A-001");
     expect(txt).toContain("White Pickup");
     expect(txt).toContain("CHANGE");
+  });
+
+  it("exports Phase 4 valuation, wastage, profitability, and purchases CSVs with formula neutralization", () => {
+    const valCSV = exportInventoryValuationCSV({
+      branch_code: "LAGUNA-01",
+      store_name: "Agry",
+      as_of_date: "2026-12-22",
+      total_skus: 1,
+      low_stock_count: 1,
+      expiring_soon_count: 0,
+      expired_lots_count: 0,
+      total_cost_value_cents: 100000,
+      total_retail_value_cents: 150000,
+      potential_margin_cents: 50000,
+      products: [
+        {
+          product_id: 1,
+          sku: "GRN-RICE25",
+          name: "=Rice Sack",
+          category: "Grains",
+          unit: "kg",
+          stock_milli: 25000,
+          low_stock_milli: 30000,
+          reorder_qty_milli: 50000,
+          cost_cents: 4000,
+          price_cents: 6000,
+          cost_value_cents: 100000,
+          retail_value_cents: 150000,
+          low_stock: true,
+        },
+      ],
+      expiring_lots: [],
+    });
+    expect(valCSV).toContain("LAGUNA-01,2026-12-22,GRN-RICE25,'=Rice Sack");
+
+    const wasteCSV = exportWastageCSV([
+      {
+        id: 7,
+        business_date: "2026-12-22",
+        product_id: 1,
+        sku: "VEG-TOM",
+        product_name: "Tomatoes",
+        unit: "kg",
+        lot_id: 2,
+        lot_code: "LOT-01",
+        adjustment_type: "SPOILAGE",
+        delta_milli: -2500,
+        before_milli: 10000,
+        after_milli: 7500,
+        unit_cost_cents: 4000,
+        cost_impact_cents: -10000,
+        reason: "@Storm damage",
+        actor: "admin",
+        created_at: "2026-12-22T01:00:00Z",
+      },
+    ]);
+    expect(wasteCSV).toContain("'@Storm damage");
+    expect(wasteCSV).toContain("-100.00");
+
+    const profCSV = exportProfitabilityCSV({
+      branch_code: "LAGUNA-01",
+      store_name: "Agry",
+      from_date: "2026-12-22",
+      to_date: "2026-12-22",
+      completed_orders: 1,
+      voided_orders: 0,
+      cancelled_orders: 0,
+      abandoned_orders: 0,
+      gross_sales_cents: 60000,
+      discounts_cents: 0,
+      tax_cents: 0,
+      net_sales_cents: 60000,
+      cogs_cents: 44000,
+      gross_profit_cents: 16000,
+      margin_bps: 2667,
+      voided_sales_cents: 0,
+      refunded_cents: 0,
+      refund_count: 0,
+      wastage_count: 0,
+      wastage_cost_cents: 0,
+      by_payment_method: { CASH: 60000 },
+      product_profit: [
+        {
+          sku: "GRN-RICE25",
+          product_name: "Sinandomeng Rice",
+          unit: "kg",
+          qty_sold_milli: 10000,
+          revenue_cents: 60000,
+          cogs_cents: 44000,
+          profit_cents: 16000,
+          margin_bps: 2667,
+        },
+      ],
+      supplier_purchases: [],
+      recent_wastage: [],
+    });
+    expect(profCSV).toContain("600.00,440.00,160.00,26.67");
+
+    const poCSV = exportPurchasesCSV([
+      {
+        id: 1,
+        po_number: "PO-001",
+        supplier_id: 1,
+        supplier_name: "+Highland Coop",
+        status: "RECEIVED",
+        expected_date: "2026-12-22",
+        total_cost_cents: 230000,
+        received_cost_cents: 230000,
+        notes: "",
+        created_by: "admin",
+        created_at: "2026-12-22T00:00:00Z",
+        updated_at: "2026-12-22T01:00:00Z",
+        received_at: "2026-12-22T01:00:00Z",
+        items: [],
+      },
+    ]);
+    expect(poCSV).toContain("'+Highland Coop");
   });
 });
