@@ -183,8 +183,18 @@ export const api = {
   payOrder: (id, payload) => request(`/api/v1/orders/${id}/pay`, { method: "POST", body: payload }),
   voidOrder: (id, payload) => request(`/api/v1/orders/${id}/void`, { method: "POST", body: payload }),
   getReceipt: (id, width = 42) => request(`/api/v1/orders/${id}/receipt?width=${width}`),
+  printOrderDirect: (id, payload = {}) => request(`/api/v1/orders/${id}/print`, { method: "POST", body: payload }),
   listAudit: (id) => request(`/api/v1/orders/${id}/audit`),
   dailyReport: (date) => request(`/api/v1/reports/daily?date=${encodeURIComponent(date)}`),
+
+  hardwareStatus: () => request("/api/v1/hardware/status"),
+  updateHardwareConfig: (payload) => request("/api/v1/hardware/config", { method: "PUT", body: payload }),
+  testPrinter: (kick_drawer = false) =>
+    request("/api/v1/hardware/printer/test", { method: "POST", body: { kick_drawer: Boolean(kick_drawer) } }),
+  kickCashDrawer: (reason = "") =>
+    request("/api/v1/hardware/drawer/kick", { method: "POST", body: { reason } }),
+  readScale: () => request("/api/v1/hardware/scale/read"),
+  simulateScale: (frame) => request("/api/v1/hardware/scale/simulate", { method: "POST", body: { frame } }),
 
   currentShift: () => request("/api/v1/shifts/current"),
   listShifts: (date = "") =>

@@ -407,7 +407,7 @@ export class HttpError extends Error {
   }
 }
 
-export const APP_VERSION = "0.8.0-rc.1";
+export const APP_VERSION = "0.9.0-rc.1";
 export const API_CONTRACT_VERSION = "1.0.0";
 export const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 

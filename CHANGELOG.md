@@ -2,6 +2,27 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.9.0-rc.1] — 2026-12-22 (Test Candidate — Phase 6: Hardware Integration & Field Validation Kit)
+
+### Added
+- **Pure-Go (`CGO_ENABLED=0`) ESC/POS Thermal Printer & RJ11 Cash Drawer (`internal/hardware/`)**:
+  - Added zero-dependency ESC/POS receipt & test-ticket encoder supporting 80mm (`42`-col) and 58mm (`32`-col) thermal paper, universal ASCII currency sanitization (`₱` → `PHP `), auto partial cut (`GS V 66 0`), and auditable RJ11 cash drawer pulse (`ESC p 0 25 250`).
+  - Added four print transports: `browser` (default fallback), `winspool` (native Windows RAW spooler via `winspool.drv`), `tcp` (LAN thermal printer `:9100`), and `file` (diagnostic spooler), plus raw `.escpos` download via `GET /api/v1/orders/{id}/receipt?format=escpos`.
+- **Agricultural Weighing Scale Reader, Stability Check & Freshness Watchdog (`internal/hardware/scale*.go`)**:
+  - Added pure-Go scale parser supporting standard RS-232/USB-serial/TCP/file/simulator ASCII frames (`kg`, `g`, `lb` → exact integer milli-kg), rejecting overload (`OL`/`ERR`), negative, and zero readings, and explicitly flagging `US` (unstable/motion) readings.
+  - Added native Windows COM serial reader via `kernel32.dll` (`\\.\COMx`, configurable baud rate) and a configurable **Freshness Watchdog** (`scale_max_age_ms`, default `5000ms`) so stale weights are rejected before packing acceptance.
+- **Persisted Hardware Config, RBAC APIs & Cloudflare Worker Parity (`internal/store/hardware.go`, `internal/api/hardware.go`, `worker/src/index.ts`)**:
+  - Persisted peripheral configuration in the SQLite `settings` table (`hw_*` keys — zero schema bump) with `ADMIN`/`MANAGER` RBAC enforcement and `system_audit_events` logging (`HARDWARE_CONFIG_UPDATED`, `PRINTER_TEST_PRINTED`, `CASH_DRAWER_KICKED`, `ORDER_RECEIPT_PRINTED`).
+  - Added `/api/v1/hardware/{status,config,printer/test,drawer/kick,scale/read,scale/simulate}` and `POST /api/v1/orders/{id}/print` on local `agry.exe` (`hardware_mode: "local-direct"`), with clean browser-only parity (`hardware_mode: "browser-only"`, `501` on direct local endpoints) on Cloudflare Workers.
+- **POS UI Peripheral Controls (`web/static/index.html`, `web/static/js/api.js`, `web/static/js/app.js`)**:
+  - Added **Hardware & Peripherals** setup & diagnostics modal (`Catalog & Tools → Hardware & Peripherals`).
+  - Added **Read Live Scale** capture inside Packing Bay's actual-weight modal enforcing both stability (`ST`) and freshness watchdog checks before filling weight.
+  - Added **Direct Thermal Print** and **Raw .ESCPOS** download buttons to the Receipt modal alongside Browser Print.
+- **Windows HIL Field Validation Kit & CI Integration (`docs/WINDOWS_HIL_RUNBOOK.md`, `scripts/windows-hil-smoke.ps1`, `.github/workflows/ci.yml`)**:
+  - Added a complete 9-scenario Windows HIL validation runbook (`HIL-01`..`HIL-09`, all physical booth items honestly tracked as **BLOCKED** pending physical equipment) and a runnable PowerShell smoke harness bundled in every Windows release ZIP and executed natively in GitHub Actions `verify-windows`.
+  - Hardened `scripts/contract-parity.mjs` with ephemeral free loopback port allocation and detached process-group cleanup, plus `/api/v1/hardware/status` dual-runtime parity checks.
+- **Automated Tests**: Added `internal/hardware/hardware_test.go` (ESC/POS byte sequences, live TCP mock printer, file spooler, drawer gating, `kg`/`g`/`lb`/`US`/`OL` parser, deterministic freshness watchdog clock expiry) and `internal/api/hardware_test.go` (RBAC, SQLite persistence across restart, scale simulator → order weight update, direct print, `.escpos` download, audit log).
+
 ## [0.8.0-rc.1] — 2026-12-22 (Test Candidate — Phase 5: Cloud/SQLite Parity & Synchronization Hardening)
 
 ### Added

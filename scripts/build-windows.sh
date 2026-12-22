@@ -15,6 +15,8 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS}"
 
 cp scripts/launch-agry.bat "${STAGE_DIR}/"
 cp scripts/launch-agry-lan.bat "${STAGE_DIR}/"
+cp scripts/windows-hil-smoke.ps1 "${STAGE_DIR}/"
+cp docs/WINDOWS_HIL_RUNBOOK.md "${STAGE_DIR}/"
 cp agry.config.example.json "${STAGE_DIR}/"
 cp README.md "${STAGE_DIR}/"
 cp LICENSE "${STAGE_DIR}/"

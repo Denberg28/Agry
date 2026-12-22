@@ -74,30 +74,17 @@ jobs:
           $commit = (git rev-parse --short HEAD)
           New-Item -ItemType Directory -Force -Path dist/agry-windows-amd64 | Out-Null
           go build -trimpath -ldflags "-s -w -X main.buildVersion=$ver -X main.buildCommit=$commit" -o dist/agry-windows-amd64/agry.exe ./cmd/agry
-          Copy-Item scripts/launch-agry.bat, scripts/launch-agry-lan.bat, agry.config.example.json, README.md, LICENSE dist/agry-windows-amd64/
+          Copy-Item scripts/launch-agry.bat, scripts/launch-agry-lan.bat, scripts/windows-hil-smoke.ps1, docs/WINDOWS_HIL_RUNBOOK.md, agry.config.example.json, README.md, LICENSE dist/agry-windows-amd64/
 
-      - name: Smoke test native Windows binary and /api/v1/health
+      - name: Smoke test native Windows binary, hardware APIs, and --restore
         shell: pwsh
         run: |
           ./dist/agry-windows-amd64/agry.exe --version
-          $tempDb = Join-Path $env:TEMP "agry-smoke.db"
-          $proc = Start-Process -FilePath "./dist/agry-windows-amd64/agry.exe" -ArgumentList "--no-browser", "--listen", "127.0.0.1:18787", "--db", $tempDb -PassThru
+          Push-Location dist/agry-windows-amd64
           try {
-            $ok = $false
-            for ($i = 0; $i -lt 20; $i++) {
-              Start-Sleep -Milliseconds 300
-              try {
-                $resp = Invoke-RestMethod -Uri "http://127.0.0.1:18787/api/v1/health" -TimeoutSec 2
-                if ($resp.status -eq "ok") {
-                  $ok = $true
-                  break
-                }
-              } catch {}
-            }
-            if (-not $ok) { throw "Windows smoke test failed to reach /api/v1/health" }
-            Write-Host "Windows native smoke test PASSED (WAL=$($resp.db.journal_mode), products=$($resp.db.product_count))"
+            ./windows-hil-smoke.ps1 -ExePath .\agry.exe -Port 18787
           } finally {
-            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+            Pop-Location
           }
 
       - name: Package Windows artifact with SHA256

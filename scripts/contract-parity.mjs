@@ -7,11 +7,24 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const GO_PORT = 18801;
-const WORKER_PORT = 18802;
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+    srv.on("error", reject);
+  });
+}
+
+const GO_PORT = await getFreePort();
+const WORKER_PORT = await getFreePort();
 const GO_BASE = `http://127.0.0.1:${GO_PORT}`;
 const WORKER_BASE = `http://127.0.0.1:${WORKER_PORT}`;
 
@@ -25,8 +38,12 @@ const procs = [];
 function cleanup() {
   for (const p of procs) {
     try {
-      p.kill("SIGTERM");
-    } catch {}
+      if (p.pid) process.kill(-p.pid, "SIGTERM");
+    } catch {
+      try {
+        p.kill("SIGTERM");
+      } catch {}
+    }
   }
   try {
     rmSync(tmpRoot, { recursive: true, force: true });
@@ -258,6 +275,13 @@ async function runContractAgainstRuntime(baseUrl, expectedOwnership) {
   const bkpRes = await apiReq(baseUrl, "GET", "/api/v1/admin/backups", { token });
   assert.equal(bkpRes.status, 200);
   assert.equal(bkpRes.data.sync_ownership, expectedOwnership);
+
+  const hwRes = await apiReq(baseUrl, "GET", "/api/v1/hardware/status", { token });
+  assert.equal(hwRes.status, 200);
+  const expectedHwMode = expectedOwnership === "local-sqlite-primary" ? "local-direct" : "browser-only";
+  assert.equal(hwRes.data.hardware_mode, expectedHwMode, `${expectedOwnership} hardware_mode mismatch`);
+  assert.equal(typeof hwRes.data.config?.printer_mode, "string");
+  assert.equal(typeof hwRes.data.config?.scale_mode, "string");
   assert.ok(Array.isArray(bkpRes.data.backups));
 
   return {
@@ -293,14 +317,16 @@ try {
     stdio: "pipe",
   });
 
-  console.log("[2/4] Starting live Go/SQLite and Cloudflare Worker/D1 servers...");
+  console.log(`[2/4] Starting live Go/SQLite (:${GO_PORT}) and Cloudflare Worker/D1 (:${WORKER_PORT}) servers...`);
   const goProc = spawn(goBin, ["--no-browser", "--listen", `127.0.0.1:${GO_PORT}`, "--db", goDB], {
     stdio: "ignore",
+    detached: true,
   });
   procs.push(goProc);
 
   const workerProc = spawn("npx", ["wrangler", "dev", "--local", "--port", String(WORKER_PORT), "--persist-to", d1Dir], {
     stdio: "ignore",
+    detached: true,
   });
   procs.push(workerProc);
 

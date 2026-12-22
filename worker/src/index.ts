@@ -192,6 +192,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       version: APP_VERSION,
       contract_version: API_CONTRACT_VERSION,
       deployment_mode: env.AGRY_DEPLOYMENT_MODE || "cloudflare",
+      hardware_mode: "browser-only",
       sync_mode: "poll",
       sync_ownership: "cloudflare-d1-standalone",
       listen_addr: url.host,
@@ -210,6 +211,37 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       },
       server_time_utc: nowUTC(),
     });
+  }
+
+  // Hardware peripherals — Cloudflare Workers runs in browser-only mode (direct COM/ESC-POS runs on local Windows agry.exe)
+  if (pathname === "/api/v1/hardware/status" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    return jsonResponse({
+      hardware_mode: "browser-only",
+      config: {
+        printer_mode: "browser",
+        printer_target: "",
+        printer_width: 42,
+        drawer_enabled: false,
+        scale_mode: "wedge",
+        scale_target: "",
+        scale_baud: 9600,
+        scale_max_age_ms: 5000,
+      },
+      printer_ready: true,
+      scale_ready: true,
+      barcode_mode: "keyboard-wedge (SKU or SKU*WEIGHT + Enter)",
+      notice:
+        "Cloudflare Workers runs in browser-only peripheral mode. Use browser Print + USB keyboard-wedge barcode/scale, or run local Windows agry.exe for direct ESC/POS thermal printing, RJ11 cash drawer kick, and COM/TCP weighing scales.",
+      checked_at_utc: nowUTC(),
+    });
+  }
+  if (pathname.startsWith("/api/v1/hardware/")) {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    return errorResponse(
+      501,
+      "Direct ESC/POS printing, RJ11 cash drawer kick, and COM/TCP serial scales require the local Windows agry.exe POS server (Cloudflare Workers runs in browser-only peripheral mode)."
+    );
   }
 
   // Least-privilege public customer queue display (zero PII / financials)
@@ -820,6 +852,15 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       });
     }
     return jsonResponse({ order: ord, settings: cfg, text });
+  }
+
+  const printMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/print$/);
+  if (printMatch && method === "POST") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    return errorResponse(
+      501,
+      "Direct ESC/POS thermal printing requires local Windows agry.exe. Use Browser Print from the receipt view when running on Cloudflare Workers."
+    );
   }
 
   const auditMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/audit$/);

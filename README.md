@@ -64,6 +64,11 @@ Designed for budget Windows 10/11 PCs and laptops: **single standalone executabl
 - **Disconnected Station Queue & Conflict Quarantine**: Offline orders deduplicate by `client_request_id`, retry with bounded exponential backoff (`2s..32s`, max 5 attempts), and quarantine non-retriable conflicts in **Sync Queue & Backups** for explicit operator review.
 - **Verified Backup & Offline Restore**: Create on-demand verified snapshots (`POST /api/v1/admin/backups`) or restore safely offline via `agry.exe --restore <backup.db> --db <agry.db>` (pre-verifies `quick_check`, foreign keys, and schema version and preserves a `.pre-restore-*.bak` safety copy).
 
+### Hardware Peripherals & Windows HIL Kit (Zero CGO)
+- **Direct ESC/POS Thermal Printing & RJ11 Cash Drawer**: Open **Catalog & Tools → Hardware & Peripherals** to configure 80mm (`42`-col) or 58mm (`32`-col) thermal printers via native Windows RAW spooler (`winspool.drv`), LAN TCP `:9100`, or spool file, enable auditable RJ11 drawer kicks, or use **Browser Print** / raw `.ESCPOS` download.
+- **Agricultural Weighing Scale & Freshness Watchdog**: Connect RS-232/USB-serial (`COM3` via `kernel32.dll`), Ethernet TCP, USB keyboard-wedge (`SKU*WEIGHT` + `Enter`), or built-in QA **Scale Simulator**. Inside **Packing Queue → Actual Scale Weight**, **Read Live Scale** enforces stability (`ST` vs `US` motion rejection) and the configurable freshness watchdog (`scale_max_age_ms`, default `5000ms`).
+- **Windows HIL Field Validation Kit**: Every Windows release ZIP bundles `windows-hil-smoke.ps1` and `WINDOWS_HIL_RUNBOOK.md` covering all 9 booth HIL validation scenarios.
+
 ### Staff Accounts, RBAC & Batch Stock Acceptance
 - Agry uses individual staff accounts with **Role-Based Access Control (RBAC)**:
   - **`ADMIN`**: Full access, Staff Account management (**Manage Staff**), **Verify DB Integrity**, and **Download SQLite Backup (.db)**.

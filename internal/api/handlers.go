@@ -13,6 +13,7 @@ import (
 
 	"github.com/Denberg28/Agry/internal/config"
 	"github.com/Denberg28/Agry/internal/domain"
+	"github.com/Denberg28/Agry/internal/hardware"
 	"github.com/Denberg28/Agry/internal/interop"
 	"github.com/Denberg28/Agry/internal/store"
 )
@@ -30,6 +31,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"version":          config.AppVersion,
 		"contract_version": config.APIContractVersion,
 		"deployment_mode":  "local-windows",
+		"hardware_mode":    "local-direct",
 		"sync_mode":        "sse",
 		"sync_ownership":   "local-sqlite-primary",
 		"listen_addr":      s.cfg.ListenAddr,
@@ -533,14 +535,26 @@ func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	width := 42
+	width := s.hw.GetConfig().PrinterWidth
+	if width <= 0 {
+		width = 42
+	}
 	if rawW := r.URL.Query().Get("width"); rawW != "" {
 		if parsed, err := strconv.Atoi(rawW); err == nil {
 			width = parsed
 		}
 	}
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "escpos" {
+		raw := hardware.EncodeOrderESCPOS(ord, cfg, width, false)
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"receipt-%s.escpos\"", ord.QueueNumber))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(raw)
+		return
+	}
 	text := interop.FormatReceiptText(ord, cfg, width)
-	if strings.EqualFold(r.URL.Query().Get("format"), "text") {
+	if format == "text" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=\"receipt-%s.txt\"", ord.QueueNumber))
 		w.WriteHeader(http.StatusOK)

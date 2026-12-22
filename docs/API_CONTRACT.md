@@ -1,8 +1,8 @@
 # Agry Authoritative API Contract & Synchronization Ownership
 
-**Contract Version:** `1.0.0` • **Schema Version:** `7` • **Baseline:** `v0.8.0-rc.1`
+**Contract Version:** `1.0.0` • **Schema Version:** `7` • **Baseline:** `v0.9.0-rc.1`
 
-This document defines the single authoritative REST API contract, domain validation parity rules, explicit data ownership model, disconnected-station retry/conflict behavior, and backup/restoration procedures shared across **Agry Local Windows POS (Go + SQLite)** and **Agry Optional Cloud Extension (Cloudflare Workers + D1)**.
+This document defines the single authoritative REST API contract, domain validation parity rules, explicit data ownership model, disconnected-station retry/conflict behavior, local hardware peripheral endpoints, and backup/restoration procedures shared across **Agry Local Windows POS (Go + SQLite)** and **Agry Optional Cloud Extension (Cloudflare Workers + D1)**.
 
 ---
 
@@ -63,6 +63,7 @@ Both Go (`internal/domain/state.go`, `internal/interop/csv.go`) and Worker (`wor
 | **Payments & Webhooks** | `GET /api/v1/payments/providers`, `POST /api/v1/payments/offline-mode`, `GET /api/v1/orders/{id}/payments`, `POST /api/v1/orders/{id}/payments/session`, `GET /api/v1/payments/{id}`, `GET /api/v1/payments/{id}/qr.svg`, `POST /api/v1/payments/{id}/{verify,cancel,refund}`, `POST /api/v1/webhooks/payments/{provider}`, `GET /api/v1/payments/{reconciliation,webhooks}` | Signed webhooks public; `refund`/`offline-mode`/`webhooks` require `ADMIN`/`MANAGER` |
 | **Inventory & Procurement** | `POST /api/v1/inventory/receive`, `GET /api/v1/inventory/{movements,lots,adjustments,valuation}`, `POST /api/v1/inventory/{adjustments,stocktake}`, `GET/POST /api/v1/suppliers`, `PUT /api/v1/suppliers/{id}`, `GET/POST /api/v1/purchase-orders`, `GET /api/v1/purchase-orders/{id}`, `POST /api/v1/purchase-orders/{id}/{receive,cancel}` | Mutations require `ADMIN`/`MANAGER` |
 | **Reports & Interop** | `GET /api/v1/reports/{daily,business}`, `GET/POST /api/v1/interop/catalog.csv`, `GET /api/v1/interop/{orders,payments,shifts,inventory-valuation,wastage,profitability,purchases}.csv`, `GET /api/v1/interop/preorder-qr.svg` | Management CSVs require `ADMIN`/`MANAGER` |
+| **Hardware Peripherals** | `GET /api/v1/hardware/status`, `PUT /api/v1/hardware/config`, `POST /api/v1/hardware/printer/test`, `POST /api/v1/hardware/drawer/kick`, `GET /api/v1/hardware/scale/read`, `POST /api/v1/hardware/scale/simulate`, `POST /api/v1/orders/{id}/print`, `GET /api/v1/orders/{id}/receipt?format=escpos` | Local Windows `agry.exe` (`hardware_mode: "local-direct"`); config requires `ADMIN`/`MANAGER`; Cloudflare Worker returns `hardware_mode: "browser-only"` (`501` on direct local endpoints) |
 | **Backup & Recovery** | `POST /api/v1/admin/verify-db`, `GET/POST /api/v1/admin/backups`, `GET /api/v1/interop/backup.db` | `ADMIN` only |
 | **Android Preorder (Public)** | `GET /api/v1/preorder/catalog`, `POST /api/v1/preorder/orders`, `GET /api/v1/preorder/orders/{id}` (`X-Agry-Tracker-Token`) | Public rate-limited + tracker token |
 

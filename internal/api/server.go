@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -15,16 +16,18 @@ import (
 	"github.com/Denberg28/Agry/internal/config"
 	"github.com/Denberg28/Agry/internal/domain"
 	"github.com/Denberg28/Agry/internal/events"
+	"github.com/Denberg28/Agry/internal/hardware"
 	"github.com/Denberg28/Agry/internal/payments"
 	"github.com/Denberg28/Agry/internal/store"
 )
 
-// Server wires HTTP routes, security headers, SSE streaming, payment gateways, and embedded UI assets.
+// Server wires HTTP routes, security headers, SSE streaming, payment gateways, hardware peripherals, and embedded UI assets.
 type Server struct {
 	cfg               config.Config
 	store             *store.Store
 	broker            *events.Broker
 	payments          *payments.Registry
+	hw                *hardware.Manager
 	uiFS              fs.FS
 	mux               *http.ServeMux
 	preorderLimiter   *ipRateLimiter
@@ -34,11 +37,18 @@ type Server struct {
 
 // NewServer builds the complete HTTP handler for local and optional LAN POS stations.
 func NewServer(cfg config.Config, st *store.Store, broker *events.Broker, uiFS fs.FS) *Server {
+	hwCfg := hardware.DefaultConfig()
+	if st != nil {
+		if persisted, err := st.GetHardwareConfig(context.Background()); err == nil {
+			hwCfg = persisted
+		}
+	}
 	s := &Server{
 		cfg:               cfg,
 		store:             st,
 		broker:            broker,
 		payments:          payments.NewRegistry(payments.ConfigFromEnv()),
+		hw:                hardware.NewManager(hwCfg),
 		uiFS:              uiFS,
 		mux:               http.NewServeMux(),
 		preorderLimiter:   newIPRateLimiter(10, time.Minute),
@@ -47,6 +57,11 @@ func NewServer(cfg config.Config, st *store.Store, broker *events.Broker, uiFS f
 	}
 	s.registerRoutes()
 	return s
+}
+
+// HardwareManager exposes the peripheral manager for runtime diagnostics and tests.
+func (s *Server) HardwareManager() *hardware.Manager {
+	return s.hw
 }
 
 // SetPaymentRegistry replaces the payment provider registry (used for custom config or tests).
@@ -151,6 +166,7 @@ func requiresLANPin(r *http.Request) bool {
 			strings.HasPrefix(r.URL.Path, "/api/v1/suppliers"),
 			strings.HasPrefix(r.URL.Path, "/api/v1/purchase-orders"),
 			strings.HasPrefix(r.URL.Path, "/api/v1/inventory/"),
+			strings.HasPrefix(r.URL.Path, "/api/v1/hardware/"),
 			r.URL.Path == "/api/v1/payments/reconciliation",
 			r.URL.Path == "/api/v1/payments/webhooks",
 			r.URL.Path == "/api/v1/admin/backups",
@@ -178,6 +194,14 @@ func (s *Server) registerRoutes() {
 
 	s.mux.HandleFunc("GET /api/v1/settings", s.handleGetSettings)
 	s.mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
+
+	// API — Local Hardware Peripherals: ESC/POS printer, RJ11 drawer, weighing scale (Phase 6)
+	s.mux.HandleFunc("GET /api/v1/hardware/status", s.handleHardwareStatus)
+	s.mux.HandleFunc("PUT /api/v1/hardware/config", s.handleUpdateHardwareConfig)
+	s.mux.HandleFunc("POST /api/v1/hardware/printer/test", s.handleTestPrinter)
+	s.mux.HandleFunc("POST /api/v1/hardware/drawer/kick", s.handleKickDrawer)
+	s.mux.HandleFunc("GET /api/v1/hardware/scale/read", s.handleReadScale)
+	s.mux.HandleFunc("POST /api/v1/hardware/scale/simulate", s.handleSimulateScale)
 
 	// Auth & RBAC endpoints (both /api/v1/auth/* and backward-compatible /api/v1/admin/* aliases)
 	s.mux.HandleFunc("GET /api/v1/auth/status", s.handleAdminStatus)
@@ -234,6 +258,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/orders/{id}/pay", s.handlePayOrder)
 	s.mux.HandleFunc("POST /api/v1/orders/{id}/void", s.handleVoidOrder)
 	s.mux.HandleFunc("GET /api/v1/orders/{id}/receipt", s.handleGetReceipt)
+	s.mux.HandleFunc("POST /api/v1/orders/{id}/print", s.handlePrintOrder)
 	s.mux.HandleFunc("GET /api/v1/orders/{id}/audit", s.handleListAudit)
 	s.mux.HandleFunc("GET /api/v1/orders/{id}/payments", s.handleListOrderPayments)
 	s.mux.HandleFunc("POST /api/v1/orders/{id}/payments/session", s.handleCreatePaymentSession)
