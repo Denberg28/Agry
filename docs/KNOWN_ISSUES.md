@@ -1,6 +1,6 @@
 # Known Issues & Limitations
 
-## Verification Boundaries (`v0.9.0-rc.1`)
+## Verification Boundaries (`v0.9.0-rc.2`)
 1. **Physical Windows Booth Hardware & Live Payment Terminal Validation Pending (Gate E — BLOCKED)**:
    - Pure-Go (`CGO_ENABLED=0`) ESC/POS thermal receipt printing (`winspool.drv`, TCP `:9100`, spool file), RJ11 cash drawer pulse, RS-232/USB-serial weighing scale reader (`kernel32.dll` `\\.\COMx`, TCP, file, simulator) with stability/freshness watchdog, and the runnable PowerShell HIL smoke kit (`scripts/windows-hil-smoke.ps1` + `docs/WINDOWS_HIL_RUNBOOK.md`) are implemented and verified in Linux/Windows CI.
    - Real physical booth execution of all 9 Windows HIL scenarios (`HIL-01`..`HIL-09`: physical 80mm/58mm thermal printer + RJ11 drawer, USB barcode scanner, physical COM/USB-serial weighing scale, multi-PC + Android Wi-Fi LAN soak, WAN unplug, physical AC power-pull recovery, physical Windows `--restore`, and live PayMongo/Maya/Xendit settlement) has **not yet been physically performed on real booth hardware**. Until signed off per `docs/WINDOWS_HIL_RUNBOOK.md`, releases remain **Test Candidates (`-rc.x`)**.

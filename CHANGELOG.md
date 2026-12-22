@@ -2,6 +2,11 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.9.0-rc.2] — 2026-12-22 (Test Candidate — Phase 6: Windows HIL Smoke Fix)
+
+### Fixed
+- **`scripts/windows-hil-smoke.ps1`**: Read `name` (instead of `filename`) from `POST /api/v1/admin/backups` JSON response and assert leaf-file existence before invoking `agry.exe --restore` on Windows 10/11.
+
 ## [0.9.0-rc.1] — 2026-12-22 (Test Candidate — Phase 6: Hardware Integration & Field Validation Kit)
 
 ### Added

@@ -155,9 +155,11 @@ try {
 
   # 8. Online SQLite backup
   $bkp = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/admin/backups" -Headers $headers -ContentType "application/json" -Body "{}"
-  $backupFile = Join-Path (Join-Path $workDir "backups") $bkp.filename
-  if (-not (Test-Path $backupFile)) { throw "Expected backup file not found at $backupFile" }
-  Write-Pass "Online SQLite backup created: $($bkp.filename) ($($bkp.size_bytes) bytes)"
+  $bkpName = if ($bkp.name) { $bkp.name } else { $bkp.filename }
+  if ([string]::IsNullOrWhiteSpace($bkpName)) { throw "Backup API response missing backup name: $($bkp | ConvertTo-Json -Compress)" }
+  $backupFile = Join-Path (Join-Path $workDir "backups") $bkpName
+  if (-not (Test-Path -PathType Leaf $backupFile)) { throw "Expected backup file not found at $backupFile" }
+  Write-Pass "Online SQLite backup created: $bkpName ($($bkp.size_bytes) bytes, sha256=$($bkp.sha256))"
 
   # 9. Stop server & test verified offline --restore
   Stop-Process -Id $proc.Id -Force
