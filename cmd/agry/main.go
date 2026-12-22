@@ -42,6 +42,17 @@ func run(args []string) error {
 		fmt.Printf("%s %s (commit %s)\n", config.AppName, buildVersion, buildCommit)
 		return nil
 	}
+	if cfg.RestoreFrom != "" {
+		rep, err := store.RestoreFromBackup(context.Background(), cfg.RestoreFrom, cfg.DBPath)
+		if err != nil {
+			return fmt.Errorf("verified restore failed: %w", err)
+		}
+		fmt.Printf("Agry verified restore COMPLETE:\n  Source: %s (sha256=%s, schema v%d)\n  Target: %s\n", rep.BackupPath, rep.BackupSHA256, rep.SchemaVersion, rep.TargetDBPath)
+		if rep.PreRestoreBackup != "" {
+			fmt.Printf("  Safety copy of previous DB: %s\n", rep.PreRestoreBackup)
+		}
+		return nil
+	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 

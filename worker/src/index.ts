@@ -100,6 +100,7 @@ import {
   upsertProductsBulk,
 } from "./products";
 import {
+  API_CONTRACT_VERSION,
   APP_VERSION,
   Env,
   errorResponse,
@@ -189,8 +190,10 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       status: "ok",
       app: "Agry",
       version: APP_VERSION,
+      contract_version: API_CONTRACT_VERSION,
       deployment_mode: env.AGRY_DEPLOYMENT_MODE || "cloudflare",
       sync_mode: "poll",
+      sync_ownership: "cloudflare-d1-standalone",
       listen_addr: url.host,
       lan_exposed: false,
       lan_pin_required: Boolean((env.AGRY_STAFF_PIN || "").trim()),
@@ -268,6 +271,15 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
   }
   if (pathname === "/api/v1/admin/verify-db" && method === "POST") {
     return handleVerifyDB(req, env);
+  }
+  if (pathname === "/api/v1/admin/backups" && method === "GET") {
+    await requireRoles(req, env, "ADMIN");
+    return jsonResponse({
+      sync_ownership: "cloudflare-d1-standalone",
+      backup_dir: "Cloudflare D1 Time Travel (managed)",
+      restore_hint: "wrangler d1 time-travel restore agry-db --timestamp=<ISO8601>",
+      backups: [],
+    });
   }
 
   if (pathname === "/api/v1/users" && method === "GET") return handleListUsers(req, env);

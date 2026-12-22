@@ -153,6 +153,7 @@ func requiresLANPin(r *http.Request) bool {
 			strings.HasPrefix(r.URL.Path, "/api/v1/inventory/"),
 			r.URL.Path == "/api/v1/payments/reconciliation",
 			r.URL.Path == "/api/v1/payments/webhooks",
+			r.URL.Path == "/api/v1/admin/backups",
 			r.URL.Path == "/api/v1/interop/orders.csv",
 			r.URL.Path == "/api/v1/interop/payments.csv",
 			r.URL.Path == "/api/v1/interop/shifts.csv",
@@ -189,6 +190,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/admin/logout", s.handleAdminLogout)
 	s.mux.HandleFunc("POST /api/v1/admin/password", s.handleAdminChangePassword)
 	s.mux.HandleFunc("POST /api/v1/admin/verify-db", s.handleVerifyDB)
+	s.mux.HandleFunc("GET /api/v1/admin/backups", s.handleListBackups)
+	s.mux.HandleFunc("POST /api/v1/admin/backups", s.handleCreateBackup)
 
 	s.mux.HandleFunc("GET /api/v1/users", s.handleListUsers)
 	s.mux.HandleFunc("POST /api/v1/users", s.handleCreateUser)

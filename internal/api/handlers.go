@@ -28,6 +28,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":           "ok",
 		"app":              config.AppName,
 		"version":          config.AppVersion,
+		"contract_version": config.APIContractVersion,
+		"deployment_mode":  "local-windows",
+		"sync_mode":        "sse",
+		"sync_ownership":   "local-sqlite-primary",
 		"listen_addr":      s.cfg.ListenAddr,
 		"lan_exposed":      s.cfg.IsLANExposed(),
 		"lan_pin_required": s.cfg.LANPin != "",
@@ -707,4 +711,44 @@ func (s *Server) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"agry-backup-%s.db\"", stamp))
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, f)
+}
+
+func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireRoles(w, r, domain.RoleAdmin); !ok {
+		return
+	}
+	backups, err := s.store.ListLocalBackups(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sync_ownership": "local-sqlite-primary",
+		"backup_dir":     s.store.BackupDir(),
+		"restore_hint":   "Stop agry.exe, then run: agry.exe --restore <backup-file.db> --db <agry.db>",
+		"backups":        backups,
+	})
+}
+
+func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireRoles(w, r, domain.RoleAdmin)
+	if !ok {
+		return
+	}
+	entry, err := s.store.CreateManualBackup(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	_ = s.store.LogSystemAudit(r.Context(), domain.SystemAuditEvent{
+		ActorUserID:   actor.ID,
+		ActorUsername: actor.Username,
+		ActorRole:     string(actor.Role),
+		Action:        "BACKUP_CREATED",
+		TargetType:    "database",
+		TargetID:      entry.Name,
+		Detail:        fmt.Sprintf("size=%d sha256=%s", entry.SizeBytes, entry.SHA256),
+		IPAddr:        clientIP(r),
+	})
+	writeJSON(w, http.StatusCreated, entry)
 }

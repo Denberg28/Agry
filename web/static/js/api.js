@@ -28,7 +28,15 @@ export function makeIdempotencyKey() {
   return `pos-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
+const READ_MAX_RETRIES = 2;
+const READ_RETRY_BASE_MS = 350;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function request(path, options = {}) {
+  const method = String(options.method || "GET").toUpperCase();
   const headers = new Headers(options.headers || {});
   const pin = getStoredPin();
   if (pin) {
@@ -44,23 +52,42 @@ async function request(path, options = {}) {
     options = { ...options, body: JSON.stringify(options.body) };
   }
 
-  const res = await fetch(path, { ...options, headers });
-  const contentType = res.headers.get("Content-Type") || "";
-  let data = null;
-  if (contentType.includes("application/json")) {
-    data = await res.json();
-  } else {
-    data = await res.text();
-  }
+  const maxAttempts = method === "GET" ? READ_MAX_RETRIES + 1 : 1;
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetch(path, { ...options, headers });
+      if (method === "GET" && attempt < maxAttempts && (res.status === 502 || res.status === 503 || res.status === 504)) {
+        await sleep(READ_RETRY_BASE_MS * attempt * attempt);
+        continue;
+      }
+      const contentType = res.headers.get("Content-Type") || "";
+      let data = null;
+      if (contentType.includes("application/json")) {
+        data = await res.json();
+      } else {
+        data = await res.text();
+      }
 
-  if (!res.ok) {
-    const msg = (data && data.error) ? data.error : `Request failed (${res.status})`;
-    const err = new Error(msg);
-    err.status = res.status;
-    err.code = (data && data.code) ? String(data.code) : "";
-    throw err;
+      if (!res.ok) {
+        const msg = (data && data.error) ? data.error : `Request failed (${res.status})`;
+        const err = new Error(msg);
+        err.status = res.status;
+        err.code = (data && data.code) ? String(data.code) : "";
+        throw err;
+      }
+      return data;
+    } catch (err) {
+      lastErr = err;
+      const isNetworkErr = !err || typeof err.status !== "number";
+      if (method === "GET" && isNetworkErr && attempt < maxAttempts) {
+        await sleep(READ_RETRY_BASE_MS * attempt * attempt);
+        continue;
+      }
+      throw err;
+    }
   }
-  return data;
+  throw lastErr;
 }
 
 export const api = {
@@ -77,6 +104,8 @@ export const api = {
   changeAdminPassword: (current_password, new_password) =>
     request("/api/v1/auth/password", { method: "POST", body: { current_password, new_password } }),
   verifyDB: () => request("/api/v1/admin/verify-db", { method: "POST" }),
+  listBackups: () => request("/api/v1/admin/backups"),
+  createBackup: () => request("/api/v1/admin/backups", { method: "POST", body: {} }),
 
   listUsers: () => request("/api/v1/users"),
   createUser: (payload) => request("/api/v1/users", { method: "POST", body: payload }),

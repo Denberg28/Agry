@@ -1,0 +1,95 @@
+{
+  "contract_version": "1.0.0",
+  "schema_version": 7,
+  "line_totals": [
+    { "label": "exact whole kg", "unit_price_cents": 9500, "qty_milli": 1000, "expected_cents": 9500 },
+    { "label": "round-half-up fractional kg", "unit_price_cents": 9500, "qty_milli": 1335, "expected_cents": 12683 },
+    { "label": "exact half-cent boundary rounds up", "unit_price_cents": 100, "qty_milli": 5, "expected_cents": 1 },
+    { "label": "just below half-cent rounds down", "unit_price_cents": 100, "qty_milli": 4, "expected_cents": 0 },
+    { "label": "2 sacks of rice", "unit_price_cents": 148000, "qty_milli": 2000, "expected_cents": 296000 },
+    { "label": "large wholesale delivery without overflow", "unit_price_cents": 250000, "qty_milli": 5000000, "expected_cents": 1250000000 }
+  ],
+  "order_totals": [
+    {
+      "label": "percent discount + 12% VAT",
+      "line_totals_cents": [12683, 296000],
+      "discount_type": "PERCENT",
+      "discount_value": 1000,
+      "tax_rate_bps": 1200,
+      "expected": {
+        "subtotal_cents": 308683,
+        "discount_cents": 30868,
+        "tax_cents": 33338,
+        "total_cents": 311153
+      }
+    },
+    {
+      "label": "flat discount clamped to subtotal",
+      "line_totals_cents": [5000],
+      "discount_type": "FLAT",
+      "discount_value": 99999,
+      "tax_rate_bps": 1200,
+      "expected": {
+        "subtotal_cents": 5000,
+        "discount_cents": 5000,
+        "tax_cents": 0,
+        "total_cents": 0
+      }
+    },
+    {
+      "label": "no discount zero tax",
+      "line_totals_cents": [60000, 12500],
+      "discount_type": "NONE",
+      "discount_value": 0,
+      "tax_rate_bps": 0,
+      "expected": {
+        "subtotal_cents": 72500,
+        "discount_cents": 0,
+        "tax_cents": 0,
+        "total_cents": 72500
+      }
+    }
+  ],
+  "state_transitions": [
+    { "from": "PREORDER", "to": "QUEUED", "allowed": true },
+    { "from": "PREORDER", "to": "CANCELLED", "allowed": true },
+    { "from": "PREORDER", "to": "COMPLETED", "allowed": false },
+    { "from": "QUEUED", "to": "PACKING", "allowed": true },
+    { "from": "QUEUED", "to": "READY", "allowed": true },
+    { "from": "QUEUED", "to": "COMPLETED", "allowed": true },
+    { "from": "QUEUED", "to": "CANCELLED", "allowed": true },
+    { "from": "QUEUED", "to": "ABANDONED", "allowed": true },
+    { "from": "QUEUED", "to": "VOIDED", "allowed": false },
+    { "from": "PACKING", "to": "QUEUED", "allowed": true },
+    { "from": "PACKING", "to": "READY", "allowed": true },
+    { "from": "PACKING", "to": "CANCELLED", "allowed": true },
+    { "from": "PACKING", "to": "ABANDONED", "allowed": true },
+    { "from": "PACKING", "to": "COMPLETED", "allowed": false },
+    { "from": "READY", "to": "PACKING", "allowed": true },
+    { "from": "READY", "to": "COMPLETED", "allowed": true },
+    { "from": "READY", "to": "CANCELLED", "allowed": true },
+    { "from": "READY", "to": "ABANDONED", "allowed": true },
+    { "from": "COMPLETED", "to": "VOIDED", "allowed": true },
+    { "from": "COMPLETED", "to": "QUEUED", "allowed": false },
+    { "from": "VOIDED", "to": "COMPLETED", "allowed": false },
+    { "from": "CANCELLED", "to": "QUEUED", "allowed": false },
+    { "from": "ABANDONED", "to": "QUEUED", "allowed": false }
+  ],
+  "password_policy": [
+    { "username": "admin", "password": "admin", "valid": false },
+    { "username": "admin", "password": "password123", "valid": false },
+    { "username": "cashier1", "password": "cashier1", "valid": false },
+    { "username": "cashier1", "password": "short1a", "valid": false },
+    { "username": "cashier1", "password": "OnlyLettersHere", "valid": false },
+    { "username": "cashier1", "password": "1234567890", "valid": false },
+    { "username": "cashier1", "password": "AgryFarm2026!", "valid": true },
+    { "username": "mgr_ana", "password": "Harvest2026", "valid": true }
+  ],
+  "csv_formula_neutralization": [
+    { "input": "=CMD|calc", "expected_prefix": "'=" },
+    { "input": "+SUM(A1:A2)", "expected_prefix": "'+" },
+    { "input": "-1+1", "expected_prefix": "'-" },
+    { "input": "@IMPORT", "expected_prefix": "'@" },
+    { "input": "Fresh Tomatoes", "expected_prefix": "Fresh Tomatoes" }
+  ]
+}

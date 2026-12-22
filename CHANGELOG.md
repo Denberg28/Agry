@@ -2,6 +2,23 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.8.0-rc.1] — 2026-12-22 (Test Candidate — Phase 5: Cloud/SQLite Parity & Synchronization Hardening)
+
+### Added
+- **Authoritative API Contract & Explicit Synchronization Ownership (`docs/API_CONTRACT.md`, `tests/contract/vectors.json`)**:
+  - Defined single authoritative REST API contract (`contract_version: "1.0.0"`, `schema_version: 7`) and explicit single-owner persistence model (`sync_ownership: "local-sqlite-primary"` on Windows `agry.exe` vs `"cloudflare-d1-standalone"` on Workers+D1), explicitly prohibiting unsafe multi-master replication while preserving 100% offline local POS operation.
+  - Surfaced `contract_version`, `deployment_mode`, `sync_mode`, and `sync_ownership` on `GET /api/v1/health` across both runtimes.
+- **Shared Cross-Runtime Contract & Financial Parity Tests (`internal/domain/contract_test.go`, `worker/test/contract.test.ts`, `scripts/contract-parity.mjs`)**:
+  - Verified Go and Cloudflare Worker against the same machine-readable vectors (`tests/contract/vectors.json`) for integer centavo line totals, discount/VAT order totals, state-machine transitions, password policy, and CSV formula neutralization.
+  - Added live dual-runtime parity test runner (`npm run test:contract` -> `scripts/contract-parity.mjs`) launching live Go/SQLite and `wrangler dev --local` Worker/D1 servers side-by-side and asserting byte-for-byte financial parity, idempotent replay (`201` -> `200`), optimistic concurrency (`409 Conflict`), zero-PII customer display, mandatory-reason wastage, Philippine-time reporting, and backup endpoint parity; wired into GitHub Actions CI (`verify-contract-parity`) as a required pre-release gate.
+- **Verified Backup Management & Safe Offline CLI Restoration (`internal/store/recovery.go`, `cmd/agry/main.go`, `internal/store/recovery_test.go`)**:
+  - Added `ADMIN`-only `GET /api/v1/admin/backups` (lists local `.db` snapshots with size, UTC mtime, and SHA256; D1 parity returns Time Travel guidance) and `POST /api/v1/admin/backups` (creates on-demand verified `VACUUM INTO` snapshots).
+  - Added `agry.exe --restore <backup.db> --db <target.db>` offline restoration CLI: pre-validates `PRAGMA quick_check`, `foreign_key_check`, and `schema_migrations` version BEFORE modifying the live DB, creates a timestamped `.pre-restore-*.bak` safety copy, replaces the target atomically, removes stale WAL/SHM sidecars, and re-verifies startup integrity.
+- **Disconnected Station Sync Hardening, Bounded Retries & Conflict Quarantine (`web/static/js/api.js`, `web/static/js/app.js`, `index.html`)**:
+  - Added bounded exponential-backoff retries on transient `GET` failures in `api.js` (never blindly retrying non-idempotent mutations).
+  - Upgraded the offline order queue (`agry_offline_order_queue_v1`) with `client_request_id` deduplication, bounded exponential backoff + jitter (`max_attempts = 5`, `2s..32s`), `401` pause-without-loss, and persistent **Sync Conflict Quarantine** (`agry_sync_conflicts_v1`) so conflicting/rejected offline orders are never silently dropped.
+  - Added **Sync Queue & Backups** modal (accessible from the sidebar sync pill, banner, and Catalog & Tools) showing sync ownership, pending queue, quarantined conflicts (**Retry Once**, **Export JSON**, **Dismiss**), local backups (**Create Snapshot Now**), and the CLI restore command.
+
 ## [0.7.0-rc.1] — 2026-12-22 (Test Candidate — Phase 4: Agricultural Inventory Management & Business Reporting)
 
 ### Added

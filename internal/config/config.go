@@ -15,11 +15,12 @@ import (
 // Edit these defaults to change out-of-the-box bind address, database filename,
 // and server timeouts. Keep DefaultListenAddr loopback-only for offline safety.
 const (
-	AppName           = "Agry"
-	AppVersion        = "0.7.0-rc.1"
-	DefaultListenAddr = "127.0.0.1:8787"
-	DefaultDBFileName = "agry.db"
-	DefaultConfigFile = "agry.config.json"
+	AppName            = "Agry"
+	AppVersion         = "0.8.0-rc.1"
+	APIContractVersion = "1.0.0"
+	DefaultListenAddr  = "127.0.0.1:8787"
+	DefaultDBFileName  = "agry.db"
+	DefaultConfigFile  = "agry.config.json"
 
 	MaxRequestBodyBytes = 2 << 20 // 2 MiB upper bound for CSV/JSON uploads
 )
@@ -34,6 +35,7 @@ type Config struct {
 	DevUIDir    string `json:"dev_ui_dir,omitempty"`
 	ConfigFile  string `json:"-"`
 	ShowVersion bool   `json:"-"`
+	RestoreFrom string `json:"-"`
 }
 
 // Config — Default data directory resolution
@@ -107,6 +109,7 @@ func Load(args []string) (Config, error) {
 	fs.StringVar(&cfg.DevUIDir, "dev-ui", cfg.DevUIDir, "Serve web UI from local directory instead of embedded assets")
 	fs.BoolVar(&noBrowser, "no-browser", !cfg.OpenBrowser, "Do not auto-open the Windows app window on startup")
 	fs.BoolVar(&cfg.ShowVersion, "version", false, "Print version and exit")
+	fs.StringVar(&cfg.RestoreFrom, "restore", "", "Verify and restore SQLite backup file into --db path, then exit")
 
 	if err := fs.Parse(args); err != nil {
 		return cfg, err

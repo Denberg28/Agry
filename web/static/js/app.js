@@ -211,12 +211,17 @@ function reconcileDraftWithCatalog() {
 }
 
 // ==========================================================================
-// Reliability — Offline Catalog Cache & Offline Sale Sync Queue (Cloud Outage)
-// Lets Windows cashiers keep ringing up produce even if store internet drops
-// while connected to Cloudflare Workers; queued sales replay idempotently on reconnect.
+// Reliability — Offline Catalog Cache, Bounded Retry Queue & Conflict Quarantine
+// Lets Windows cashiers keep ringing up produce during hub/internet drops.
+// Deduplicates by client_request_id, applies bounded exponential backoff (max 5
+// retries, 2s..32s), and quarantines non-retriable conflicts instead of dropping them.
 // ==========================================================================
 const CACHED_CATALOG_KEY = "agry_cached_catalog_v1";
 const OFFLINE_QUEUE_KEY = "agry_offline_order_queue_v1";
+const SYNC_CONFLICTS_KEY = "agry_sync_conflicts_v1";
+const OFFLINE_MAX_RETRIES = 5;
+const OFFLINE_BASE_BACKOFF_MS = 2000;
+const OFFLINE_MAX_BACKOFF_MS = 32000;
 let flushingOfflineQueue = false;
 let promptedStaffPin = false;
 
@@ -266,32 +271,112 @@ function setOfflineQueue(items) {
   } catch (_) {}
 }
 
+function getSyncConflicts() {
+  try {
+    const raw = localStorage.getItem(SYNC_CONFLICTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function setSyncConflicts(items) {
+  try {
+    if (!items || !items.length) localStorage.removeItem(SYNC_CONFLICTS_KEY);
+    else localStorage.setItem(SYNC_CONFLICTS_KEY, JSON.stringify(items));
+  } catch (_) {}
+}
+
+function quarantineSyncConflict(entry, status, errorMsg) {
+  const conflicts = getSyncConflicts();
+  const reqId = (entry.payload && entry.payload.client_request_id) || entry.id || makeIdempotencyKey();
+  if (!conflicts.some((c) => c.client_request_id === reqId)) {
+    conflicts.unshift({
+      client_request_id: reqId,
+      queued_at: entry.queued_at || new Date().toISOString(),
+      quarantined_at: new Date().toISOString(),
+      attempts: Number(entry.attempts || 0),
+      status: Number(status || 0),
+      error: String(errorMsg || "sync conflict"),
+      payload: entry.payload,
+    });
+    setSyncConflicts(conflicts.slice(0, 50));
+  }
+}
+
+function computeBackoffMs(attempts) {
+  const exp = Math.min(OFFLINE_MAX_BACKOFF_MS, OFFLINE_BASE_BACKOFF_MS * Math.pow(2, Math.max(0, attempts - 1)));
+  const jitter = Math.floor(Math.random() * 400);
+  return exp + jitter;
+}
+
 function enqueueOfflineOrder(payload) {
   const queue = getOfflineQueue();
-  queue.push({ queued_at: new Date().toISOString(), payload });
+  const reqId = (payload && payload.client_request_id) || makeIdempotencyKey();
+  if (payload && !payload.client_request_id) payload.client_request_id = reqId;
+  // Prevent duplicate queue entries for the same idempotency key.
+  if (queue.some((item) => item && item.payload && item.payload.client_request_id === reqId)) {
+    renderHeaderAndBadges();
+    return queue.length;
+  }
+  queue.push({
+    id: reqId,
+    queued_at: new Date().toISOString(),
+    attempts: 0,
+    max_attempts: OFFLINE_MAX_RETRIES,
+    next_retry_at: 0,
+    last_error: "",
+    payload,
+  });
   setOfflineQueue(queue);
   renderHeaderAndBadges();
   return queue.length;
 }
 
-async function flushOfflineOrderQueue() {
+async function flushOfflineOrderQueue(options = {}) {
+  const force = Boolean(options && options.force);
   if (flushingOfflineQueue || navigator.onLine === false) return 0;
   const queue = getOfflineQueue();
   if (!queue.length) return 0;
   flushingOfflineQueue = true;
   let synced = 0;
+  let quarantined = 0;
+  const now = Date.now();
   try {
     const remaining = [];
     for (let i = 0; i < queue.length; i++) {
+      const entry = queue[i];
+      if (!force && entry.next_retry_at && now < Number(entry.next_retry_at)) {
+        remaining.push(entry);
+        continue;
+      }
       try {
-        await api.createOrder(queue[i].payload);
+        await api.createOrder(entry.payload);
         synced++;
       } catch (err) {
-        if (err && typeof err.status === "number" && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 408 && err.status !== 429) {
-          // Drop permanently invalid payload rather than blocking subsequent valid orders
-          toast(`Skipped invalid queued order: ${err.message}`, true);
+        const status = err && typeof err.status === "number" ? err.status : 0;
+        const msg = (err && err.message) || "Network unreachable";
+        if (status === 401) {
+          // Pause without discarding or burning retries when Staff PIN/session needs refresh.
+          remaining.push({ ...entry, last_error: msg }, ...queue.slice(i + 1));
+          break;
+        }
+        const isPermanentConflict = status >= 400 && status < 500 && status !== 408 && status !== 429;
+        const nextAttempts = Number(entry.attempts || 0) + 1;
+        const maxAtt = Number(entry.max_attempts || OFFLINE_MAX_RETRIES);
+        if (isPermanentConflict || nextAttempts >= maxAtt) {
+          quarantineSyncConflict({ ...entry, attempts: nextAttempts }, status, isPermanentConflict ? msg : `Max retries (${maxAtt}) exhausted: ${msg}`);
+          quarantined++;
         } else {
-          remaining.push(...queue.slice(i));
+          remaining.push({
+            ...entry,
+            attempts: nextAttempts,
+            next_retry_at: Date.now() + computeBackoffMs(nextAttempts),
+            last_error: msg,
+          });
+          // Stop further attempts on transient outage and preserve ordering for subsequent entries.
+          remaining.push(...queue.slice(i + 1));
           break;
         }
       }
@@ -299,6 +384,9 @@ async function flushOfflineOrderQueue() {
     setOfflineQueue(remaining);
     if (synced > 0) {
       toast(`Synced ${synced} offline queued order${synced === 1 ? "" : "s"}`);
+    }
+    if (quarantined > 0) {
+      toast(`${quarantined} offline order${quarantined === 1 ? "" : "s"} moved to Sync Conflicts — review required`, true);
     }
   } finally {
     flushingOfflineQueue = false;
@@ -392,10 +480,14 @@ function renderHeaderAndBadges() {
   }
 
   const queuedOffline = getOfflineQueue().length;
-  if (queuedOffline > 0) {
+  const conflictCount = getSyncConflicts().length;
+  if (conflictCount > 0 || queuedOffline > 0) {
     $("lan-banner").classList.remove("hidden");
-    $("lan-banner-text").textContent = `Offline Queue: ${queuedOffline} order${queuedOffline === 1 ? "" : "s"} waiting to sync automatically when online`;
-    $("lan-banner-clients").textContent = "Click Sync to retry";
+    const parts = [];
+    if (queuedOffline > 0) parts.push(`${queuedOffline} offline queued order${queuedOffline === 1 ? "" : "s"}`);
+    if (conflictCount > 0) parts.push(`${conflictCount} sync conflict${conflictCount === 1 ? "" : "s"} quarantined`);
+    $("lan-banner-text").textContent = `Sync Attention: ${parts.join(" • ")}`;
+    $("lan-banner-clients").textContent = "Click Sync Queue & Backups";
   } else if (state.health && state.health.lan_exposed) {
     $("lan-banner").classList.remove("hidden");
     $("lan-banner-text").textContent = `LAN Multi-Station Active (${state.health.listen_addr})${state.health.lan_pin_required ? " • Write PIN Enabled" : ""}`;
@@ -4554,6 +4646,207 @@ async function openBusinessReportModal(fromDate = "", toDate = "") {
   }
 }
 
+// ==========================================================================
+// Phase 5 — Sync Ownership, Offline Queue, Conflict Quarantine & Verified Backups
+// ==========================================================================
+async function openSyncAndBackupsModal() {
+  const queue = getOfflineQueue();
+  const conflicts = getSyncConflicts();
+  const ownership = (state.health && state.health.sync_ownership) || "local-sqlite-primary";
+  const contractVer = (state.health && state.health.contract_version) || "1.0.0";
+  const schemaVer = (state.health && state.health.db && state.health.db.schema_version) || 7;
+
+  let backupInfo = null;
+  if (state.admin && state.admin.authenticated && state.admin.role === "ADMIN") {
+    try {
+      backupInfo = await api.listBackups();
+    } catch (_) {}
+  }
+
+  const queueTable = queue.length
+    ? el("table", { class: "data-table" }, [
+        el("thead", {}, [el("tr", {}, [el("th", { text: "Request ID" }), el("th", { text: "Items" }), el("th", { text: "Attempts" }), el("th", { text: "Last Error" })])]),
+        el(
+          "tbody",
+          {},
+          queue.map((q) =>
+            el("tr", {}, [
+              el("td", { class: "sku-tag", text: (q.payload && q.payload.client_request_id) || q.id || "—" }),
+              el("td", { class: "num", text: String((q.payload && q.payload.items && q.payload.items.length) || 0) }),
+              el("td", { class: "num", text: `${q.attempts || 0}/${q.max_attempts || OFFLINE_MAX_RETRIES}` }),
+              el("td", { style: "font-size: 12px; color: var(--ui-ink-secondary);", text: q.last_error || "Queued for reconnect" }),
+            ])
+          )
+        ),
+      ])
+    : el("p", { style: "margin: 0; font-size: 13px; color: var(--ui-ink-muted);", text: "No pending offline orders in queue." });
+
+  const conflictTable = conflicts.length
+    ? el("table", { class: "data-table" }, [
+        el("thead", {}, [el("tr", {}, [el("th", { text: "Request ID" }), el("th", { text: "Status" }), el("th", { text: "Conflict Reason" }), el("th", { text: "Actions" })])]),
+        el(
+          "tbody",
+          {},
+          conflicts.map((c, idx) =>
+            el("tr", {}, [
+              el("td", { class: "sku-tag", text: c.client_request_id }),
+              el("td", {}, [el("span", { class: "badge badge-void", text: c.status ? `HTTP ${c.status}` : "RETRY LIMIT" })]),
+              el("td", { style: "font-size: 12.5px;", text: c.error }),
+              el("td", {}, [
+                el("div", { class: "pill-row" }, [
+                  el("button", {
+                    class: "btn btn-sm btn-primary",
+                    type: "button",
+                    text: "Retry Once",
+                    onClick: async () => {
+                      try {
+                        await api.createOrder(c.payload);
+                        const next = getSyncConflicts().filter((_, i) => i !== idx);
+                        setSyncConflicts(next);
+                        toast(`Resolved conflict ${c.client_request_id}`);
+                        await syncAll();
+                        openSyncAndBackupsModal();
+                      } catch (err) {
+                        toast(`Retry failed: ${err.message}`, true);
+                      }
+                    },
+                  }),
+                  el("button", {
+                    class: "btn btn-sm btn-danger",
+                    type: "button",
+                    text: "Dismiss",
+                    onClick: () => {
+                      const next = getSyncConflicts().filter((_, i) => i !== idx);
+                      setSyncConflicts(next);
+                      renderHeaderAndBadges();
+                      toast(`Dismissed conflict ${c.client_request_id}`);
+                      openSyncAndBackupsModal();
+                    },
+                  }),
+                ]),
+              ]),
+            ])
+          )
+        ),
+      ])
+    : el("p", { style: "margin: 0; font-size: 13px; color: var(--ui-ink-muted);", text: "Zero synchronization conflicts quarantined." });
+
+  const backupNodes = [];
+  if (backupInfo) {
+    const list = backupInfo.backups || [];
+    backupNodes.push(
+      el("div", { class: "pill-row", style: "margin-bottom: 8px;" }, [
+        ownership === "local-sqlite-primary"
+          ? el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: "+ Create Snapshot Now",
+              onClick: async () => {
+                try {
+                  const created = await api.createBackup();
+                  toast(`Created verified snapshot ${created.name}`);
+                  openSyncAndBackupsModal();
+                } catch (err) {
+                  if (!handleAdminAuthError(err)) toast(err.message, true);
+                }
+              },
+            })
+          : null,
+        el("span", { style: "font-size: 12px; color: var(--ui-ink-muted);", text: `Folder: ${backupInfo.backup_dir || "—"}` }),
+      ])
+    );
+    if (list.length) {
+      backupNodes.push(
+        el("div", { class: "table-wrap", style: "max-height: 170px; overflow-y: auto;" }, [
+          el("table", { class: "data-table" }, [
+            el("thead", {}, [el("tr", {}, [el("th", { text: "Snapshot File" }), el("th", { text: "Kind" }), el("th", { text: "Size" }), el("th", { text: "SHA256 (prefix)" })])]),
+            el(
+              "tbody",
+              {},
+              list.map((b) =>
+                el("tr", {}, [
+                  el("td", { class: "sku-tag", text: b.name }),
+                  el("td", { text: b.kind.toUpperCase() }),
+                  el("td", { class: "num", text: `${(b.size_bytes / 1024).toFixed(1)} KiB` }),
+                  el("td", { class: "num", text: (b.sha256 || "").slice(0, 16) }),
+                ])
+              )
+            ),
+          ]),
+        ])
+      );
+    } else {
+      backupNodes.push(el("p", { style: "margin: 0; font-size: 12.5px; color: var(--ui-ink-muted);", text: "No local .db snapshots listed (Cloudflare D1 uses Time Travel + Download Backup JSON)." }));
+    }
+    if (backupInfo.restore_hint) {
+      backupNodes.push(
+        el("p", {
+          style: "margin: 6px 0 0 0; font-size: 12px; font-family: var(--font-mono); color: var(--ui-ink-secondary);",
+          text: `Restore CLI: ${backupInfo.restore_hint}`,
+        })
+      );
+    }
+  } else {
+    backupNodes.push(
+      el("p", {
+        style: "margin: 0; font-size: 12.5px; color: var(--ui-ink-muted);",
+        text: "Sign in as ADMIN to list/create verified on-disk SQLite snapshots and view restore instructions.",
+      })
+    );
+  }
+
+  openModal(
+    "Sync Ownership, Offline Queue & Verified Backups",
+    [
+      el("div", { class: "kpi-row" }, [
+        kpiCard("Sync Ownership", ownership),
+        kpiCard("Contract / Schema", `v${contractVer} / v${schemaVer}`),
+        kpiCard("Pending Queue", String(queue.length)),
+        kpiCard("Sync Conflicts", String(conflicts.length)),
+      ]),
+      el("div", { class: "modal-section-label", text: `Pending Offline Queue (${queue.length})` }),
+      el("div", { class: "table-wrap", style: "max-height: 160px; overflow-y: auto;" }, [queueTable]),
+      el("div", { class: "modal-section-label", text: `Quarantined Sync Conflicts (${conflicts.length})` }),
+      el("div", { class: "table-wrap", style: "max-height: 180px; overflow-y: auto;" }, [conflictTable]),
+      el("div", { class: "modal-section-label", text: "Verified Backups & Offline Restore Procedure" }),
+      ...backupNodes,
+    ],
+    [
+      queue.length > 0
+        ? el("button", {
+            class: "btn btn-primary",
+            type: "button",
+            text: "Retry Pending Now",
+            onClick: async () => {
+              const n = await flushOfflineOrderQueue({ force: true });
+              if (n > 0) await syncAll();
+              openSyncAndBackupsModal();
+            },
+          })
+        : null,
+      conflicts.length > 0
+        ? el("button", {
+            class: "btn btn-info",
+            type: "button",
+            text: "Export Conflicts JSON",
+            onClick: () => {
+              const blob = new Blob([JSON.stringify(getSyncConflicts(), null, 2)], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `agry-sync-conflicts-${todayLocalISO()}.json`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            },
+          })
+        : null,
+      el("button", { class: "btn", type: "button", text: "Close", onClick: closeModal }),
+    ]
+  );
+}
+
 function renderSettingsForm() {
   const s = state.settings;
   if ($("set-branch-code")) $("set-branch-code").value = s.branch_code || "MAIN";
@@ -4572,7 +4865,7 @@ function renderSettingsForm() {
   if (state.health && state.health.db) {
     const db = state.health.db;
     $("health-summary").textContent =
-      `Agry v${state.health.version} • Branch ${s.branch_code || "MAIN"} • SQLite ${db.journal_mode.toUpperCase()} (schema v${db.schema_version}) • DB: ${db.db_path}`;
+      `Agry v${state.health.version} • Branch ${s.branch_code || "MAIN"} • ${state.health.sync_ownership || "local-sqlite-primary"} • SQLite ${db.journal_mode.toUpperCase()} (schema v${db.schema_version}) • DB: ${db.db_path}`;
   }
 }
 
@@ -4661,6 +4954,15 @@ function bindEvents() {
   $("btn-lan-pin").addEventListener("click", openLanPinModal);
   if ($("btn-manage-staff")) $("btn-manage-staff").addEventListener("click", () => requireAdminAction(() => openStaffManagementModal(), ["ADMIN"]));
   if ($("btn-security-audit")) $("btn-security-audit").addEventListener("click", () => requireAdminAction(() => openSecurityAuditModal(), ["ADMIN", "MANAGER"]));
+  if ($("btn-sync-backups")) $("btn-sync-backups").addEventListener("click", () => openSyncAndBackupsModal());
+  if ($("sync-status")) {
+    $("sync-status").style.cursor = "pointer";
+    $("sync-status").addEventListener("click", () => openSyncAndBackupsModal());
+  }
+  if ($("lan-banner")) {
+    $("lan-banner").style.cursor = "pointer";
+    $("lan-banner").addEventListener("click", () => openSyncAndBackupsModal());
+  }
   if ($("btn-suppliers-po")) $("btn-suppliers-po").addEventListener("click", () => requireAdminAction(() => openSuppliersPOModal(), ["ADMIN", "MANAGER"]));
   if ($("btn-inventory-lots")) $("btn-inventory-lots").addEventListener("click", () => openLotsModal(false));
   if ($("btn-record-wastage")) $("btn-record-wastage").addEventListener("click", () => requireAdminAction(() => openWastageModal(null), ["ADMIN", "MANAGER"]));
@@ -4800,9 +5102,10 @@ restoreCachedCatalog();
 restoreDraftFromStorage();
 bindEvents();
 
-window.addEventListener("online", () => {
-  toast("Internet restored — syncing hub & queued orders");
-  syncAll();
+window.addEventListener("online", async () => {
+  toast("Connection restored — syncing hub & queued orders");
+  await flushOfflineOrderQueue({ force: true });
+  await syncAll();
 });
 
 if ("serviceWorker" in navigator) {

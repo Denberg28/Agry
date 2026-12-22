@@ -59,6 +59,11 @@ Designed for budget Windows 10/11 PCs and laptops: **single standalone executabl
 - **Spoilage/Wastage & Physical Stocktake**: Log `SPOILAGE`, `WASTAGE`, `DAMAGE`, `SHRINKAGE`, or `CORRECTION` with a mandatory reason and optional lot disposal, or commit multi-SKU **Physical Stocktake** variance counts atomically.
 - **Valuation, Profitability & Excel/LibreOffice CSVs (PHT)**: Track exact stock cost/retail valuation, low-stock reorder alerts, expiring lots, and Philippine-time (`UTC+8`) sales/COGS/gross profit using immutable order-item cost snapshots. Export formula-safe CSVs: `/api/v1/interop/inventory-valuation.csv`, `wastage.csv`, `profitability.csv`, and `purchases.csv`.
 
+### Cloud/SQLite Parity, Offline Sync & Verified Backups
+- **Single-Owner Authority (`docs/API_CONTRACT.md`)**: Local Windows `agry.exe` (`local-sqlite-primary`) remains 100% offline-capable with zero cloud dependency; Cloudflare Workers + D1 (`cloudflare-d1-standalone`) operates as an optional cloud extension verified byte-for-byte against the shared contract suite (`npm run test:contract`).
+- **Disconnected Station Queue & Conflict Quarantine**: Offline orders deduplicate by `client_request_id`, retry with bounded exponential backoff (`2s..32s`, max 5 attempts), and quarantine non-retriable conflicts in **Sync Queue & Backups** for explicit operator review.
+- **Verified Backup & Offline Restore**: Create on-demand verified snapshots (`POST /api/v1/admin/backups`) or restore safely offline via `agry.exe --restore <backup.db> --db <agry.db>` (pre-verifies `quick_check`, foreign keys, and schema version and preserves a `.pre-restore-*.bak` safety copy).
+
 ### Staff Accounts, RBAC & Batch Stock Acceptance
 - Agry uses individual staff accounts with **Role-Based Access Control (RBAC)**:
   - **`ADMIN`**: Full access, Staff Account management (**Manage Staff**), **Verify DB Integrity**, and **Download SQLite Backup (.db)**.
