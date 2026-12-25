@@ -155,6 +155,7 @@ describe("Worker CSV Interop, Receipt & Offline QR", () => {
         cost_cents: 6000,
         weighted: true,
         stock_milli: 80000,
+        hold_milli: 0,
         low_stock_milli: 10000,
         reorder_qty_milli: 25000,
         pack_unit: "crate",

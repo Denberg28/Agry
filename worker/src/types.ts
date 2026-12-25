@@ -30,6 +30,7 @@ export interface Product {
   cost_cents: number;
   weighted: boolean;
   stock_milli: number;
+  hold_milli: number;
   low_stock_milli: number;
   reorder_qty_milli: number;
   pack_unit: string;
@@ -427,7 +428,7 @@ export class HttpError extends Error {
   }
 }
 
-export const APP_VERSION = "1.0.0-rc.5";
+export const APP_VERSION = "1.0.0-rc.6";
 export const API_CONTRACT_VERSION = "1.0.0";
 export const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 

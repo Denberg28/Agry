@@ -255,3 +255,56 @@ func TestPreorderDeclineRestoresStockAndKillSwitch(t *testing.T) {
 		t.Fatalf("expected ErrPreordersDisabled, got %v", err)
 	}
 }
+
+func TestStarterMeatProductsAndStockHoldQuarantine(t *testing.T) {
+	st, _ := openTestStore(t)
+	ctx := context.Background()
+
+	// 1. Starter Meat products must be seeded cleanly on new DBs
+	liempo, err := st.GetProductBySKU(ctx, "MET-LMP")
+	if err != nil {
+		t.Fatalf("expected starter meat product MET-LMP: %v", err)
+	}
+	if liempo.Category != "Meat" || liempo.StockMilli != 45000 || liempo.HoldMilli != 0 {
+		t.Fatalf("unexpected starter meat product: %+v", liempo)
+	}
+
+	// 2. Hold 35 kg out of 45 kg due to system vs actual count mismatch -> only 10 kg sellable
+	held, err := st.SetProductStockHold(ctx, liempo.ID, 35000, "System vs actual count mismatch", "admin")
+	if err != nil {
+		t.Fatalf("SetProductStockHold failed: %v", err)
+	}
+	if held.HoldMilli != 35000 || held.AvailableStockMilli() != 10000 {
+		t.Fatalf("unexpected held state: %+v", held)
+	}
+
+	// 3. Selling 12 kg must be rejected because only 10 kg is sellable while 35 kg is held
+	if _, _, err := st.CreateOrder(ctx, domain.CreateOrderInput{
+		Lane:  "Lane 1",
+		Items: []domain.CreateOrderItemSpec{{ProductID: liempo.ID, QtyMilli: 12000}},
+	}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput when ordering into held stock, got %v", err)
+	}
+
+	// 4. Selling 5 kg (within 10 kg sellable) succeeds; system stock drops to 40 kg, hold stays 35 kg
+	if _, _, err := st.CreateOrder(ctx, domain.CreateOrderInput{
+		Lane:  "Lane 1",
+		Items: []domain.CreateOrderItemSpec{{ProductID: liempo.ID, QtyMilli: 5000}},
+	}); err != nil {
+		t.Fatalf("order within available sellable stock should succeed: %v", err)
+	}
+
+	// 5. Releasing hold (0) restores full remaining stock to sellable and logs audit movement
+	released, err := st.SetProductStockHold(ctx, liempo.ID, 0, "Physical recount verified", "admin")
+	if err != nil {
+		t.Fatalf("release hold failed: %v", err)
+	}
+	if released.HoldMilli != 0 || released.AvailableStockMilli() != 40000 {
+		t.Fatalf("unexpected released state: %+v", released)
+	}
+
+	moves, err := st.ListStockMovements(ctx, 10)
+	if err != nil || len(moves) < 2 {
+		t.Fatalf("expected stock hold audit movements, got %d err=%v", len(moves), err)
+	}
+}

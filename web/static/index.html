@@ -20,8 +20,8 @@
       <div class="titlebar-tools">
         <a class="tb-btn" href="/preorder" target="_blank" rel="noopener" title="Open Mobile Preorder Storefront">Preorder</a>
         <a class="tb-btn" href="/customer" target="_blank" rel="noopener" title="Open Customer Queue Display">Display</a>
-        <button id="btn-cashier-shift" class="tb-btn" type="button" title="Cashier Shift &amp; Drawer (F8)">Shift: Closed</button>
-        <button id="btn-admin-auth" class="tb-btn" type="button" title="Staff Sign-In">Sign In</button>
+        <button id="btn-cashier-shift" class="tb-btn tb-shift-closed" type="button" title="Cashier Shift &amp; Drawer (F8)"><span class="tb-dot" aria-hidden="true"></span><span id="btn-cashier-shift-label">Shift: Closed</span></button>
+        <button id="btn-admin-auth" class="tb-btn tb-admin-off" type="button" title="Admin Sign-In"><span class="tb-dot" aria-hidden="true"></span><span id="btn-admin-auth-label">Admin</span></button>
         <button id="btn-lan-pin" class="tb-btn hidden" type="button">PIN</button>
         <button id="btn-theme-toggle" class="tb-btn" type="button" title="Switch Light / Night mode">Night</button>
       </div>
@@ -30,6 +30,14 @@
     <div id="lan-banner" class="lan-banner hidden">
       <span id="lan-banner-text">LAN Mode Active</span>
       <span id="lan-banner-clients" class="num"></span>
+    </div>
+
+    <div id="shift-closed-banner" class="shift-closed-banner hidden" role="status">
+      <div class="shift-closed-banner-text">
+        <span class="tb-dot" aria-hidden="true"></span>
+        <span>Shift is Closed — All transactions are disabled until a cashier shift is opened.</span>
+      </div>
+      <button id="btn-banner-open-shift" class="btn btn-sm btn-primary" type="button">Open Shift (F8)</button>
     </div>
 
     <div class="workspace">

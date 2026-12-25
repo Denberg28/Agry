@@ -146,6 +146,134 @@ kbd {
   color: #ffffff;
 }
 
+.tb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  display: inline-block;
+  flex-shrink: 0;
+  background: currentColor;
+}
+
+/* Shift button: crisp red when closed, vibrant green when open */
+.tb-shift-closed {
+  background: rgba(220, 38, 38, 0.28);
+  border-color: rgba(248, 113, 113, 0.72);
+  color: #fee2e2;
+}
+.tb-shift-closed:hover {
+  background: rgba(220, 38, 38, 0.42);
+  border-color: #fca5a5;
+  color: #ffffff;
+}
+.tb-shift-closed .tb-dot {
+  background: #f87171;
+  box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.28);
+}
+
+.tb-shift-open {
+  background: rgba(22, 163, 74, 0.30);
+  border-color: rgba(74, 222, 128, 0.72);
+  color: #dcfce7;
+}
+.tb-shift-open:hover {
+  background: rgba(22, 163, 74, 0.44);
+  border-color: #86efac;
+  color: #ffffff;
+}
+.tb-shift-open .tb-dot {
+  background: #4ade80;
+  box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.30);
+}
+
+/* Admin button indicator: muted amber when locked, crisp green when authenticated */
+.tb-admin-off {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.20);
+  color: rgba(255, 255, 255, 0.90);
+}
+.tb-admin-off .tb-dot {
+  background: #fbbf24;
+}
+
+.tb-admin-on {
+  background: rgba(74, 139, 110, 0.42);
+  border-color: rgba(134, 239, 172, 0.75);
+  color: #ecfdf5;
+}
+.tb-admin-on .tb-dot {
+  background: #4ade80;
+  box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.32);
+}
+
+.shift-closed-banner {
+  background: #fef2f2;
+  color: #991b1b;
+  border-bottom: 1px solid #fecaca;
+  padding: 6px var(--space-4);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-shrink: 0;
+}
+
+.shift-closed-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shift-closed-banner .tb-dot {
+  background: #dc2626;
+}
+
+[data-theme="dark"] .shift-closed-banner {
+  background: rgba(127, 29, 29, 0.45);
+  color: #fecaca;
+  border-bottom-color: rgba(248, 113, 113, 0.35);
+}
+
+/* Grey out all active POS transactions when Shift is Closed */
+.shift-closed-lock .pos-catalog,
+.shift-closed-lock .ticket-rail,
+.shift-closed-lock .order-card,
+.shift-closed-lock .kds-column,
+.shift-closed-lock .preorder-card {
+  filter: grayscale(0.92);
+  opacity: 0.52;
+  transition: opacity 150ms ease, filter 150ms ease;
+}
+
+.shift-closed-lock .product-actions button,
+.shift-closed-lock .product-actions input,
+.shift-closed-lock .ticket-actions button,
+.shift-closed-lock .cart-list button,
+.shift-closed-lock .order-card-actions button:not([data-allow-closed="1"]) {
+  cursor: not-allowed;
+}
+
+.stock-hold-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  white-space: nowrap;
+}
+
+[data-theme="dark"] .stock-hold-pill {
+  background: rgba(146, 64, 14, 0.35);
+  color: #fde68a;
+  border-color: rgba(252, 211, 77, 0.45);
+}
+
 .lan-banner {
   background: var(--green-100);
   color: var(--green-900);

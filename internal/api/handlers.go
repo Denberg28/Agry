@@ -278,6 +278,43 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, updated)
 }
 
+func (s *Server) handleSetProductHold(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireRoles(w, r, domain.RoleAdmin, domain.RoleManager)
+	if !ok {
+		return
+	}
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	var body struct {
+		HoldMilli int64  `json:"hold_milli"`
+		Reason    string `json:"reason"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid stock hold JSON: "+err.Error())
+		return
+	}
+	updated, err := s.store.SetProductStockHold(r.Context(), id, body.HoldMilli, body.Reason, actor.Username)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	_ = s.store.LogSystemAudit(r.Context(), domain.SystemAuditEvent{
+		ActorUserID:   actor.ID,
+		ActorUsername: actor.Username,
+		ActorRole:     string(actor.Role),
+		Action:        "PRODUCT_STOCK_HOLD_UPDATED",
+		TargetType:    "product",
+		TargetID:      fmt.Sprintf("%d", updated.ID),
+		Detail:        fmt.Sprintf("sku=%s hold_milli=%d stock_milli=%d reason=%s", updated.SKU, updated.HoldMilli, updated.StockMilli, body.Reason),
+		IPAddr:        clientIP(r),
+	})
+	s.broker.Publish("product.updated", updated.ID)
+	writeJSON(w, http.StatusOK, updated)
+}
+
 func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.requireRoles(w, r, domain.RoleAdmin, domain.RoleManager)
 	if !ok {

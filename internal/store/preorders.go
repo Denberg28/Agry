@@ -113,7 +113,7 @@ func (s *Store) CreatePreorder(ctx context.Context, in domain.CreatePreorderInpu
 
 		decRes, err := tx.ExecContext(ctx, `
 			UPDATE products SET stock_milli = stock_milli - ?, updated_at = ?
-			WHERE id = ? AND active = 1 AND stock_milli >= ?;
+			WHERE id = ? AND active = 1 AND (stock_milli - hold_milli) >= ?;
 		`, spec.QtyMilli, now, prod.ID, spec.QtyMilli)
 		if err != nil {
 			return domain.PreorderTrackView{}, false, err

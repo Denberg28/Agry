@@ -316,7 +316,7 @@ export async function createOrder(
   }
   const ph = uniqueIds.map(() => "?").join(",");
   const prodRes = await db
-    .prepare(`SELECT id, sku, name, unit, price_cents, cost_cents, weighted, stock_milli, active FROM products WHERE id IN (${ph});`)
+    .prepare(`SELECT id, sku, name, unit, price_cents, cost_cents, weighted, stock_milli, hold_milli, active FROM products WHERE id IN (${ph});`)
     .bind(...uniqueIds)
     .all<{
       id: number;
@@ -327,6 +327,7 @@ export async function createOrder(
       cost_cents: number;
       weighted: number;
       stock_milli: number;
+      hold_milli: number;
       active: number;
     }>();
 
@@ -340,6 +341,16 @@ export async function createOrder(
     const prod = prodMap.get(pid);
     if (!prod) throw new HttpError(404, `product ${pid} not found`);
     if (Number(prod.active) === 0) throw new HttpError(400, `product ${prod.sku} is inactive`);
+    const holdMilli = Number(prod.hold_milli || 0);
+    if (holdMilli > 0) {
+      const avail = Math.max(0, Number(prod.stock_milli) - holdMilli);
+      if (qtyMilli > avail) {
+        throw new HttpError(
+          400,
+          `${prod.name} has only ${(avail / 1000).toFixed(3)} ${prod.unit} available (${(holdMilli / 1000).toFixed(3)} ${prod.unit} on hold)`
+        );
+      }
+    }
 
     const unitPrice = Number(prod.price_cents);
     const unitCost = Number(prod.cost_cents || 0);
@@ -969,7 +980,7 @@ export async function createPreorder(
   }
   const ph = uniqueIds.map(() => "?").join(",");
   const prodRes = await db
-    .prepare(`SELECT id, sku, name, unit, price_cents, cost_cents, weighted, stock_milli, active FROM products WHERE id IN (${ph});`)
+    .prepare(`SELECT id, sku, name, unit, price_cents, cost_cents, weighted, stock_milli, hold_milli, active FROM products WHERE id IN (${ph});`)
     .bind(...uniqueIds)
     .all<{
       id: number;
@@ -980,6 +991,7 @@ export async function createPreorder(
       cost_cents: number;
       weighted: number;
       stock_milli: number;
+      hold_milli: number;
       active: number;
     }>();
 
@@ -990,7 +1002,8 @@ export async function createPreorder(
     const prod = prodMap.get(pid);
     if (!prod) throw new HttpError(404, `product ${pid} not found`);
     if (Number(prod.active) === 0) throw new HttpError(400, `${prod.name} is unavailable`);
-    if (Number(prod.stock_milli) < qtyMilli) {
+    const avail = Number(prod.stock_milli) - Number(prod.hold_milli || 0);
+    if (avail < qtyMilli) {
       throw new HttpError(409, `item is currently out of stock: ${prod.name}`);
     }
     const lineTotal = computeLineTotalCents(Number(prod.price_cents), qtyMilli);
@@ -1009,11 +1022,11 @@ export async function createPreorder(
   });
 
   const now = nowUTC();
-  // Atomic oversell guard: deduct stock with `stock_milli >= qty_milli`; roll back if any fails
+  // Atomic oversell guard: deduct stock with `(stock_milli - hold_milli) >= qty_milli`; roll back if any fails
   const reserved: { product_id: number; qty_milli: number }[] = [];
   for (const it of items) {
     const dec = await db
-      .prepare("UPDATE products SET stock_milli = stock_milli - ?, updated_at = ? WHERE id = ? AND active = 1 AND stock_milli >= ?;")
+      .prepare("UPDATE products SET stock_milli = stock_milli - ?, updated_at = ? WHERE id = ? AND active = 1 AND (stock_milli - hold_milli) >= ?;")
       .bind(it.qty_milli, now, it.product_id, it.qty_milli)
       .run();
     if (!dec.meta.changes) {

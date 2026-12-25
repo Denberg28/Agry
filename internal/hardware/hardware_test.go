@@ -90,8 +90,8 @@ func TestESCPOSReceiptAndTestTicketEncoding(t *testing.T) {
 	}
 
 	raw58 := EncodeOrderESCPOS(ord, cfg, 32, true)
-	if !bytes.Contains(raw58, escLeftMarginZero) || !bytes.Contains(raw58, escPrintWidth58mm) || !bytes.Contains(raw58, escLineSpaceCompact) {
-		t.Fatalf("expected RP21 58mm zero-margin, 384-dot print width, and compact line spacing ESC/POS commands")
+	if !bytes.Contains(raw58, escLeftMarginZero) || !bytes.Contains(raw58, escPrintWidth58mm) || !bytes.Contains(raw58, escLineSpaceCompact) || !bytes.Contains(raw58, escFeed1cm) {
+		t.Fatalf("expected RP21 58mm zero-margin, 384-dot print width, compact line spacing, and 1cm ESC J 80 feed commands")
 	}
 	if !bytes.Contains(raw58, []byte("P235.00")) {
 		t.Fatalf("expected compact P currency for 58mm thermal rolls (RP21)")

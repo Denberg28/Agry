@@ -30,6 +30,7 @@ var (
 	escDoubleHeightOn   = []byte{0x1D, 0x21, 0x01}             // GS ! 0x01 — Double height (crisp on 58mm without wrap)
 	escDoubleSizeOn     = []byte{0x1D, 0x21, 0x11}             // GS ! 0x11 — Double width + height
 	escNormalSize       = []byte{0x1D, 0x21, 0x00}             // GS ! 0x00 — Normal font size
+	escFeed1cm          = []byte{0x1B, 0x4A, 0x50}             // ESC J 80 — Exact 10mm (1cm at 203 dpi) feed below last entry
 	escPartialCut       = []byte{0x1D, 0x56, 0x42, 0x00}       // GS V 66 0 — Feed & partial cut (80mm auto-cutters)
 	escDrawerKick       = []byte{0x1B, 0x70, 0x00, 0x19, 0xFA} // ESC p 0 25 250 — RJ11 drawer pin 2 pulse
 )
@@ -209,6 +210,9 @@ func EncodeCustomTextESCPOS(queueNumber, text string, width int, kickDrawer bool
 	if cleanBody != "" {
 		buf.WriteString(sanitizeESCPOSWidth(cleanBody, width) + "\n")
 	}
+	// Guaranteed 1cm (10mm = 80 dots at 203 dpi) space below the receipt's last entry
+	// for clean manual tear-off on RP21 58mm rolls, plus any extra configured feed lines.
+	buf.Write(escFeed1cm)
 	if feedLines > 0 {
 		buf.WriteString(strings.Repeat("\n", feedLines))
 	}
@@ -265,6 +269,7 @@ func EncodeTestTicketESCPOS(cfg domain.Settings, width int, kickDrawer bool) []b
 	buf.WriteString(ruler + "\n")
 	buf.WriteString(sep + "\n")
 	buf.WriteString("ESC/POS Alignment OK\n")
+	buf.Write(escFeed1cm)
 	if feedLines > 0 {
 		buf.WriteString(strings.Repeat("\n", feedLines))
 	}

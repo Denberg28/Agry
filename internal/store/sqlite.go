@@ -13,7 +13,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 7
+const currentSchemaVersion = 8
 
 // phLocation enforces consistent Philippine Standard Time (UTC+8) for business
 // reporting, daily queue numbers, and automatic daily backups across all hosts.
@@ -86,6 +86,10 @@ func Open(dbPath string) (*Store, error) {
 		return nil, err
 	}
 	if err := s.seedDefaultCatalogIfEmpty(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := s.seedStarterMeatProductsOnce(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -630,7 +634,37 @@ func (s *Store) migrate(ctx context.Context) error {
 		}
 	}
 
+	if existing < 8 {
+		v8DDL := []string{
+			`ALTER TABLE products ADD COLUMN hold_milli INTEGER NOT NULL DEFAULT 0;`,
+		}
+		for _, stmt := range v8DDL {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migration v8 failed: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (version, applied_at) VALUES (8, ?);", s.nowUTC()); err != nil {
+			return err
+		}
+	}
+
 	return tx.Commit()
+}
+
+type starterProductSeed struct {
+	sku, name, category, unit string
+	priceCents                int64
+	weighted                  int
+	stockMilli, lowStockMilli int64
+}
+
+var starterMeatProducts = []starterProductSeed{
+	{"MET-LMP", "Pork Belly (Liempo)", "Meat", "kg", 39500, 1, 45000, 8000},
+	{"MET-KSM", "Pork Kasim (Shoulder)", "Meat", "kg", 34500, 1, 50000, 8000},
+	{"MET-GNL", "Ground Pork (Giniling)", "Meat", "kg", 33000, 1, 35000, 6000},
+	{"MET-BRS", "Chicken Breast Fillet", "Meat", "kg", 27500, 1, 40000, 8000},
+	{"MET-BFP", "Beef Brisket (Pecho)", "Meat", "kg", 46000, 1, 30000, 6000},
+	{"MET-BFS", "Beef Shank (Bulalo)", "Meat", "kg", 44000, 1, 25000, 5000},
 }
 
 // Store — Default starter agricultural catalog
@@ -646,16 +680,11 @@ func (s *Store) seedDefaultCatalogIfEmpty(ctx context.Context) error {
 	}
 
 	now := s.nowUTC()
-	starter := []struct {
-		sku, name, category, unit string
-		priceCents                int64
-		weighted                  int
-		stockMilli, lowStockMilli int64
-	}{
+	starter := []starterProductSeed{
 		{"VEG-TOM", "Fresh Roma Tomatoes", "Vegetables", "kg", 9500, 1, 80000, 10000},
 		{"VEG-ONI", "Red Shallot Onions", "Vegetables", "kg", 14000, 1, 60000, 10000},
 		{"VEG-GAR", "Native White Garlic", "Vegetables", "kg", 18000, 1, 40000, 8000},
-		{"VEG-CAB", "Highland Cabbage", "Vegetables", "kg", 8500, 1, 50000, 8000},
+		{"VEG-CAB", "Highland Cabbage", "Vegetables", "kg", 8500, 1, 50000, 10000},
 		{"VEG-SQU", "Sweet Squash (Kalabasa)", "Vegetables", "kg", 6500, 1, 70000, 10000},
 		{"VEG-CRN", "Sweet Yellow Corn (3 pcs)", "Vegetables", "bundle", 7500, 0, 50000, 10000},
 		{"FRT-MNG", "Ripe Carabao Mangoes", "Fruits", "kg", 16500, 1, 45000, 8000},
@@ -671,6 +700,7 @@ func (s *Store) seedDefaultCatalogIfEmpty(ctx context.Context) error {
 		{"BND-SIN", "Sinigang Veggie Pack", "Bundles", "pack", 12000, 0, 35000, 6000},
 		{"BND-FAM", "Family Harvest Basket", "Bundles", "bundle", 49500, 0, 20000, 4000},
 	}
+	starter = append(starter, starterMeatProducts...)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -696,6 +726,48 @@ func (s *Store) seedDefaultCatalogIfEmpty(ctx context.Context) error {
 		}
 	}
 
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO settings (key, value) VALUES ('starter_meat_seeded', '1')
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+	`); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// seedStarterMeatProductsOnce adds starter Meat cuts once to existing databases that predate Meat category support.
+func (s *Store) seedStarterMeatProductsOnce(ctx context.Context) error {
+	var flag string
+	err := s.db.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = 'starter_meat_seeded';").Scan(&flag)
+	if err == nil && flag == "1" {
+		return nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	now := s.nowUTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, item := range starterMeatProducts {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO products (sku, name, category, unit, price_cents, weighted, stock_milli, low_stock_milli, active, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?);
+		`, item.sku, item.name, item.category, item.unit, item.priceCents, item.weighted, item.stockMilli, item.lowStockMilli, now); err != nil {
+			return fmt.Errorf("seed meat product %s: %w", item.sku, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO settings (key, value) VALUES ('starter_meat_seeded', '1')
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+	`); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

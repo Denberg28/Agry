@@ -95,6 +95,7 @@ import {
   listProducts,
   listStockMovements,
   receiveStockBatch,
+  setProductStockHold,
   updateProduct,
   updateSettings,
   upsertProductsBulk,
@@ -204,7 +205,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       db: {
         db_path: "cloudflare-d1",
         journal_mode: "d1-replicated",
-        schema_version: 7,
+        schema_version: 8,
         product_count: Number((prodRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
         active_order_count: Number((activeRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
         pending_preorder_count: Number((preRes.results?.[0] as { cnt: number } | undefined)?.cnt || 0),
@@ -367,6 +368,24 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       ip_addr: ip,
     });
     return jsonResponse(created, 201);
+  }
+  const prodHoldMatch = pathname.match(/^\/api\/v1\/products\/(\d+)\/hold$/);
+  if (prodHoldMatch && method === "POST") {
+    const id = parsePathId(prodHoldMatch[1]);
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const body = await readJsonBody<{ hold_milli?: number; reason?: string }>(req);
+    const updated = await setProductStockHold(env.DB, id, body.hold_milli, body.reason, actor.username);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "PRODUCT_STOCK_HOLD_UPDATED",
+      target_type: "product",
+      target_id: String(id),
+      detail: `sku=${updated.sku} hold_milli=${updated.hold_milli} stock_milli=${updated.stock_milli} reason=${body.reason || ""}`,
+      ip_addr: ip,
+    });
+    return jsonResponse(updated);
   }
   const prodMatch = pathname.match(/^\/api\/v1\/products\/(\d+)$/);
   if (prodMatch) {
@@ -1189,7 +1208,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     });
     const stamp = nowUTC().replace(/[-:T]/g, "").slice(0, 14);
     return new Response(
-      JSON.stringify({ exported_at_utc: nowUTC(), schema_version: 7, settings, products, orders, movements }, null, 2),
+      JSON.stringify({ exported_at_utc: nowUTC(), schema_version: 8, settings, products, orders, movements }, null, 2),
       {
         status: 200,
         headers: {

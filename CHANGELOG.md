@@ -2,6 +2,27 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.6] — 2026-12-25 (Commercial Release Candidate — Booth Ergonomics, Meat Catalog, Stock Hold & 1cm Receipt Tail)
+
+### Added
+- **Starter Meat Category (`internal/store/sqlite.go`, `migrations/0006_stock_hold_and_meat.sql`)**:
+  - Added 6 weighted agricultural Meat cuts (`Pork Belly (Liempo)`, `Pork Kasim (Shoulder)`, `Ground Pork (Giniling)`, `Chicken Breast Fillet`, `Beef Brisket (Pecho)`, `Beef Shank (Bulalo)`) seeded on new databases and added once idempotently to existing `agry.db` installations (keyed via `starter_meat_seeded` so future deletions stay deleted).
+- **Stock Hold / Mismatch Quarantine (`internal/store/products.go`, `orders.go`, `preorders.go`, `internal/api/handlers.go`, `worker/src/products.ts`, `orders.ts`, `web/static/js/app.js`)**:
+  - Added SQLite schema v8 & D1 migration `0006` (`products.hold_milli`) plus `POST /api/v1/products/{id}/hold` (`ADMIN`/`MANAGER`) with mandatory audit reason logged to both `stock_movements` and `system_audit_events`.
+  - Added **Stock Hold** modal (`Catalog → Hold` button) with an **Actual Physical Count** helper that automatically computes `Hold = System Stock − Actual Count`, amber `Hold` pills across POS & Catalog, and server-side + UI enforcement preventing sales into quarantined stock.
+
+### Changed
+- **Customer Cash-Given Payment Shortcuts (`web/static/js/app.js`)**: Replaced incremental `+50`/`+100`/`+500`/`+1000` buttons with direct customer bill amounts: **`Exact`**, **`₱100`**, **`₱500`**, **`₱1000`**, **`₱2000`**, **`₱5000`**.
+- **Shift Closed Transaction Lock & Red/Green Indicator (`web/static/index.html`, `app.css`, `app.js`)**:
+  - Styled `#btn-cashier-shift` **red** (`Shift: Closed`) when closed and **green** (`Shift: <cashier>`) when open.
+  - Greyed out and disabled all POS transactions (Order POS, Preorders, Packing, Pickup, `F9`/`F10`) while Shift is Closed with a one-click **Open Shift (F8)** banner, leaving Catalog, Settings, Hardware, Receipt Editor, and Receipts accessible.
+- **Admin Titlebar Indicator (`web/static/index.html`, `app.css`, `app.js`)**: Renamed `Sign In` to **`Admin`** with a live status dot indicator (amber when locked, green with active username when authenticated).
+- **1cm (`10mm`) Space Below Receipt Last Entry (`internal/hardware/escpos.go`, `web/static/js/app.js`)**:
+  - Added `ESC J 80` (`10mm` at 203 dpi) below the last printed line in direct ESC/POS thermal prints and a `10mm` bottom spacer + height margin in Browser Print iframes for clean manual tear-off on 58mm RP21 rolls.
+
+### Fixed
+- **Accidental Modal Exit on Text Selection Drag (`web/static/js/app.js`)**: Tracked `mousedown` vs `click` on `#modal-backdrop` so dragging to highlight text inside any popup and releasing the pointer outside the window never closes the popup.
+
 ## [1.0.0-rc.5] — 2026-12-25 (Commercial Release Candidate — Zero-Config Windows Thermal Print & Exact Numeric 58mm Browser Print Height/Width)
 
 ### Fixed

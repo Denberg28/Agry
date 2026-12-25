@@ -103,7 +103,7 @@ func TestVerifiedBackupAndRestoreProcedure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RestoreFromBackup valid snapshot failed: %v", err)
 	}
-	if rep.SchemaVersion != 7 || rep.BackupSHA256 != entry.SHA256 || rep.PreRestoreBackup == "" {
+	if rep.SchemaVersion != 8 || rep.BackupSHA256 != entry.SHA256 || rep.PreRestoreBackup == "" {
 		t.Fatalf("unexpected restore report: %+v", rep)
 	}
 	if _, err := os.Stat(rep.PreRestoreBackup); err != nil {

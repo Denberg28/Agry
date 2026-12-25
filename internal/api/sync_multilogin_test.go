@@ -251,7 +251,7 @@ func TestMultiStationLiveSSESyncAndVerifyDB(t *testing.T) {
 	var dbRep domain.DBIntegrityReport
 	_ = json.NewDecoder(vResp.Body).Decode(&dbRep)
 	vResp.Body.Close()
-	if !dbRep.OK || dbRep.IntegrityCheck != "ok" || dbRep.ForeignKeyIssues != 0 || dbRep.SchemaVersion != 7 {
+	if !dbRep.OK || dbRep.IntegrityCheck != "ok" || dbRep.ForeignKeyIssues != 0 || dbRep.SchemaVersion != 8 {
 		t.Fatalf("unexpected verify-db report: %+v", dbRep)
 	}
 }

@@ -83,7 +83,7 @@ async function runContractAgainstRuntime(baseUrl, expectedOwnership) {
   assert.equal(health.data.status, "ok");
   assert.equal(health.data.contract_version, "1.0.0");
   assert.equal(health.data.sync_ownership, expectedOwnership);
-  assert.equal(health.data.db.schema_version, 7);
+  assert.equal(health.data.db.schema_version, 8);
 
   // 2. Mandatory password rotation + weak password rejection
   const login0 = await apiReq(baseUrl, "POST", "/api/v1/auth/login", {

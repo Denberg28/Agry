@@ -226,6 +226,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/products", s.handleListProducts)
 	s.mux.HandleFunc("POST /api/v1/products", s.handleCreateProduct)
 	s.mux.HandleFunc("PUT /api/v1/products/{id}", s.handleUpdateProduct)
+	s.mux.HandleFunc("POST /api/v1/products/{id}/hold", s.handleSetProductHold)
 	s.mux.HandleFunc("DELETE /api/v1/products/{id}", s.handleDeleteProduct)
 
 	s.mux.HandleFunc("POST /api/v1/inventory/receive", s.handleReceiveStockBatch)

@@ -123,10 +123,10 @@ func TestLegacyV1ToV7UpgradeAndRollbackCompatibility(t *testing.T) {
 	}
 
 	// Verify automatic pre-migration safety backup exists beside dbPath.
-	preMigPath := dbPath + ".pre-v1-to-v7.bak"
+	preMigPath := dbPath + ".pre-v1-to-v8.bak"
 	info, err := os.Stat(preMigPath)
 	if err != nil || info.Size() == 0 {
-		t.Fatalf("expected automatic pre-v1-to-v7 safety backup at %s: err=%v", preMigPath, err)
+		t.Fatalf("expected automatic pre-v1-to-v8 safety backup at %s: err=%v", preMigPath, err)
 	}
 	backupDir := filepath.Join(tmpDir, "backups")
 

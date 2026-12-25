@@ -10,7 +10,7 @@ import (
 	"github.com/Denberg28/Agry/internal/domain"
 )
 
-const productSelectCols = `id, sku, name, category, unit, price_cents, cost_cents, weighted, stock_milli, low_stock_milli, reorder_qty_milli, pack_unit, pack_size_milli, active, updated_at`
+const productSelectCols = `id, sku, name, category, unit, price_cents, cost_cents, weighted, stock_milli, hold_milli, low_stock_milli, reorder_qty_milli, pack_unit, pack_size_milli, active, updated_at`
 
 // Store — Product catalog CRUD and CSV/JSON bulk upsert
 // Owns all agricultural catalog records, SKU normalization, unit conversions, and stock tracking.
@@ -69,10 +69,10 @@ func (s *Store) CreateProduct(ctx context.Context, p domain.Product) (domain.Pro
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO products (
 			sku, name, category, unit, price_cents, cost_cents, weighted,
-			stock_milli, low_stock_milli, reorder_qty_milli, pack_unit, pack_size_milli, active, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+			stock_milli, hold_milli, low_stock_milli, reorder_qty_milli, pack_unit, pack_size_milli, active, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`, p.SKU, p.Name, p.Category, p.Unit, p.PriceCents, p.CostCents, boolToInt(p.Weighted),
-		p.StockMilli, p.LowStockMilli, p.ReorderQtyMilli, p.PackUnit, p.PackSizeMilli, boolToInt(p.Active), p.UpdatedAt)
+		p.StockMilli, p.HoldMilli, p.LowStockMilli, p.ReorderQtyMilli, p.PackUnit, p.PackSizeMilli, boolToInt(p.Active), p.UpdatedAt)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return p, fmt.Errorf("%w: %s", domain.ErrDuplicateSKU, p.SKU)
@@ -96,11 +96,11 @@ func (s *Store) UpdateProduct(ctx context.Context, p domain.Product) (domain.Pro
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE products
 		SET sku = ?, name = ?, category = ?, unit = ?, price_cents = ?, cost_cents = ?, weighted = ?,
-		    stock_milli = ?, low_stock_milli = ?, reorder_qty_milli = ?,
+		    stock_milli = ?, hold_milli = ?, low_stock_milli = ?, reorder_qty_milli = ?,
 		    pack_unit = ?, pack_size_milli = ?, active = ?, updated_at = ?
 		WHERE id = ?;
 	`, p.SKU, p.Name, p.Category, p.Unit, p.PriceCents, p.CostCents, boolToInt(p.Weighted),
-		p.StockMilli, p.LowStockMilli, p.ReorderQtyMilli, p.PackUnit, p.PackSizeMilli, boolToInt(p.Active), p.UpdatedAt, p.ID)
+		p.StockMilli, p.HoldMilli, p.LowStockMilli, p.ReorderQtyMilli, p.PackUnit, p.PackSizeMilli, boolToInt(p.Active), p.UpdatedAt, p.ID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return p, fmt.Errorf("%w: %s", domain.ErrDuplicateSKU, p.SKU)
@@ -112,6 +112,80 @@ func (s *Store) UpdateProduct(ctx context.Context, p domain.Product) (domain.Pro
 		return p, domain.ErrNotFound
 	}
 	return p, nil
+}
+
+// SetProductStockHold quarantines or releases a portion of stock when system and physical counts mismatch.
+func (s *Store) SetProductStockHold(ctx context.Context, productID, holdMilli int64, reason, actor string) (domain.Product, error) {
+	if productID <= 0 {
+		return domain.Product{}, fmt.Errorf("%w: invalid product id", domain.ErrInvalidInput)
+	}
+	if holdMilli < 0 || holdMilli > domain.MaxStockMilli {
+		return domain.Product{}, fmt.Errorf("%w: hold_milli out of bounds", domain.ErrInvalidInput)
+	}
+	cleanReason := sanitizePlainText(reason, 200)
+	if cleanReason == "" {
+		return domain.Product{}, fmt.Errorf("%w: reason is required to change stock hold", domain.ErrInvalidInput)
+	}
+	cleanActor := sanitizePlainText(actor, 64)
+	if cleanActor == "" {
+		cleanActor = "admin"
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Product{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	row := tx.QueryRowContext(ctx, "SELECT "+productSelectCols+" FROM products WHERE id = ?;", productID)
+	prod, err := scanProduct(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Product{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Product{}, err
+	}
+	if holdMilli > 0 && prod.StockMilli >= 0 && holdMilli > prod.StockMilli {
+		return domain.Product{}, fmt.Errorf(
+			"%w: hold quantity (%.3f %s) cannot exceed system stock (%.3f %s)",
+			domain.ErrInvalidInput, float64(holdMilli)/1000.0, prod.Unit, float64(prod.StockMilli)/1000.0, prod.Unit,
+		)
+	}
+
+	now := s.nowUTC()
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE products SET hold_milli = ?, updated_at = ? WHERE id = ?;
+	`, holdMilli, now, prod.ID); err != nil {
+		return domain.Product{}, err
+	}
+
+	actionLabel := fmt.Sprintf("STOCK HOLD (%.3f -> %.3f %s): %s", float64(prod.HoldMilli)/1000.0, float64(holdMilli)/1000.0, prod.Unit, cleanReason)
+	if holdMilli == 0 {
+		actionLabel = fmt.Sprintf("STOCK HOLD RELEASED (was %.3f %s): %s", float64(prod.HoldMilli)/1000.0, prod.Unit, cleanReason)
+	}
+	bRes, err := tx.ExecContext(ctx, `
+		INSERT INTO stock_batches (batch_ref, supplier, notes, actor, item_count, created_at)
+		VALUES ('HOLD', '', ?, ?, 1, ?);
+	`, actionLabel, cleanActor, now)
+	if err != nil {
+		return domain.Product{}, err
+	}
+	batchID, _ := bRes.LastInsertId()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO stock_movements (
+			batch_id, product_id, sku, product_name, unit, mode,
+			delta_milli, before_milli, after_milli, created_at
+		) VALUES (?, ?, ?, ?, ?, 'HOLD', ?, ?, ?, ?);
+	`, batchID, prod.ID, prod.SKU, prod.Name, prod.Unit, holdMilli-prod.HoldMilli, prod.HoldMilli, holdMilli, now); err != nil {
+		return domain.Product{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return domain.Product{}, err
+	}
+	prod.HoldMilli = holdMilli
+	prod.UpdatedAt = now
+	return prod, nil
 }
 
 // DeleteProductResult reports whether a product was hard-deleted or safely archived.
@@ -264,6 +338,9 @@ func sanitizeProduct(p *domain.Product) error {
 	if p.StockMilli < -domain.MaxStockMilli || p.StockMilli > domain.MaxStockMilli {
 		return fmt.Errorf("%w: stock_milli out of bounds", domain.ErrInvalidInput)
 	}
+	if p.HoldMilli < 0 || p.HoldMilli > domain.MaxStockMilli {
+		return fmt.Errorf("%w: hold_milli out of bounds", domain.ErrInvalidInput)
+	}
 	if p.LowStockMilli < 0 || p.LowStockMilli > domain.MaxStockMilli {
 		p.LowStockMilli = 0
 	}
@@ -285,7 +362,7 @@ func scanProduct(r rowScanner) (domain.Product, error) {
 	var weighted, active int
 	err := r.Scan(
 		&p.ID, &p.SKU, &p.Name, &p.Category, &p.Unit, &p.PriceCents, &p.CostCents,
-		&weighted, &p.StockMilli, &p.LowStockMilli, &p.ReorderQtyMilli,
+		&weighted, &p.StockMilli, &p.HoldMilli, &p.LowStockMilli, &p.ReorderQtyMilli,
 		&p.PackUnit, &p.PackSizeMilli, &active, &p.UpdatedAt,
 	)
 	p.Weighted = weighted != 0

@@ -118,6 +118,7 @@ export const api = {
     request(`/api/v1/products?include_inactive=${includeInactive ? "1" : "0"}`),
   createProduct: (payload) => request("/api/v1/products", { method: "POST", body: payload }),
   updateProduct: (id, payload) => request(`/api/v1/products/${id}`, { method: "PUT", body: payload }),
+  setProductHold: (id, payload) => request(`/api/v1/products/${id}/hold`, { method: "POST", body: payload }),
   deleteProduct: (id) => request(`/api/v1/products/${id}`, { method: "DELETE" }),
 
   receiveStockBatch: (payload) => request("/api/v1/inventory/receive", { method: "POST", body: payload }),

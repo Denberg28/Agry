@@ -500,26 +500,33 @@ function renderHeaderAndBadges() {
     const sh = state.currentShift;
     const sym = state.settings.currency_symbol || "₱";
     const btn = $("btn-cashier-shift");
-    if (sh && sh.status === "OPEN") {
-      btn.textContent = `Shift: ${sh.cashier_username} (${formatMoney(sh.expected_cash_cents, sym)})`;
-      btn.classList.add("tb-admin-active");
-    } else {
-      btn.textContent = "Shift: Closed";
-      btn.classList.remove("tb-admin-active");
-    }
+    const lbl = $("btn-cashier-shift-label");
+    const open = Boolean(sh && sh.status === "OPEN");
+    const labelText = open
+      ? `Shift: ${sh.cashier_username} (${formatMoney(sh.expected_cash_cents, sym)})`
+      : "Shift: Closed";
+    if (lbl) lbl.textContent = labelText;
+    else btn.textContent = labelText;
+    btn.classList.toggle("tb-shift-open", open);
+    btn.classList.toggle("tb-shift-closed", !open);
+    btn.title = open ? "Cashier Shift Open — Click to manage drawer or close shift (F8)" : "Shift Closed — Click to open shift (F8)";
   }
 
   if ($("btn-admin-auth")) {
     const adminBtn = $("btn-admin-auth");
+    const adminLbl = $("btn-admin-auth-label");
+    let labelText = "Admin";
     if (state.admin.authenticated) {
       const roleTag = state.admin.role ? ` (${state.admin.role})` : "";
-      adminBtn.textContent = `${state.admin.username}${roleTag}`;
-      adminBtn.title = `Signed in as ${state.admin.username}${roleTag}`;
+      labelText = `Admin: ${state.admin.username}`;
+      adminBtn.title = `Admin active — signed in as ${state.admin.username}${roleTag}`;
     } else {
-      adminBtn.textContent = "Sign In";
-      adminBtn.title = "Staff Sign-In";
+      adminBtn.title = "Admin Sign-In";
     }
-    adminBtn.classList.toggle("tb-admin-active", state.admin.authenticated);
+    if (adminLbl) adminLbl.textContent = labelText;
+    else adminBtn.textContent = labelText;
+    adminBtn.classList.toggle("tb-admin-on", state.admin.authenticated);
+    adminBtn.classList.toggle("tb-admin-off", !state.admin.authenticated);
   }
 
   if (state.health && state.health.lan_pin_required) {
@@ -528,6 +535,34 @@ function renderHeaderAndBadges() {
   } else {
     $("btn-lan-pin").classList.add("hidden");
   }
+
+  applyShiftLockUI();
+}
+
+function isShiftOpen() {
+  return Boolean(state.currentShift && state.currentShift.status === "OPEN");
+}
+
+function requireOpenShift(actionLabel = "process transactions") {
+  if (isShiftOpen()) return true;
+  toast(`Shift is closed — open a cashier shift to ${actionLabel}.`, true);
+  openCashierShiftModal();
+  return false;
+}
+
+function applyShiftLockUI() {
+  const locked = !isShiftOpen();
+  for (const id of ["pos", "preorders", "packing", "window"]) {
+    const section = $(`view-${id}`);
+    if (section) section.classList.toggle("shift-closed-lock", locked);
+  }
+  const banner = $("shift-closed-banner");
+  if (banner) {
+    const onTransactionView = state.view !== "catalog";
+    banner.classList.toggle("hidden", !locked || !onTransactionView);
+  }
+  const clearBtn = $("btn-clear-ticket");
+  if (clearBtn) clearBtn.disabled = locked;
 }
 
 const VIEW_LABELS = {
@@ -549,6 +584,7 @@ function switchView(view) {
   for (const id of ["pos", "preorders", "packing", "window", "catalog"]) {
     $(`view-${id}`).classList.toggle("hidden", id !== view);
   }
+  applyShiftLockUI();
   renderCurrentView();
   if (view === "catalog") {
     loadDailyReport();
@@ -680,6 +716,7 @@ function renderProductGrid() {
   const grid = $("pos-product-grid");
   const q = state.searchQuery.trim().toLowerCase();
   const sym = state.settings.currency_symbol;
+  const shiftOpen = isShiftOpen();
 
   const filtered = state.products.filter((p) => {
     if (state.selectedCategory !== "All" && p.category !== state.selectedCategory) return false;
@@ -694,26 +731,34 @@ function renderProductGrid() {
 
   grid.replaceChildren(
     ...filtered.map((p) => {
-      const stockClass = p.stock_milli <= 0 ? "out" : p.stock_milli <= p.low_stock_milli ? "low" : "";
+      const holdMilli = Number(p.hold_milli || 0);
+      const availMilli = holdMilli > 0 ? Math.max(0, p.stock_milli - holdMilli) : p.stock_milli;
+      const stockClass = availMilli <= 0 ? "out" : availMilli <= p.low_stock_milli ? "low" : "";
+      const heldOut = holdMilli > 0 && availMilli <= 0;
+      const rowDisabled = !shiftOpen || heldOut;
+
       const qtyInput = el("input", {
         class: "row-qty-input num",
         type: "number",
         min: p.weighted ? "0.05" : "1",
         step: p.weighted ? "0.05" : "1",
         placeholder: "Qty",
+        disabled: rowDisabled,
         "aria-label": `Enter ${p.unit} amount for ${p.name}`,
       });
 
       const addCustomQty = () => {
+        if (!requireOpenShift("add items")) return;
         const milli = parseDecimalToMilli(qtyInput.value);
         if (milli <= 0) {
           toast(`Enter a valid ${p.unit} amount > 0`, true);
           qtyInput.focus();
           return;
         }
-        addToCart(p, milli);
-        qtyInput.value = "";
-        toast(`Added ${formatMilli(milli)} ${p.unit} ${p.name}`);
+        if (addToCart(p, milli)) {
+          qtyInput.value = "";
+          toast(`Added ${formatMilli(milli)} ${p.unit} ${p.name}`);
+        }
       };
 
       qtyInput.addEventListener("keydown", (e) => {
@@ -728,7 +773,8 @@ function renderProductGrid() {
           class: "btn btn-sm btn-primary",
           type: "button",
           text: "+1",
-          title: `Add 1 ${p.unit}`,
+          disabled: rowDisabled,
+          title: !shiftOpen ? "Open a shift to add items" : heldOut ? "All stock is currently on hold" : `Add 1 ${p.unit}`,
           onClick: () => addToCart(p, 1000),
         }),
         qtyInput,
@@ -736,7 +782,8 @@ function renderProductGrid() {
           class: "btn btn-sm btn-info",
           type: "button",
           text: "Add",
-          title: `Add typed ${p.unit} amount`,
+          disabled: rowDisabled,
+          title: !shiftOpen ? "Open a shift to add items" : heldOut ? "All stock is currently on hold" : `Add typed ${p.unit} amount`,
           onClick: addCustomQty,
         }),
       ];
@@ -747,8 +794,15 @@ function renderProductGrid() {
           el("span", { class: "product-name", text: p.name, title: p.name }),
           el("span", { class: "product-cat-sub", text: p.category }),
         ]),
-        el("div", { class: "product-stock-cell" }, [
-          el("span", { class: `stock-pill num ${stockClass}`, text: `${formatMilli(p.stock_milli)} ${p.unit}` }),
+        el("div", { class: "product-stock-cell", style: "display: flex; flex-direction: column; align-items: flex-start; gap: 2px;" }, [
+          el("span", {
+            class: `stock-pill num ${stockClass}`,
+            text: `${formatMilli(availMilli)} ${p.unit}`,
+            title: holdMilli > 0 ? `System: ${formatMilli(p.stock_milli)} ${p.unit} | On Hold: ${formatMilli(holdMilli)} ${p.unit}` : "",
+          }),
+          holdMilli > 0
+            ? el("span", { class: "stock-hold-pill num", text: `Hold ${formatMilli(holdMilli)}` })
+            : null,
         ]),
         el("div", { class: "product-price money" }, [
           formatMoney(p.price_cents, sym),
@@ -762,6 +816,7 @@ function renderProductGrid() {
 
 // Keyboard-wedge barcode/scale input: supports "VEG-TOM" or "VEG-TOM*2.5"
 function handleScanEnter(rawInput) {
+  if (!requireOpenShift("scan items")) return;
   const raw = rawInput.trim();
   if (!raw) return;
   const parts = raw.split("*");
@@ -776,17 +831,28 @@ function handleScanEnter(rawInput) {
     toast(`SKU "${sku}" not found in active catalog`, true);
     return;
   }
-  addToCart(prod, qtyMilli);
-  $("pos-search").value = "";
-  state.searchQuery = "";
-  renderProductGrid();
-  toast(`Added ${formatMilli(qtyMilli)} ${prod.unit} ${prod.name}`);
+  if (addToCart(prod, qtyMilli)) {
+    $("pos-search").value = "";
+    state.searchQuery = "";
+    renderProductGrid();
+    toast(`Added ${formatMilli(qtyMilli)} ${prod.unit} ${prod.name}`);
+  }
 }
 
 function addToCart(product, qtyMilli) {
+  if (!requireOpenShift("add items")) return false;
+  const holdMilli = Number(product.hold_milli || 0);
   const existing = state.draft.items.find((it) => it.product_id === product.id);
+  const nextQty = (existing ? existing.qty_milli : 0) + qtyMilli;
+  if (holdMilli > 0) {
+    const avail = Math.max(0, product.stock_milli - holdMilli);
+    if (nextQty > avail) {
+      toast(`${product.name}: only ${formatMilli(avail)} ${product.unit} sellable (${formatMilli(holdMilli)} ${product.unit} on hold)`, true);
+      return false;
+    }
+  }
   if (existing) {
-    existing.qty_milli += qtyMilli;
+    existing.qty_milli = nextQty;
   } else {
     state.draft.items.push({
       product_id: product.id,
@@ -800,6 +866,7 @@ function addToCart(product, qtyMilli) {
     });
   }
   renderTicket();
+  return true;
 }
 
 function renderLaneStrip() {
@@ -909,7 +976,7 @@ function renderTicket() {
   $("sum-tax").textContent = formatMoney(totals.tax, sym);
   $("sum-total").textContent = formatMoney(totals.total, sym);
 
-  const disabled = state.draft.items.length === 0 || state.submitting;
+  const disabled = !isShiftOpen() || state.draft.items.length === 0 || state.submitting;
   $("btn-send-packing").disabled = disabled;
   $("btn-pay-send").disabled = disabled;
   saveDraftToStorage();
@@ -932,6 +999,7 @@ function resetDraft() {
 }
 
 async function submitDraftOrder(paymentOptions = null) {
+  if (!requireOpenShift("submit orders")) return;
   if (!state.draft.items.length || state.submitting) return;
   state.submitting = true;
   renderTicket();
@@ -1240,6 +1308,7 @@ function renderKDSColumn(container, orders, stage) {
 }
 
 async function transitionOrder(ord, status, reason = "") {
+  if (!requireOpenShift("update order status")) return;
   try {
     await api.transitionOrder(ord.id, {
       status,
@@ -1999,6 +2068,7 @@ function activeOnlineProviderForMethod(method) {
 }
 
 function openPaymentModal({ mode, order = null }) {
+  if (!requireOpenShift("process payments")) return;
   const sym = state.settings.currency_symbol;
   const totalCents =
     mode === "existing"
@@ -2067,12 +2137,14 @@ function openPaymentModal({ mode, order = null }) {
       "padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--ui-border); background: var(--ui-surface-subtle); font-size: 12.5px; color: var(--ui-ink-secondary);",
   });
 
+  // Customer cash-given shortcuts: sets Amount Tendered directly to exact total or standard PH bill amounts.
   const quickBills = [
     { label: "Exact", val: totalCents },
-    { label: "+50", add: 5000 },
-    { label: "+100", add: 10000 },
-    { label: "+500", add: 50000 },
-    { label: "+1000", add: 100000 },
+    { label: `${sym}100`, val: 10000 },
+    { label: `${sym}500`, val: 50000 },
+    { label: `${sym}1000`, val: 100000 },
+    { label: `${sym}2000`, val: 200000 },
+    { label: `${sym}5000`, val: 500000 },
   ];
   const billRow = el(
     "div",
@@ -2083,8 +2155,7 @@ function openPaymentModal({ mode, order = null }) {
         type: "button",
         text: b.label,
         onClick: () => {
-          const cur = b.val !== undefined ? b.val : parseDecimalToCents(tenderedInput.value) + b.add;
-          tenderedInput.value = (cur / 100).toFixed(2);
+          tenderedInput.value = (b.val / 100).toFixed(2);
           updateChange();
         },
       })
@@ -2772,10 +2843,17 @@ function printReceiptViaIframe(text, opts = {}) {
     pre.style.fontSize = `${fittedPt}pt`;
   }
 
-  // 2. Measure the final rendered receipt height in exact millimeters and lock @page size to it
-  //    so Chromium/Edge never pads the receipt out to A4/297mm height.
+  // 2. Measure the final rendered receipt height in exact millimeters and add 10mm (1cm) space
+  //    below the last entry so thermal rolls clear the tear bar cleanly without A4/297mm blank tails.
   const measuredHeightPx = Math.ceil(pre.getBoundingClientRect().height || pre.scrollHeight || 120);
-  const exactHeightMM = Math.max(24, Math.ceil(measuredHeightPx / pxPerMM) + 2);
+  const tailSpacer = doc.createElement("div");
+  tailSpacer.style.height = "10mm";
+  tailSpacer.style.width = "100%";
+  tailSpacer.style.lineHeight = "10mm";
+  tailSpacer.textContent = "\u200B";
+  doc.body.appendChild(tailSpacer);
+
+  const exactHeightMM = Math.max(34, Math.ceil(measuredHeightPx / pxPerMM) + 10);
   const pageStyle = doc.getElementById("agry-page-size");
   if (pageStyle) {
     pageStyle.textContent = `
@@ -4368,14 +4446,26 @@ function renderCatalogTable() {
   }
 
   tbody.replaceChildren(
-    ...visible.map((p) =>
-      el("tr", { class: p.active ? "" : "catalog-row-hidden" }, [
+    ...visible.map((p) => {
+      const holdMilli = Number(p.hold_milli || 0);
+      const availMilli = holdMilli > 0 ? Math.max(0, p.stock_milli - holdMilli) : p.stock_milli;
+      return el("tr", { class: p.active ? "" : "catalog-row-hidden" }, [
         el("td", { class: "sku-tag", text: p.sku }),
         el("td", { style: "font-weight: 600;", text: p.name }),
         el("td", { text: p.category }),
         el("td", { text: `${p.unit}${p.weighted ? " (scale)" : ""}` }),
         el("td", { class: "money", style: "font-weight: 700;", text: formatMoney(p.price_cents, sym) }),
-        el("td", { class: "num", text: `${formatMilli(p.stock_milli)} ${p.unit}` }),
+        el("td", { class: "num" }, [
+          el("div", { style: "display: flex; flex-direction: column; gap: 2px; align-items: flex-start;" }, [
+            el("span", { text: `${formatMilli(p.stock_milli)} ${p.unit}` }),
+            holdMilli > 0
+              ? el("span", {
+                  class: "stock-hold-pill num",
+                  text: `Hold ${formatMilli(holdMilli)} · Avail ${formatMilli(availMilli)}`,
+                })
+              : null,
+          ]),
+        ]),
         el("td", {}, [
           el("span", {
             class: `badge ${p.active ? "badge-paid" : "badge-void"}`,
@@ -4391,6 +4481,13 @@ function renderCatalogTable() {
                   text: "Price",
                   title: "Quick edit unit price",
                   onClick: () => openQuickPriceModal(p),
+                }),
+                el("button", {
+                  class: `btn btn-sm${holdMilli > 0 ? " btn-info" : ""}`,
+                  type: "button",
+                  text: holdMilli > 0 ? "Held" : "Hold",
+                  title: "Hold or release stock for system vs actual count mismatch",
+                  onClick: () => openStockHoldModal(p),
                 }),
                 el("button", {
                   class: "btn btn-sm",
@@ -4410,13 +4507,162 @@ function renderCatalogTable() {
             : el("button", {
                 class: "btn btn-sm btn-ghost",
                 type: "button",
-                text: "Sign In",
+                text: "Admin",
                 onClick: () => openAdminLoginModal(),
               }),
         ]),
-      ])
+      ]);
+    })
+  );
+}
+
+// Inventory — Hold / Quarantine stock when system and physical actual counts mismatch
+function openStockHoldModal(product) {
+  const curStockMilli = Number(product.stock_milli || 0);
+  const curHoldMilli = Number(product.hold_milli || 0);
+  const curAvailMilli = Math.max(0, curStockMilli - curHoldMilli);
+
+  const actualCountInput = el("input", {
+    class: "input num",
+    type: "number",
+    step: product.weighted ? "0.05" : "1",
+    min: "0",
+    max: (Math.max(0, curStockMilli) / 1000).toFixed(3),
+    value: formatMilli(curAvailMilli),
+    placeholder: "Enter physical actual count",
+  });
+
+  const holdQtyInput = el("input", {
+    id: "stock-hold-qty-input",
+    class: "input num",
+    type: "number",
+    step: product.weighted ? "0.05" : "1",
+    min: "0",
+    max: (Math.max(0, curStockMilli) / 1000).toFixed(3),
+    value: formatMilli(curHoldMilli),
+    style: "font-size: 1.15rem; font-weight: 700;",
+  });
+
+  const reasonInput = el("input", {
+    id: "stock-hold-reason-input",
+    class: "input",
+    type: "text",
+    maxlength: "200",
+    placeholder: "System vs actual stock mismatch",
+    value: curHoldMilli > 0 ? "System vs actual stock mismatch" : "",
+  });
+
+  const summaryBox = el("div", {
+    style: "padding: 10px 12px; border-radius: var(--radius-sm); background: var(--ui-surface-subtle); border: 1px solid var(--ui-border); font-size: 12.5px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;",
+  });
+
+  function refreshHoldSummary() {
+    const holdM = Math.max(0, parseDecimalToMilli(holdQtyInput.value));
+    const availM = Math.max(0, curStockMilli - holdM);
+    summaryBox.replaceChildren(
+      el("span", { text: `System: ${formatMilli(curStockMilli)} ${product.unit}` }),
+      el("span", { style: "font-weight: 700; color: #92400e;", text: `Hold: ${formatMilli(holdM)} ${product.unit}` }),
+      el("span", { style: "font-weight: 700; color: var(--ui-primary);", text: `Sellable: ${formatMilli(availM)} ${product.unit}` })
+    );
+  }
+
+  actualCountInput.addEventListener("input", () => {
+    const actualM = Math.max(0, parseDecimalToMilli(actualCountInput.value));
+    const diffHold = Math.max(0, curStockMilli - actualM);
+    holdQtyInput.value = formatMilli(diffHold);
+    refreshHoldSummary();
+  });
+
+  holdQtyInput.addEventListener("input", () => {
+    const holdM = Math.max(0, parseDecimalToMilli(holdQtyInput.value));
+    actualCountInput.value = formatMilli(Math.max(0, curStockMilli - holdM));
+    refreshHoldSummary();
+  });
+
+  const reasonPresets = [
+    "System vs actual mismatch",
+    "Damaged / quality check",
+    "Reserved for wholesale",
+    "Count verified — release hold",
+  ];
+  const presetChips = el(
+    "div",
+    { class: "quick-chips" },
+    reasonPresets.map((txt) =>
+      el("button", {
+        class: "btn btn-sm",
+        type: "button",
+        text: txt,
+        onClick: () => {
+          reasonInput.value = txt;
+        },
+      })
     )
   );
+
+  async function saveHold(overrideMilli = null) {
+    const holdM = overrideMilli !== null ? overrideMilli : Math.max(0, parseDecimalToMilli(holdQtyInput.value));
+    const reason = reasonInput.value.trim() || (holdM === 0 ? "Stock hold released after count check" : "System vs actual stock mismatch");
+    if (holdM > curStockMilli && curStockMilli >= 0) {
+      toast(`Hold quantity cannot exceed system stock (${formatMilli(curStockMilli)} ${product.unit})`, true);
+      return;
+    }
+    try {
+      const updated = await api.setProductHold(product.id, { hold_milli: holdM, reason });
+      closeModal();
+      toast(
+        updated.hold_milli > 0
+          ? `Held ${formatMilli(updated.hold_milli)} ${updated.unit} of ${updated.name}`
+          : `Released stock hold on ${updated.name}`
+      );
+      await syncAll();
+    } catch (err) {
+      if (!handleAdminAuthError(err)) {
+        toast(err.message, true);
+      }
+    }
+  }
+
+  refreshHoldSummary();
+
+  const actions = [
+    curHoldMilli > 0
+      ? el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Release Hold (0)",
+          onClick: () => saveHold(0),
+        })
+      : null,
+    el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: "Save Stock Hold",
+      onClick: () => saveHold(null),
+    }),
+  ].filter(Boolean);
+
+  openModal(
+    `Stock Hold — ${product.name}`,
+    [
+      summaryBox,
+      el("div", { class: "form-grid" }, [
+        el("div", {}, [
+          el("label", { class: "label", text: `Actual Physical Count (${product.unit})` }),
+          actualCountInput,
+        ]),
+        el("div", {}, [
+          el("label", { class: "label", text: `Hold Quantity (${product.unit})` }),
+          holdQtyInput,
+        ]),
+      ]),
+      el("div", {}, [el("label", { class: "label", text: "Reason (Logged to Stock Audit)" }), reasonInput]),
+      presetChips,
+    ],
+    actions
+  );
+  actualCountInput.focus();
+  actualCountInput.select();
 }
 
 function openQuickPriceModal(product) {
@@ -6024,8 +6270,20 @@ function bindEvents() {
     }
   });
 
+  if ($("btn-banner-open-shift")) {
+    $("btn-banner-open-shift").addEventListener("click", () => openCashierShiftModal());
+  }
+
+  // Prevent accidental popup dismissal when holding mouse down to select text inside a modal
+  // and releasing the pointer outside on the backdrop.
+  let modalBackdropMouseDown = false;
+  $("modal-backdrop").addEventListener("mousedown", (e) => {
+    modalBackdropMouseDown = e.target === $("modal-backdrop");
+  });
   $("modal-backdrop").addEventListener("click", (e) => {
-    if (e.target === $("modal-backdrop")) closeModal();
+    const shouldClose = modalBackdropMouseDown && e.target === $("modal-backdrop");
+    modalBackdropMouseDown = false;
+    if (shouldClose) closeModal();
   });
 
   // POS — Keyboard shortcuts for rapid drive-thru booth operation
@@ -6047,10 +6305,10 @@ function bindEvents() {
       $("pos-search").select();
     } else if (e.key === "F9" && state.draft.items.length > 0) {
       e.preventDefault();
-      submitDraftOrder(null);
+      if (requireOpenShift("submit orders")) submitDraftOrder(null);
     } else if (e.key === "F10" && state.draft.items.length > 0) {
       e.preventDefault();
-      openPaymentModal({ mode: "draft" });
+      if (requireOpenShift("process payments")) openPaymentModal({ mode: "draft" });
     }
   });
 }

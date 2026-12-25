@@ -86,6 +86,17 @@ func (s *Store) CreateOrder(ctx context.Context, in domain.CreateOrderInput) (do
 		if !prod.Active {
 			return domain.Order{}, false, fmt.Errorf("%w: product %s is inactive", domain.ErrInvalidInput, prod.SKU)
 		}
+		if prod.HoldMilli > 0 {
+			avail := prod.AvailableStockMilli()
+			if spec.QtyMilli > avail {
+				return domain.Order{}, false, fmt.Errorf(
+					"%w: %s has only %.3f %s available (%.3f %s on hold)",
+					domain.ErrInvalidInput, prod.Name,
+					float64(avail)/1000.0, prod.Unit,
+					float64(prod.HoldMilli)/1000.0, prod.Unit,
+				)
+			}
+		}
 
 		lineTotal, err := domain.ComputeLineTotalCents(prod.PriceCents, spec.QtyMilli)
 		if err != nil {

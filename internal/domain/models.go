@@ -65,12 +65,22 @@ type Product struct {
 	CostCents       int64  `json:"cost_cents"`
 	Weighted        bool   `json:"weighted"`
 	StockMilli      int64  `json:"stock_milli"`
+	HoldMilli       int64  `json:"hold_milli"`
 	LowStockMilli   int64  `json:"low_stock_milli"`
 	ReorderQtyMilli int64  `json:"reorder_qty_milli"`
 	PackUnit        string `json:"pack_unit,omitempty"`
 	PackSizeMilli   int64  `json:"pack_size_milli,omitempty"`
 	Active          bool   `json:"active"`
 	UpdatedAt       string `json:"updated_at"`
+}
+
+// AvailableStockMilli returns sellable stock after subtracting any quarantined/held mismatch stock.
+func (p Product) AvailableStockMilli() int64 {
+	avail := p.StockMilli - p.HoldMilli
+	if avail < 0 {
+		return 0
+	}
+	return avail
 }
 
 // OrderItem represents a single product line on a drive-thru ticket.

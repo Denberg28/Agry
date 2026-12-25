@@ -33,6 +33,7 @@ interface ProductRow {
   cost_cents: number;
   weighted: number;
   stock_milli: number;
+  hold_milli: number;
   low_stock_milli: number;
   reorder_qty_milli: number;
   pack_unit: string;
@@ -42,7 +43,7 @@ interface ProductRow {
 }
 
 const PRODUCT_SELECT_COLS =
-  "id, sku, name, category, unit, price_cents, cost_cents, weighted, stock_milli, low_stock_milli, reorder_qty_milli, pack_unit, pack_size_milli, active, updated_at";
+  "id, sku, name, category, unit, price_cents, cost_cents, weighted, stock_milli, hold_milli, low_stock_milli, reorder_qty_milli, pack_unit, pack_size_milli, active, updated_at";
 
 function mapProduct(r: ProductRow): Product {
   return {
@@ -55,6 +56,7 @@ function mapProduct(r: ProductRow): Product {
     cost_cents: Number(r.cost_cents || 0),
     weighted: Number(r.weighted) !== 0,
     stock_milli: Number(r.stock_milli),
+    hold_milli: Number(r.hold_milli || 0),
     low_stock_milli: Number(r.low_stock_milli),
     reorder_qty_milli: Number(r.reorder_qty_milli || 0),
     pack_unit: r.pack_unit || "",
@@ -210,6 +212,7 @@ export function sanitizeProductInput(raw: Partial<Product>): Omit<Product, "id" 
   const priceCents = Math.trunc(Number(raw.price_cents ?? 0));
   let costCents = Math.trunc(Number(raw.cost_cents ?? 0));
   const stockMilli = Math.trunc(Number(raw.stock_milli ?? 0));
+  let holdMilli = Math.trunc(Number(raw.hold_milli ?? 0));
   let lowStockMilli = Math.trunc(Number(raw.low_stock_milli ?? 5000));
   let reorderQtyMilli = Math.trunc(Number(raw.reorder_qty_milli ?? 0));
   const packUnit = sanitizePlainText(raw.pack_unit, 24).toLowerCase();
@@ -230,6 +233,9 @@ export function sanitizeProductInput(raw: Partial<Product>): Omit<Product, "id" 
   if (!Number.isSafeInteger(stockMilli) || stockMilli < -MAX_STOCK_MILLI || stockMilli > MAX_STOCK_MILLI) {
     throw new HttpError(400, "stock_milli out of bounds");
   }
+  if (!Number.isSafeInteger(holdMilli) || holdMilli < 0 || holdMilli > MAX_STOCK_MILLI) {
+    holdMilli = 0;
+  }
   if (!Number.isSafeInteger(lowStockMilli) || lowStockMilli < 0 || lowStockMilli > MAX_STOCK_MILLI) {
     lowStockMilli = 0;
   }
@@ -249,6 +255,7 @@ export function sanitizeProductInput(raw: Partial<Product>): Omit<Product, "id" 
     cost_cents: costCents,
     weighted: Boolean(raw.weighted),
     stock_milli: stockMilli,
+    hold_milli: holdMilli,
     low_stock_milli: lowStockMilli,
     reorder_qty_milli: reorderQtyMilli,
     pack_unit: packUnit,
@@ -271,8 +278,8 @@ export async function createProduct(db: D1Database, input: Partial<Product>): Pr
   try {
     const res = await db
       .prepare(
-        `INSERT INTO products (sku, name, category, unit, price_cents, cost_cents, weighted, stock_milli, low_stock_milli, reorder_qty_milli, pack_unit, pack_size_milli, active, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
+        `INSERT INTO products (sku, name, category, unit, price_cents, cost_cents, weighted, stock_milli, hold_milli, low_stock_milli, reorder_qty_milli, pack_unit, pack_size_milli, active, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
       )
       .bind(
         p.sku,
@@ -283,6 +290,7 @@ export async function createProduct(db: D1Database, input: Partial<Product>): Pr
         p.cost_cents,
         p.weighted ? 1 : 0,
         p.stock_milli,
+        p.hold_milli,
         p.low_stock_milli,
         p.reorder_qty_milli,
         p.pack_unit,
@@ -310,7 +318,7 @@ export async function updateProduct(db: D1Database, id: number, input: Partial<P
       .prepare(
         `UPDATE products
          SET sku = ?, name = ?, category = ?, unit = ?, price_cents = ?, cost_cents = ?, weighted = ?,
-             stock_milli = ?, low_stock_milli = ?, reorder_qty_milli = ?, pack_unit = ?, pack_size_milli = ?,
+             stock_milli = ?, hold_milli = ?, low_stock_milli = ?, reorder_qty_milli = ?, pack_unit = ?, pack_size_milli = ?,
              active = ?, updated_at = ?
          WHERE id = ?;`
       )
@@ -323,6 +331,7 @@ export async function updateProduct(db: D1Database, id: number, input: Partial<P
         p.cost_cents,
         p.weighted ? 1 : 0,
         p.stock_milli,
+        p.hold_milli,
         p.low_stock_milli,
         p.reorder_qty_milli,
         p.pack_unit,
@@ -344,6 +353,66 @@ export async function updateProduct(db: D1Database, id: number, input: Partial<P
     }
     throw err;
   }
+}
+
+export async function setProductStockHold(
+  db: D1Database,
+  id: number,
+  holdMilliRaw: unknown,
+  reasonRaw: unknown,
+  actorRaw: unknown
+): Promise<Product> {
+  const holdMilli = Math.trunc(Number(holdMilliRaw));
+  if (!Number.isSafeInteger(holdMilli) || holdMilli < 0 || holdMilli > MAX_STOCK_MILLI) {
+    throw new HttpError(400, "hold_milli out of bounds");
+  }
+  const reason = sanitizePlainText(reasonRaw, 200);
+  if (!reason) {
+    throw new HttpError(400, "reason is required to change stock hold");
+  }
+  const actor = normalizeActor(actorRaw, "admin");
+
+  const row = await db
+    .prepare(`SELECT ${PRODUCT_SELECT_COLS} FROM products WHERE id = ?;`)
+    .bind(id)
+    .first<ProductRow>();
+  if (!row) {
+    throw new HttpError(404, "record not found");
+  }
+  const prod = mapProduct(row);
+  if (holdMilli > 0 && prod.stock_milli >= 0 && holdMilli > prod.stock_milli) {
+    throw new HttpError(
+      400,
+      `hold quantity (${(holdMilli / 1000).toFixed(3)} ${prod.unit}) cannot exceed system stock (${(prod.stock_milli / 1000).toFixed(3)} ${prod.unit})`
+    );
+  }
+  const now = nowUTC();
+  const actionLabel =
+    holdMilli === 0
+      ? `STOCK HOLD RELEASED (was ${(prod.hold_milli / 1000).toFixed(3)} ${prod.unit}): ${reason}`
+      : `STOCK HOLD (${(prod.hold_milli / 1000).toFixed(3)} -> ${(holdMilli / 1000).toFixed(3)} ${prod.unit}): ${reason}`;
+
+  const bRes = await db
+    .prepare(
+      `INSERT INTO stock_batches (batch_ref, supplier, notes, actor, item_count, created_at)
+       VALUES ('HOLD', '', ?, ?, 1, ?);`
+    )
+    .bind(actionLabel, actor, now)
+    .run();
+  const batchId = Number(bRes.meta.last_row_id);
+
+  await db.batch([
+    db.prepare("UPDATE products SET hold_milli = ?, updated_at = ? WHERE id = ?;").bind(holdMilli, now, prod.id),
+    db
+      .prepare(
+        `INSERT INTO stock_movements (
+           batch_id, product_id, sku, product_name, unit, mode,
+           delta_milli, before_milli, after_milli, created_at
+         ) VALUES (?, ?, ?, ?, ?, 'HOLD', ?, ?, ?, ?);`
+      )
+      .bind(batchId, prod.id, prod.sku, prod.name, prod.unit, holdMilli - prod.hold_milli, prod.hold_milli, holdMilli, now),
+  ]);
+  return { ...prod, hold_milli: holdMilli, updated_at: now };
 }
 
 export async function deleteProduct(
