@@ -518,3 +518,175 @@ func TestKioskPublicCatalogSecurityAndCashierOnlySyncedPrint(t *testing.T) {
 		t.Fatalf("expected 403 Forbidden for remote LAN print attempt, got %d body=%s", rr.Code, rr.Body.String())
 	}
 }
+
+func TestPaymentQREditorAndOnlineTestPaymentLifecycle(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "payment_qr_test.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	staticFS, err := web.StaticFS()
+	if err != nil {
+		t.Fatalf("web.StaticFS: %v", err)
+	}
+	srv := NewServer(config.Config{ListenAddr: "127.0.0.1:0", DBPath: dbPath}, st, events.NewBroker(), staticFS)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	adminToken := loginAndRotateAdminForTest(t, ts.URL, "", "Harvest2026!")
+
+	// 1. Public GET /api/v1/payment-qr returns bundled GCash QR defaults, and static JPEG asset is embedded.
+	resp, err := http.Get(ts.URL + "/api/v1/payment-qr")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/payment-qr failed: status=%v err=%v", resp, err)
+	}
+	var qrCfg map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&qrCfg)
+	resp.Body.Close()
+	if qrCfg["enabled"] != true || qrCfg["test_payment_enabled"] != true {
+		t.Fatalf("expected GCash QR and test payment enabled by default: %+v", qrCfg)
+	}
+	if qrCfg["image_url"] != "/assets/gcash-qr-default.jpg" {
+		t.Fatalf("expected default QR image URL, got %v", qrCfg["image_url"])
+	}
+	if qrCfg["account_name"] != "MA***U D." {
+		t.Fatalf("expected default GCash account name, got %v", qrCfg["account_name"])
+	}
+
+	assetResp, err := http.Get(ts.URL + "/assets/gcash-qr-default.jpg")
+	if err != nil || assetResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /assets/gcash-qr-default.jpg failed: status=%v err=%v", assetResp, err)
+	}
+	var imgBuf bytes.Buffer
+	_, _ = imgBuf.ReadFrom(assetResp.Body)
+	assetResp.Body.Close()
+	if imgBuf.Len() < 1000 || imgBuf.Bytes()[0] != 0xFF || imgBuf.Bytes()[1] != 0xD8 {
+		t.Fatalf("expected embedded JPEG GCash QR asset, got %d bytes", imgBuf.Len())
+	}
+
+	// 2. Unauthenticated PUT /api/v1/payment-qr MUST be rejected with 401.
+	unauthReq, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/payment-qr", strings.NewReader(`{"account_name":"Hacker"}`))
+	unauthReq.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(unauthReq)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated payment-qr edit, got status=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
+
+	// 3. Authenticated Admin PUT /api/v1/payment-qr uploads custom data:image/png QR and edits metadata.
+	tinyPNG := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	editBody := `{"enabled":true,"test_payment_enabled":true,"provider_label":"GCash Merchant QR","account_name":"AGRI STORE PH","mobile_mask":"+63 917 555 0100","instructions":"Scan with GCash or InstaPay","custom_qr_data_url":"` + tinyPNG + `"}`
+	editReq, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/payment-qr", strings.NewReader(editBody))
+	editReq.Header.Set("Content-Type", "application/json")
+	editReq.Header.Set("X-Agry-Auth-Token", adminToken)
+	resp, err = http.DefaultClient.Do(editReq)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /api/v1/payment-qr failed: status=%v err=%v", resp, err)
+	}
+	var updatedQR map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&updatedQR)
+	resp.Body.Close()
+	if updatedQR["account_name"] != "AGRI STORE PH" || updatedQR["has_custom_image"] != true || updatedQR["image_url"] != tinyPNG {
+		t.Fatalf("unexpected updated payment QR config: %+v", updatedQR)
+	}
+
+	// 4. Online preorder order + tracker-token-gated GCash Test Payment lifecycle.
+	resp, err = http.Get(ts.URL + "/api/v1/preorder/catalog")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET preorder catalog failed: status=%v err=%v", resp, err)
+	}
+	var cat map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&cat)
+	resp.Body.Close()
+	prodID := int64(cat["products"].([]any)[0].(map[string]any)["id"].(float64))
+
+	orderJSON := `{"client_request_id":"online-gcash-test-01","customer_name":"Maria Online","customer_phone":"09171234567","pickup_slot":"ASAP","payment_preferred":"GCASH","items":[{"product_id":` + strconv.FormatInt(prodID, 10) + `,"qty_milli":1000}]}`
+	resp, err = http.Post(ts.URL+"/api/v1/preorder/orders", "application/json", strings.NewReader(orderJSON))
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST preorder failed: status=%v err=%v", resp, err)
+	}
+	var ord map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&ord)
+	resp.Body.Close()
+	orderID := int64(ord["id"].(float64))
+	trackerToken, _ := ord["tracker_token"].(string)
+	if trackerToken == "" {
+		t.Fatalf("expected non-empty tracker_token for online preorder")
+	}
+
+	// 4a. Missing or invalid tracker token MUST fail with 403 Forbidden.
+	badPayReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/preorder/orders/"+strconv.FormatInt(orderID, 10)+"/test-pay", strings.NewReader(`{"reference":"TEST-BAD"}`))
+	badPayReq.Header.Set("Content-Type", "application/json")
+	badPayReq.Header.Set("X-Agry-Tracker-Token", "wrong-token")
+	resp, err = http.DefaultClient.Do(badPayReq)
+	if err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for invalid tracker_token test-pay, got status=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
+
+	// 4b. Valid tracker token marks order PAID with TEST-GCASH-... reference.
+	okPayReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/preorder/orders/"+strconv.FormatInt(orderID, 10)+"/test-pay", strings.NewReader(`{"reference":"TEST-GCASH-DEMO99"}`))
+	okPayReq.Header.Set("Content-Type", "application/json")
+	okPayReq.Header.Set("X-Agry-Tracker-Token", trackerToken)
+	resp, err = http.DefaultClient.Do(okPayReq)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid test-pay failed: status=%v err=%v", resp, err)
+	}
+	var paidOrd map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&paidOrd)
+	resp.Body.Close()
+	if paidOrd["payment_status"] != "PAID" || paidOrd["payment_method"] != "GCASH" {
+		t.Fatalf("expected PAID/GCASH after test-pay, got %+v", paidOrd)
+	}
+	fullOrd, err := st.GetOrder(t.Context(), orderID)
+	if err != nil {
+		t.Fatalf("st.GetOrder after test-pay: %v", err)
+	}
+	if !strings.HasPrefix(fullOrd.PaymentRef, "TEST-GCASH-") {
+		t.Fatalf("expected TEST-GCASH- prefix on persisted payment_ref, got %q", fullOrd.PaymentRef)
+	}
+
+	// 5. Disabling test_payment_enabled blocks subsequent online test-pay calls with 403.
+	disableReq, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/payment-qr", strings.NewReader(`{"enabled":true,"test_payment_enabled":false}`))
+	disableReq.Header.Set("Content-Type", "application/json")
+	disableReq.Header.Set("X-Agry-Auth-Token", adminToken)
+	resp, err = http.DefaultClient.Do(disableReq)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("disable test_payment_enabled failed: status=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
+
+	orderJSON2 := `{"client_request_id":"online-gcash-test-02","customer_name":"Pedro Live","pickup_slot":"ASAP","payment_preferred":"GCASH","items":[{"product_id":` + strconv.FormatInt(prodID, 10) + `,"qty_milli":1000}]}`
+	resp, err = http.Post(ts.URL+"/api/v1/preorder/orders", "application/json", strings.NewReader(orderJSON2))
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST second preorder failed: status=%v err=%v", resp, err)
+	}
+	var ord2 map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&ord2)
+	resp.Body.Close()
+	orderID2 := int64(ord2["id"].(float64))
+	trackerToken2, _ := ord2["tracker_token"].(string)
+
+	blockedReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/preorder/orders/"+strconv.FormatInt(orderID2, 10)+"/test-pay", strings.NewReader(`{"reference":"TEST-BLOCKED"}`))
+	blockedReq.Header.Set("Content-Type", "application/json")
+	blockedReq.Header.Set("X-Agry-Tracker-Token", trackerToken2)
+	resp, err = http.DefaultClient.Do(blockedReq)
+	if err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 when test_payment_enabled is false, got status=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
+
+	// 6. POST /api/v1/payment-qr/reset restores bundled default GCash QR image.
+	resetReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/payment-qr/reset", nil)
+	resetReq.Header.Set("X-Agry-Auth-Token", adminToken)
+	resp, err = http.DefaultClient.Do(resetReq)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/v1/payment-qr/reset failed: status=%v err=%v", resp, err)
+	}
+	var resetQR map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&resetQR)
+	resp.Body.Close()
+	if resetQR["has_custom_image"] != false || resetQR["image_url"] != "/assets/gcash-qr-default.jpg" {
+		t.Fatalf("expected default QR image after reset, got %+v", resetQR)
+	}
+}

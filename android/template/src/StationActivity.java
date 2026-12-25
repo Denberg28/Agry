@@ -106,12 +106,18 @@ public class StationActivity extends Activity {
         }
     };
 
+    private boolean isOrderApp() {
+        return "order".equals(STATION_KEY);
+    }
+
     private String defaultStationName() {
+        if (isOrderApp()) return "Online Order App";
         if ("kiosk".equals(STATION_KEY)) return "Order Kiosk 1";
         return "pickup".equals(STATION_KEY) ? "Pickup Lane 1" : "Packing 1";
     }
 
     private String defaultLaneForStation() {
+        if (isOrderApp()) return "All";
         if ("kiosk".equals(STATION_KEY)) return "Lane 1";
         return "pickup".equals(STATION_KEY) ? "Lane 1" : "All";
     }
@@ -142,7 +148,9 @@ public class StationActivity extends Activity {
         setContentView(rootContainer);
 
         if (activeHubUrl.isEmpty()) {
-            showSetupPanel("Pick this tablet's station role, then tap Auto-Scan Wi-Fi Hub or enter the Windows PC IP.");
+            showSetupPanel(isOrderApp()
+                    ? "Enter your Agri Drive Thru Online Store address (HTTPS) or tap Scan Booth Wi-Fi."
+                    : "Pick this tablet's station role, then tap Auto-Scan Wi-Fi Hub or enter the Windows PC IP.");
         } else {
             hideSetupPanel();
             loadStationUrl(activeHubUrl);
@@ -215,7 +223,7 @@ public class StationActivity extends Activity {
         card.addView(badge);
 
         TextView title = new TextView(this);
-        title.setText(STATION_LABEL + " Tablet");
+        title.setText(isOrderApp() ? "Agri Online Order" : (STATION_LABEL + " Tablet"));
         title.setTextColor(COLOR_FOREST);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -223,62 +231,70 @@ public class StationActivity extends Activity {
         card.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Connect this tablet to your Windows Cashier PC over your Booth Wi-Fi Router (run launch-agry-lan.bat on Windows).");
+        subtitle.setText(isOrderApp()
+                ? "Connect to your Agri Drive Thru Online Store (HTTPS) or scan local Booth Wi-Fi to place drive-thru orders with GCash QR."
+                : "Connect this tablet to your Windows Cashier PC over your Booth Wi-Fi Router (run launch-agry-lan.bat on Windows).");
         subtitle.setTextColor(COLOR_MUTED);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         subtitle.setPadding(0, 0, 0, dp(14));
         card.addView(subtitle);
 
-        TextView presetLabel = makeFieldLabel("Station Role Preset");
-        card.addView(presetLabel);
+        if (!isOrderApp()) {
+            TextView presetLabel = makeFieldLabel("Station Role Preset");
+            card.addView(presetLabel);
 
-        LinearLayout presetRow = new LinearLayout(this);
-        presetRow.setOrientation(LinearLayout.HORIZONTAL);
-        if ("pickup".equals(STATION_KEY)) {
-            addPresetChip(presetRow, "Pickup Lane 1", "Lane 1", false);
-            addPresetChip(presetRow, "Pickup Lane 2", "Lane 2", false);
-            addPresetChip(presetRow, "Pickup Walkup", "Walk-up", true);
-        } else if ("kiosk".equals(STATION_KEY)) {
-            addPresetChip(presetRow, "Order Kiosk 1", "Lane 1", false);
-            addPresetChip(presetRow, "Order Kiosk 2", "Lane 2", false);
-            addPresetChip(presetRow, "Walk-up Kiosk", "Walk-up", true);
-        } else {
-            addPresetChip(presetRow, "Packing 1", "All", false);
-            addPresetChip(presetRow, "Packing 2", "All", true);
+            LinearLayout presetRow = new LinearLayout(this);
+            presetRow.setOrientation(LinearLayout.HORIZONTAL);
+            if ("pickup".equals(STATION_KEY)) {
+                addPresetChip(presetRow, "Pickup Lane 1", "Lane 1", false);
+                addPresetChip(presetRow, "Pickup Lane 2", "Lane 2", false);
+                addPresetChip(presetRow, "Pickup Walkup", "Walk-up", true);
+            } else if ("kiosk".equals(STATION_KEY)) {
+                addPresetChip(presetRow, "Order Kiosk 1", "Lane 1", false);
+                addPresetChip(presetRow, "Order Kiosk 2", "Lane 2", false);
+                addPresetChip(presetRow, "Walk-up Kiosk", "Walk-up", true);
+            } else {
+                addPresetChip(presetRow, "Packing 1", "All", false);
+                addPresetChip(presetRow, "Packing 2", "All", true);
+            }
+            card.addView(presetRow);
+
+            TextView stationLabel = makeFieldLabel("kiosk".equals(STATION_KEY)
+                    ? "Kiosk Tablet Name (Customers order here & pay at Cashier)"
+                    : "Station Name (prevents double-packing)");
+            stationLabel.setPadding(0, dp(12), 0, dp(6));
+            card.addView(stationLabel);
+
+            stationNameInput = makeInput(prefs.getString(KEY_STATION_NAME, defaultStationName()),
+                    defaultStationName(), InputType.TYPE_CLASS_TEXT);
+            card.addView(stationNameInput);
+
+            if ("pickup".equals(STATION_KEY) || "kiosk".equals(STATION_KEY)) {
+                TextView laneLabel = makeFieldLabel("kiosk".equals(STATION_KEY)
+                        ? "Default Drive-Thru Lane (Lane 1 / Lane 2 / Walk-up)"
+                        : "Sticky Lane Lock (Lane 1 / Lane 2 / Walk-up / All)");
+                laneLabel.setPadding(0, dp(12), 0, dp(6));
+                card.addView(laneLabel);
+
+                defaultLaneInput = makeInput(prefs.getString(KEY_DEFAULT_LANE, defaultLaneForStation()),
+                        "Lane 1", InputType.TYPE_CLASS_TEXT);
+                card.addView(defaultLaneInput);
+            }
         }
-        card.addView(presetRow);
 
-        TextView stationLabel = makeFieldLabel("kiosk".equals(STATION_KEY)
-                ? "Kiosk Tablet Name (Customers order here & pay at Cashier)"
-                : "Station Name (prevents double-packing)");
-        stationLabel.setPadding(0, dp(12), 0, dp(6));
-        card.addView(stationLabel);
-
-        stationNameInput = makeInput(prefs.getString(KEY_STATION_NAME, defaultStationName()),
-                defaultStationName(), InputType.TYPE_CLASS_TEXT);
-        card.addView(stationNameInput);
-
-        if ("pickup".equals(STATION_KEY) || "kiosk".equals(STATION_KEY)) {
-            TextView laneLabel = makeFieldLabel("kiosk".equals(STATION_KEY)
-                    ? "Default Drive-Thru Lane (Lane 1 / Lane 2 / Walk-up)"
-                    : "Sticky Lane Lock (Lane 1 / Lane 2 / Walk-up / All)");
-            laneLabel.setPadding(0, dp(12), 0, dp(6));
-            card.addView(laneLabel);
-
-            defaultLaneInput = makeInput(prefs.getString(KEY_DEFAULT_LANE, defaultLaneForStation()),
-                    "Lane 1", InputType.TYPE_CLASS_TEXT);
-            card.addView(defaultLaneInput);
-        }
-
-        TextView urlLabel = makeFieldLabel("Cashier Hub Address (Static LAN IP)");
+        TextView urlLabel = makeFieldLabel(isOrderApp()
+                ? "Online Store URL (HTTPS) or Local Booth Wi-Fi Address"
+                : "Cashier Hub Address (Static LAN IP)");
         urlLabel.setPadding(0, dp(12), 0, dp(6));
         card.addView(urlLabel);
 
-        hubUrlInput = makeInput(prefs.getString(KEY_HUB_URL, DEFAULT_HUB_URL),
-                "http://192.168.1.10:8787", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        hubUrlInput = makeInput(
+                prefs.getString(KEY_HUB_URL, isOrderApp() ? "" : DEFAULT_HUB_URL),
+                isOrderApp() ? "https://your-store.workers.dev or http://192.168.1.10:8787" : "http://192.168.1.10:8787",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         card.addView(hubUrlInput);
 
-        if (!"kiosk".equals(STATION_KEY)) {
+        if (!"kiosk".equals(STATION_KEY) && !isOrderApp()) {
             TextView pinLabel = makeFieldLabel("LAN Write PIN (Optional — leave blank if not enabled)");
             pinLabel.setPadding(0, dp(12), 0, dp(6));
             card.addView(pinLabel);
@@ -297,13 +313,13 @@ public class StationActivity extends Activity {
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        scanBtn = makeButton("Auto-Scan Wi-Fi Hub", COLOR_BG, COLOR_FOREST, COLOR_MINT_BORDER);
+        scanBtn = makeButton(isOrderApp() ? "Scan Booth Wi-Fi" : "Auto-Scan Wi-Fi Hub", COLOR_BG, COLOR_FOREST, COLOR_MINT_BORDER);
         LinearLayout.LayoutParams scanLp = new LinearLayout.LayoutParams(0, dp(52), 1f);
         scanLp.rightMargin = dp(10);
         scanBtn.setOnClickListener(v -> runWifiHubScan());
         btnRow.addView(scanBtn, scanLp);
 
-        connectBtn = makeButton("Connect Station", COLOR_FOREST, Color.WHITE, COLOR_FOREST);
+        connectBtn = makeButton(isOrderApp() ? "Open Store" : "Connect Station", COLOR_FOREST, Color.WHITE, COLOR_FOREST);
         LinearLayout.LayoutParams connLp = new LinearLayout.LayoutParams(0, dp(52), 1f);
         connectBtn.setOnClickListener(v -> verifyAndConnect());
         btnRow.addView(connectBtn, connLp);
@@ -338,7 +354,7 @@ public class StationActivity extends Activity {
         wrap.setVisibility(View.GONE);
 
         TextView heading = new TextView(this);
-        heading.setText("Waiting for Cashier Hub...");
+        heading.setText(isOrderApp() ? "Reconnecting to Agri Drive Thru..." : "Waiting for Cashier Hub...");
         heading.setTextColor(COLOR_FOREST);
         heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
@@ -362,9 +378,11 @@ public class StationActivity extends Activity {
         retryBtn.setOnClickListener(v -> loadStationUrl(activeHubUrl));
         row.addView(retryBtn, rLp);
 
-        Button hubBtn = makeButton("Change Hub", COLOR_BG, COLOR_FOREST, COLOR_MINT_BORDER);
+        Button hubBtn = makeButton(isOrderApp() ? "Change Store" : "Change Hub", COLOR_BG, COLOR_FOREST, COLOR_MINT_BORDER);
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(160), dp(50));
-        hubBtn.setOnClickListener(v -> showSetupPanel("Update Cashier Hub IP or tap Auto-Scan Wi-Fi Hub."));
+        hubBtn.setOnClickListener(v -> showSetupPanel(isOrderApp()
+                ? "Update Online Store URL or tap Scan Booth Wi-Fi."
+                : "Update Cashier Hub IP or tap Auto-Scan Wi-Fi Hub."));
         row.addView(hubBtn, hLp);
 
         wrap.addView(row);
@@ -419,7 +437,9 @@ public class StationActivity extends Activity {
         final String rawLane = defaultLaneInput != null ? defaultLaneInput.getText().toString().trim() : defaultLaneForStation();
         final String defaultLane = rawLane.isEmpty() ? defaultLaneForStation() : rawLane;
         if (normalized.isEmpty()) {
-            setSetupStatus("Please enter a valid Cashier Hub URL (e.g. http://192.168.1.10:8787).", true);
+            setSetupStatus(isOrderApp()
+                    ? "Please enter a valid Store URL (e.g. https://your-store.workers.dev or http://192.168.1.10:8787)."
+                    : "Please enter a valid Cashier Hub URL (e.g. http://192.168.1.10:8787).", true);
             return;
         }
         hubUrlInput.setText(normalized);
@@ -428,12 +448,14 @@ public class StationActivity extends Activity {
         setSetupStatus("Checking connection to " + normalized + "...", false);
 
         bgExecutor.execute(() -> {
-            final boolean reachable = probeHubHealth(normalized, 2500);
+            final boolean reachable = probeHubHealth(normalized, 3500);
             mainHandler.post(() -> {
                 connectBtn.setEnabled(true);
                 scanBtn.setEnabled(true);
                 if (!reachable) {
-                    setSetupStatus("Could not reach " + normalized + "/api/v1/health. Confirm Windows Cashier PC is running launch-agry-lan.bat on the same Wi-Fi.", true);
+                    setSetupStatus(isOrderApp()
+                            ? "Could not reach " + normalized + "/api/v1/health. Check internet / store URL or connect to Booth Wi-Fi."
+                            : "Could not reach " + normalized + "/api/v1/health. Confirm Windows Cashier PC is running launch-agry-lan.bat on the same Wi-Fi.", true);
                     return;
                 }
                 prefs.edit()
@@ -468,9 +490,11 @@ public class StationActivity extends Activity {
                 connectBtn.setEnabled(true);
                 if (found != null) {
                     hubUrlInput.setText(found);
-                    setSetupStatus("Found Cashier Hub at " + found + ". Tap Connect Station.", false);
+                    setSetupStatus(isOrderApp()
+                            ? "Found Booth Store at " + found + ". Tap Open Store."
+                            : "Found Cashier Hub at " + found + ". Tap Connect Station.", false);
                 } else {
-                    setSetupStatus("No Cashier Hub detected on port 8787. Confirm launch-agry-lan.bat is running and enter the Windows IP manually.", true);
+                    setSetupStatus("No Cashier Hub detected on port 8787. Confirm launch-agry-lan.bat is running and enter the address manually.", true);
                 }
             });
         });
@@ -556,7 +580,10 @@ public class StationActivity extends Activity {
         String s = raw == null ? "" : raw.trim();
         if (s.isEmpty()) return "";
         if (!s.startsWith("http://") && !s.startsWith("https://")) {
-            s = "http://" + s;
+            // For Online Order APK, default bare public hostnames (no port / not IPv4) to https://
+            boolean looksLocalOrIp = s.startsWith("localhost") || s.startsWith("127.") || s.startsWith("192.168.")
+                    || s.startsWith("10.") || s.startsWith("172.") || s.contains(":");
+            s = (isOrderApp() && !looksLocalOrIp ? "https://" : "http://") + s;
         }
         while (s.endsWith("/")) {
             s = s.substring(0, s.length() - 1);
@@ -597,7 +624,9 @@ public class StationActivity extends Activity {
 
         @JavascriptInterface
         public void openHubConfig() {
-            mainHandler.post(() -> showSetupPanel("Update Station Role, Cashier Hub IP, or LAN PIN."));
+            mainHandler.post(() -> showSetupPanel(isOrderApp()
+                    ? "Update Online Store URL or tap Scan Booth Wi-Fi."
+                    : "Update Station Role, Cashier Hub IP, or LAN PIN."));
         }
     }
 

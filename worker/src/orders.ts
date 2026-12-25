@@ -1160,6 +1160,196 @@ export async function getPreorderByToken(db: D1Database, orderId: number, token:
   return toPreorderTrackView(ord, false);
 }
 
+const DEFAULT_PAYMENT_QR_IMAGE = "/assets/gcash-qr-default.jpg";
+const MAX_PAYMENT_QR_DATA_LEN = 650000;
+
+export interface PaymentQRConfig {
+  enabled: boolean;
+  provider_label: string;
+  account_name: string;
+  mobile_mask: string;
+  instructions: string;
+  test_payment_enabled: boolean;
+  custom_qr_data_url?: string;
+  image_url: string;
+  default_image_url: string;
+  has_custom_image: boolean;
+  updated_at: string;
+}
+
+export async function getPaymentQRConfig(db: D1Database): Promise<PaymentQRConfig> {
+  const cfg = {
+    enabled: true,
+    provider_label: "GCash / InstaPay QR Ph",
+    account_name: "MA***U D.",
+    mobile_mask: "+63 945 889 ••••",
+    instructions:
+      "Scan with GCash, Maya, or any InstaPay app and enter the exact Order Total. Enter your GCash Ref # below, or tap Test Payment when demo mode is enabled.",
+    test_payment_enabled: true,
+    custom_qr_data_url: "",
+    updated_at: "",
+  };
+  const rows = await db
+    .prepare("SELECT key, value FROM settings WHERE key LIKE 'pay_qr_%';")
+    .all<{ key: string; value: string }>();
+  for (const r of rows.results || []) {
+    switch (r.key) {
+      case "pay_qr_enabled":
+        cfg.enabled = r.value === "1" || r.value.toLowerCase() === "true";
+        break;
+      case "pay_qr_provider_label":
+        if (r.value.trim()) cfg.provider_label = r.value;
+        break;
+      case "pay_qr_account_name":
+        cfg.account_name = r.value;
+        break;
+      case "pay_qr_mobile_mask":
+        cfg.mobile_mask = r.value;
+        break;
+      case "pay_qr_instructions":
+        cfg.instructions = r.value;
+        break;
+      case "pay_qr_test_enabled":
+        cfg.test_payment_enabled = r.value === "1" || r.value.toLowerCase() === "true";
+        break;
+      case "pay_qr_custom_data_url":
+        cfg.custom_qr_data_url = r.value;
+        break;
+      case "pay_qr_updated_at":
+        cfg.updated_at = r.value;
+        break;
+    }
+  }
+  const custom = cfg.custom_qr_data_url.trim();
+  return {
+    enabled: cfg.enabled,
+    provider_label: cfg.provider_label,
+    account_name: cfg.account_name,
+    mobile_mask: cfg.mobile_mask,
+    instructions: cfg.instructions,
+    test_payment_enabled: cfg.test_payment_enabled,
+    image_url: custom || DEFAULT_PAYMENT_QR_IMAGE,
+    default_image_url: DEFAULT_PAYMENT_QR_IMAGE,
+    has_custom_image: Boolean(custom),
+    updated_at: cfg.updated_at,
+  };
+}
+
+export async function savePaymentQRConfig(
+  db: D1Database,
+  inCfg: {
+    enabled?: boolean;
+    provider_label?: string;
+    account_name?: string;
+    mobile_mask?: string;
+    instructions?: string;
+    test_payment_enabled?: boolean;
+    custom_qr_data_url?: string;
+    clear_custom_image?: boolean;
+  }
+): Promise<PaymentQRConfig> {
+  const prev = await getPaymentQRConfig(db);
+  const provider_label = String(inCfg.provider_label ?? prev.provider_label).trim().slice(0, 64) || "GCash / InstaPay QR Ph";
+  const account_name = String(inCfg.account_name ?? prev.account_name).trim().slice(0, 64);
+  const mobile_mask = String(inCfg.mobile_mask ?? prev.mobile_mask).trim().slice(0, 48);
+  const instructions = String(inCfg.instructions ?? prev.instructions).trim().slice(0, 320);
+  const enabled = inCfg.enabled !== undefined ? Boolean(inCfg.enabled) : prev.enabled;
+  const test_payment_enabled =
+    inCfg.test_payment_enabled !== undefined ? Boolean(inCfg.test_payment_enabled) : prev.test_payment_enabled;
+
+  let custom = "";
+  if (!inCfg.clear_custom_image) {
+    const incoming = String(inCfg.custom_qr_data_url || "").trim();
+    if (incoming) {
+      if (incoming.length > MAX_PAYMENT_QR_DATA_LEN) {
+        throw new HttpError(400, "uploaded QR image is too large (max ~450 KB)");
+      }
+      const valid =
+        incoming.startsWith("data:image/png;base64,") ||
+        incoming.startsWith("data:image/jpeg;base64,") ||
+        incoming.startsWith("data:image/webp;base64,");
+      if (!valid) {
+        throw new HttpError(400, "custom QR image must be a base64 PNG, JPEG, or WebP data URL");
+      }
+      custom = incoming;
+    } else if (prev.has_custom_image) {
+      custom = prev.image_url;
+    }
+  }
+
+  const now = nowUTC();
+  const pairs: Array<[string, string]> = [
+    ["pay_qr_enabled", String(enabled)],
+    ["pay_qr_provider_label", provider_label],
+    ["pay_qr_account_name", account_name],
+    ["pay_qr_mobile_mask", mobile_mask],
+    ["pay_qr_instructions", instructions],
+    ["pay_qr_test_enabled", String(test_payment_enabled)],
+    ["pay_qr_custom_data_url", custom],
+    ["pay_qr_updated_at", now],
+  ];
+  await db.batch(
+    pairs.map(([k, v]) =>
+      db
+        .prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;")
+        .bind(k, v)
+    )
+  );
+  return getPaymentQRConfig(db);
+}
+
+export async function resetPaymentQRImage(db: D1Database): Promise<PaymentQRConfig> {
+  return savePaymentQRConfig(db, { clear_custom_image: true });
+}
+
+export async function markPreorderTestPaid(
+  db: D1Database,
+  orderId: number,
+  token: string,
+  refNote?: string
+) {
+  const qrCfg = await getPaymentQRConfig(db);
+  if (!qrCfg.test_payment_enabled) {
+    throw new HttpError(403, "test payment mode is disabled in GCash QR settings");
+  }
+  const clean = String(token || "").trim();
+  if (!clean) throw new HttpError(403, "invalid or missing order tracker token");
+  const ord = await getOrder(db, orderId, true);
+  if (!ord.tracker_token || !constantTimeEqualStrings(clean, ord.tracker_token)) {
+    throw new HttpError(403, "invalid or missing order tracker token");
+  }
+  if (ord.status === "CANCELLED" || ord.status === "VOIDED") {
+    throw new HttpError(409, "cannot pay a cancelled or voided order");
+  }
+  if (ord.payment_status === "PAID") {
+    return toPreorderTrackView(ord, false);
+  }
+  let cleanRef = String(refNote || "").trim().slice(0, 48);
+  if (!cleanRef || !cleanRef.toUpperCase().startsWith("TEST-")) {
+    cleanRef = `TEST-GCASH-${Date.now().toString().slice(-6)}`;
+  }
+  const now = nowUTC();
+  const upd = await db
+    .prepare(
+      `UPDATE orders
+       SET payment_status = 'PAID', payment_method = 'GCASH', payment_ref = ?,
+           amount_tendered_cents = total_cents, change_cents = 0,
+           version = version + 1, updated_at = ?
+       WHERE id = ? AND version = ?;`
+    )
+    .bind(cleanRef, now, ord.id, ord.version)
+    .run();
+  if ((upd.meta?.changes || 0) === 0) {
+    throw new HttpError(409, "order was modified by another station");
+  }
+  await db
+    .prepare("INSERT INTO order_audit (order_id, action, actor, detail, created_at) VALUES (?, ?, ?, ?, ?);")
+    .bind(ord.id, "PREORDER_TEST_PAID", "online-test-pay", `method=GCASH ref=${cleanRef} amount_cents=${ord.total_cents} (SANDBOX TEST PAYMENT)`, now)
+    .run();
+  const saved = await getOrder(db, ord.id, true);
+  return toPreorderTrackView(saved, false);
+}
+
 // Least-privilege customer queue display projection (zero PII / financials)
 export async function listDisplayQueue(db: D1Database) {
   const res = await db

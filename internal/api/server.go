@@ -163,6 +163,9 @@ func requiresLANPin(r *http.Request) bool {
 	if r.URL.Path == "/api/v1/preorder/orders" && r.Method == http.MethodPost {
 		return false
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/preorder/orders/") && strings.HasSuffix(r.URL.Path, "/test-pay") && r.Method == http.MethodPost {
+		return false
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/webhooks/") && r.Method == http.MethodPost {
 		return false
 	}
@@ -298,10 +301,16 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/reports/daily", s.handleDailyReport)
 	s.mux.HandleFunc("GET /api/v1/reports/business", s.handleBusinessReport)
 
-	// API — Public Android Customer Preorder endpoints (least-privilege)
+	// API — Public Android Customer Preorder & Online Ordering endpoints (least-privilege)
 	s.mux.HandleFunc("GET /api/v1/preorder/catalog", s.handlePreorderCatalog)
 	s.mux.HandleFunc("POST /api/v1/preorder/orders", s.handleCreatePreorder)
 	s.mux.HandleFunc("GET /api/v1/preorder/orders/{id}", s.handleTrackPreorder)
+	s.mux.HandleFunc("POST /api/v1/preorder/orders/{id}/test-pay", s.handlePreorderTestPay)
+
+	// API — Editable Merchant GCash / QR Ph Payment QR (synced to Online Ordering APK & Cashier POS)
+	s.mux.HandleFunc("GET /api/v1/payment-qr", s.handleGetPaymentQR)
+	s.mux.HandleFunc("PUT /api/v1/payment-qr", s.handleUpdatePaymentQR)
+	s.mux.HandleFunc("POST /api/v1/payment-qr/reset", s.handleResetPaymentQR)
 
 	// API — Optional Cloud Pre-Order Sync Bridge (Option 1 Router: Local LAN + Online 4G Preorders)
 	s.mux.HandleFunc("GET /api/v1/cloud-sync/status", s.handleGetCloudSyncStatus)

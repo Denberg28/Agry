@@ -53,11 +53,15 @@ import {
   createPreorder,
   dailyReport,
   getOrder,
+  getPaymentQRConfig,
   getPreorderByToken,
   listAudit,
   listDisplayQueue,
   listOrders,
+  markPreorderTestPaid,
   payOrder,
+  resetPaymentQRImage,
+  savePaymentQRConfig,
   transitionOrderStatus,
   updateOrderItemWeight,
   voidOrder,
@@ -143,6 +147,8 @@ function isPublicApiRoute(method: string, pathname: string): boolean {
   if (pathname === "/api/v1/preorder/catalog" && method === "GET") return true;
   if (pathname === "/api/v1/preorder/orders" && method === "POST") return true;
   if (/^\/api\/v1\/preorder\/orders\/\d+$/.test(pathname) && method === "GET") return true;
+  if (/^\/api\/v1\/preorder\/orders\/\d+\/test-pay$/.test(pathname) && method === "POST") return true;
+  if (pathname === "/api/v1/payment-qr" && method === "GET") return true;
   if (pathname === "/api/v1/interop/preorder-qr.svg" && method === "GET") return true;
   if (pathname.startsWith("/api/v1/webhooks/payments/") && method === "POST") return true;
   return false;
@@ -1209,6 +1215,46 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       (req.headers.get("X-Agry-Tracker-Token") || "").trim() ||
       (url.searchParams.get("token") || "").trim();
     return jsonResponse(await getPreorderByToken(env.DB, parsePathId(preTrackMatch[1]), token));
+  }
+  const preTestPayMatch = pathname.match(/^\/api\/v1\/preorder\/orders\/(\d+)\/test-pay$/);
+  if (preTestPayMatch && method === "POST") {
+    const body = (await readJsonBody(req).catch(() => ({}))) as { tracker_token?: string; reference?: string };
+    const token = (req.headers.get("X-Agry-Tracker-Token") || "").trim() || String(body.tracker_token || "").trim();
+    return jsonResponse(await markPreorderTestPaid(env.DB, parsePathId(preTestPayMatch[1]), token, body.reference));
+  }
+  if (pathname === "/api/v1/payment-qr" && method === "GET") {
+    return jsonResponse(await getPaymentQRConfig(env.DB));
+  }
+  if (pathname === "/api/v1/payment-qr" && method === "PUT") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const body = (await readJsonBody(req)) as Record<string, unknown>;
+    const saved = await savePaymentQRConfig(env.DB, body as never);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "PAYMENT_QR_UPDATED",
+      target_type: "payment_qr",
+      target_id: "gcash",
+      detail: `enabled=${saved.enabled} label=${saved.provider_label} test_mode=${saved.test_payment_enabled} custom_img=${saved.has_custom_image}`,
+      ip_addr: clientIPFromRequest(req),
+    });
+    return jsonResponse(saved);
+  }
+  if (pathname === "/api/v1/payment-qr/reset" && method === "POST") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const saved = await resetPaymentQRImage(env.DB);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "PAYMENT_QR_RESET",
+      target_type: "payment_qr",
+      target_id: "gcash",
+      detail: "restored bundled default GCash QR image",
+      ip_addr: clientIPFromRequest(req),
+    });
+    return jsonResponse(saved);
   }
 
   // Interop CSV / QR / Backup

@@ -68,6 +68,18 @@ const state = {
   submitting: false,
   cashRegister: null,
   modalLocked: false,
+  paymentQR: {
+    enabled: true,
+    provider_label: "GCash / InstaPay QR Ph",
+    account_name: "MA***U D.",
+    mobile_mask: "+63 945 889 ••••",
+    instructions: "Scan with GCash, Maya, or any InstaPay app and enter the exact Order Total.",
+    test_payment_enabled: true,
+    image_url: "/assets/gcash-qr-default.jpg",
+    default_image_url: "/assets/gcash-qr-default.jpg",
+    has_custom_image: false,
+    updated_at: "",
+  },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -553,7 +565,7 @@ async function syncAll() {
     }
 
     const today = todayLocalISO();
-    const [settings, prodRes, activeRes, preorderRes, todayRes, payProv, shiftRes] = await Promise.all([
+    const [settings, prodRes, activeRes, preorderRes, todayRes, payProv, shiftRes, paymentQR] = await Promise.all([
       api.getSettings(),
       api.listProducts(true),
       api.listOrders({ active: true }),
@@ -561,11 +573,13 @@ async function syncAll() {
       api.listOrders({ date: today, limit: 100 }),
       api.paymentProviders().catch(() => state.paymentConfig),
       api.currentShift().catch(() => ({ shift: null })),
+      api.getPaymentQR().catch(() => state.paymentQR),
     ]);
 
     state.settings = settings;
     state.paymentConfig = payProv && Array.isArray(payProv.providers) ? payProv : state.paymentConfig;
     state.currentShift = shiftRes && shiftRes.shift ? shiftRes.shift : null;
+    if (paymentQR && paymentQR.image_url) state.paymentQR = paymentQR;
     state.allProducts = prodRes.products || [];
     state.products = state.allProducts.filter((p) => p.active);
     state.activeOrders = activeRes.orders || [];
@@ -2252,10 +2266,12 @@ function openPaymentModal({ mode, order = null }) {
       : computeTicketTotals(state.draft.items, state.draft.discountType, state.draft.discountValue, state.settings.tax_rate_bps).total;
 
   const onlineReady = isOnlinePaymentsAvailable();
+  const qrCfg = state.paymentQR || {};
   const methodOptions = [
     { value: "CASH", label: "Cash (Offline Always Available)", online: false },
-    { value: "QRPH", label: "QR Ph — Dynamic QR Code", online: true },
-    { value: "GCASH", label: "GCash (Gateway QR / Wallet)", online: true },
+    { value: "GCASH_QR", label: `${qrCfg.provider_label || "GCash / InstaPay QR Ph"} (Merchant QR)`, online: false, disabled: qrCfg.enabled === false },
+    { value: "QRPH", label: "QR Ph — Dynamic Gateway QR", online: true },
+    { value: "GCASH", label: "GCash (Gateway Session)", online: true },
     { value: "CARD", label: "Credit / Debit Card (Gateway)", online: true },
     { value: "EWALLET", label: "Other E-Wallet (Maya / GrabPay)", online: true },
     { value: "VOUCHER", label: "Agri Voucher / Counter Credit", online: false },
@@ -2266,8 +2282,16 @@ function openPaymentModal({ mode, order = null }) {
     { id: "pay-method", class: "select" },
     methodOptions.map((opt) => {
       const prov = opt.online ? activeOnlineProviderForMethod(opt.value) : null;
-      const disabled = opt.online && !prov;
-      const suffix = disabled ? " [Unavailable Offline]" : prov && prov.sandbox ? " (Sandbox)" : prov ? ` (${prov.name})` : "";
+      const disabled = Boolean(opt.disabled) || (opt.online && !prov);
+      const suffix = opt.disabled
+        ? " [Disabled in QR Editor]"
+        : disabled
+        ? " [Unavailable Offline]"
+        : prov && prov.sandbox
+        ? " (Sandbox)"
+        : prov
+        ? ` (${prov.name})`
+        : "";
       return el("option", { value: opt.value, text: opt.label + suffix, disabled });
     })
   );
@@ -2276,7 +2300,7 @@ function openPaymentModal({ mode, order = null }) {
     ? el("div", {
         style:
           "padding: 8px 10px; border-radius: var(--radius-sm); background: var(--ui-warn-soft); color: var(--ui-warn); font-size: 12.5px; font-weight: 600;",
-        text: "Offline / Cash-Only Mode: Online gateways (QR Ph, GCash, Card) are disabled. Cash checkout remains 100% operational.",
+        text: "Offline / Local Mode: Cash and Merchant GCash QR remain available. Automated gateway webhooks require internet.",
       })
     : null;
 
@@ -2307,6 +2331,59 @@ function openPaymentModal({ mode, order = null }) {
   });
 
   const cashOnlySection = el("div", { style: "display: flex; flex-direction: column; gap: 8px;" });
+  const gcashQRSection = el("div", {
+    class: "hidden",
+    style:
+      "display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--radius-md); border: 1.5px solid #2563eb; background: #eff6ff;",
+  });
+  const gcashRefInput = el("input", {
+    id: "pay-gcash-ref",
+    class: "input",
+    type: "text",
+    maxlength: "48",
+    placeholder: "Enter GCash Reference # (e.g. 1029 8841 7211)",
+  });
+  const gcashQRHead = el("div", { style: "display:flex; align-items:center; justify-content:space-between; gap:8px;" }, [
+    el("div", {}, [
+      el("div", { style: "font-size:13px; font-weight:800; color:#1d4ed8;", text: qrCfg.provider_label || "GCash / InstaPay QR Ph" }),
+      el("div", {
+        style: "font-size:12px; color:#1e3a8a; font-weight:600;",
+        text: [qrCfg.account_name, qrCfg.mobile_mask].filter(Boolean).join(" · "),
+      }),
+    ]),
+    el("button", {
+      type: "button",
+      class: "btn btn-sm",
+      text: "Edit QR",
+      onClick: () => openPaymentQREditorModal(() => openPaymentModal({ mode, order })),
+    }),
+  ]);
+  const gcashQRImg = el("img", {
+    src: qrCfg.image_url || "/assets/gcash-qr-default.jpg",
+    alt: "Merchant GCash Payment QR",
+    style: "max-width: 210px; max-height: 270px; width: 100%; height: auto; object-fit: contain; border-radius: 8px; background: #ffffff; padding: 4px; border: 1px solid #bfdbfe; margin: 0 auto; display: block;",
+  });
+  const gcashTestBtn = qrCfg.test_payment_enabled
+    ? el("button", {
+        type: "button",
+        class: "btn btn-sm",
+        text: "Run Test GCash Payment (Demo)",
+        style: "background: #dcfce7; border-color: #86efac; color: #14532d; font-weight: 700;",
+        onClick: () => {
+          gcashRefInput.value = `TEST-GCASH-${Date.now().toString().slice(-6)}`;
+          toast("Test GCash reference filled — confirming demo payment...");
+          confirmBtn.click();
+        },
+      })
+    : null;
+  gcashQRSection.append(
+    gcashQRHead,
+    gcashQRImg,
+    el("div", { style: "font-size:11.5px; color:#1e40af;", text: qrCfg.instructions || "Have customer scan QR and verify payment in GCash app before confirming." }),
+    el("div", {}, [el("label", { class: "label", text: "GCash Reference #" }), gcashRefInput]),
+    gcashTestBtn
+  );
+
   const gatewayInfoBox = el("div", {
     class: "hidden",
     style:
@@ -2355,6 +2432,10 @@ function openPaymentModal({ mode, order = null }) {
     return ["QRPH", "GCASH", "CARD", "EWALLET"].includes(methodSelect.value);
   }
 
+  function isMerchantGCashSelected() {
+    return methodSelect.value === "GCASH_QR";
+  }
+
   function updateChange() {
     const tendered = parseDecimalToCents(tenderedInput.value);
     const diff = tendered - totalCents;
@@ -2369,7 +2450,9 @@ function openPaymentModal({ mode, order = null }) {
 
   function refreshMethodUI() {
     const gw = isGatewaySelected();
-    cashOnlySection.classList.toggle("hidden", gw);
+    const gcashQR = isMerchantGCashSelected();
+    cashOnlySection.classList.toggle("hidden", gw || gcashQR);
+    gcashQRSection.classList.toggle("hidden", !gcashQR);
     gatewayInfoBox.classList.toggle("hidden", !gw);
     if (gw) {
       const prov = activeOnlineProviderForMethod(methodSelect.value);
@@ -2377,6 +2460,8 @@ function openPaymentModal({ mode, order = null }) {
         ? `Provider: ${prov.display_name}. Agry will generate a dynamic QR code and wait for server-side verification or a signed webhook before marking the order PAID (never trusting screenshots).`
         : "No online gateway available for this method.";
       confirmBtn.textContent = "Generate Dynamic QR / Start Session";
+    } else if (gcashQR) {
+      confirmBtn.textContent = "Confirm GCash QR Payment";
     } else {
       confirmBtn.textContent = methodSelect.value === "CASH" ? "Confirm Cash Payment" : "Confirm Voucher Settlement";
       if (methodSelect.value !== "CASH") tenderedInput.value = (totalCents / 100).toFixed(2);
@@ -2427,36 +2512,48 @@ function openPaymentModal({ mode, order = null }) {
       return;
     }
 
-    const tenderedCents = parseDecimalToCents(tenderedInput.value);
-    if (tenderedCents < totalCents) {
+    const isMerchantGCash = selectedMethod === "GCASH_QR";
+    const apiMethod = isMerchantGCash ? "GCASH" : selectedMethod;
+    const payRef = isMerchantGCash ? gcashRefInput.value.trim() : refInput.value.trim();
+    const tenderedCents = isMerchantGCash ? totalCents : parseDecimalToCents(tenderedInput.value);
+    if (isMerchantGCash && !payRef) {
+      toast("Enter the verified GCash Reference # (or click Run Test GCash Payment for demo)", true);
+      gcashRefInput.focus();
+      return;
+    }
+    if (!isMerchantGCash && tenderedCents < totalCents) {
       toast("Amount tendered is less than order total", true);
       return;
     }
     if (mode === "draft") {
       await submitDraftOrder({
-        method: selectedMethod,
-        ref: refInput.value.trim(),
+        method: apiMethod,
+        ref: payRef,
         tenderedCents,
         completeImmediately: completeCheck.checked,
-        showReceipt: selectedMethod === "CASH" || completeCheck.checked,
+        showReceipt: apiMethod === "CASH" || isMerchantGCash || completeCheck.checked,
       });
     } else {
       try {
         const updated = await api.payOrder(order.id, {
           expected_version: order.version,
-          payment_method: selectedMethod,
-          payment_ref: refInput.value.trim(),
+          payment_method: apiMethod,
+          payment_ref: payRef,
           amount_tendered_cents: tenderedCents,
           complete_after_pay: completeCheck.checked,
           actor: "pickup-window",
         });
         closeModal();
-        toast(`${updated.queue_number} paid (${formatMoney(updated.change_cents, sym)} change)`);
+        toast(
+          isMerchantGCash
+            ? `${updated.queue_number} paid via GCash QR (${payRef})`
+            : `${updated.queue_number} paid (${formatMoney(updated.change_cents, sym)} change)`
+        );
         await syncAll();
-        if (selectedMethod === "CASH") {
+        if (apiMethod === "CASH") {
           await openCashRegisterAfterCashPayment(updated);
         } else {
-          openReceiptModal(updated.id);
+          openReceiptModal(updated.id, null, { copyMode: "both" });
         }
       } catch (err) {
         if (!handleAdminAuthError(err)) {
@@ -2467,7 +2564,7 @@ function openPaymentModal({ mode, order = null }) {
     }
   });
 
-  const title = mode === "existing" ? `Collect Payment — ${order.queue_number}` : "Pay & Send Drive-Thru Order";
+  const title = mode !== "draft" && order ? `Collect Payment — ${order.queue_number}` : "Pay & Send Drive-Thru Order";
   openModal(
     title,
     [
@@ -2478,10 +2575,11 @@ function openPaymentModal({ mode, order = null }) {
       ]),
       el("div", {}, [el("label", { class: "label", text: "Payment Method" }), methodSelect]),
       cashOnlySection,
+      gcashQRSection,
       gatewayInfoBox,
       el("label", { style: "display: flex; align-items: center; gap: 8px; font-size: 14px;" }, [
         completeCheck,
-        mode === "existing" ? "Mark order COMPLETED once verified PAID" : "Grab-and-go (skip packing queue & complete once PAID)",
+        mode !== "draft" ? "Mark order COMPLETED once verified PAID" : "Grab-and-go (skip packing queue & complete once PAID)",
       ]),
     ],
     [el("button", { class: "btn", type: "button", text: "Cancel", onClick: closeModal }), confirmBtn]
@@ -7584,8 +7682,199 @@ function bindEvents() {
   if ($("btn-booth-network")) $("btn-booth-network").addEventListener("click", () => openBoothNetworkModal(true));
   if ($("btn-admin-auth")) $("btn-admin-auth").addEventListener("click", openAdminAccountMenu);
   $("btn-lan-pin").addEventListener("click", openLanPinModal);
+  function readAndResizeQRImage(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Failed to read selected image file"));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Selected file is not a valid image"));
+        img.onload = () => {
+          const maxDim = 720;
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            const ratio = Math.min(maxDim / w, maxDim / h);
+            w = Math.max(1, Math.round(w * ratio));
+            h = Math.max(1, Math.round(h * ratio));
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+          if (dataUrl.length > 620000) {
+            resolve(canvas.toDataURL("image/jpeg", 0.78));
+          } else {
+            resolve(dataUrl);
+          }
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function openPaymentQREditorModal(onSavedCallback = null) {
+    let qr = state.paymentQR || {};
+    try {
+      qr = await api.getPaymentQR();
+      state.paymentQR = qr;
+    } catch (_) {}
+
+    let pendingDataURL = "";
+    let clearCustom = false;
+
+    const previewImg = el("img", {
+      src: qr.image_url || "/assets/gcash-qr-default.jpg",
+      alt: "Active GCash QR Preview",
+      style: "max-width: 220px; max-height: 280px; width: 100%; height: auto; object-fit: contain; border-radius: 10px; background: #ffffff; padding: 6px; border: 1.5px solid var(--ui-border-strong); margin: 0 auto; display: block;",
+    });
+    const imgStatusText = el("div", {
+      style: "font-size: 11.5px; color: var(--ui-ink-muted); text-align: center;",
+      text: qr.has_custom_image
+        ? "Using custom uploaded QR image"
+        : "Using bundled default GCash QR (MA***U D.)",
+    });
+
+    const fileInput = el("input", {
+      type: "file",
+      accept: "image/png,image/jpeg,image/webp",
+      class: "input",
+    });
+    fileInput.addEventListener("change", async () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (!f) return;
+      try {
+        const resized = await readAndResizeQRImage(f);
+        pendingDataURL = resized;
+        clearCustom = false;
+        previewImg.src = resized;
+        imgStatusText.textContent = `New QR staged (${Math.round(resized.length / 1024)} KB) — click Save GCash QR to sync everywhere`;
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+
+    const enabledCb = el("input", { type: "checkbox" });
+    enabledCb.checked = qr.enabled !== false;
+    const testModeCb = el("input", { type: "checkbox" });
+    testModeCb.checked = Boolean(qr.test_payment_enabled);
+
+    const labelIn = el("input", {
+      class: "input",
+      type: "text",
+      maxlength: "64",
+      value: qr.provider_label || "GCash / InstaPay QR Ph",
+      placeholder: "GCash / InstaPay QR Ph",
+    });
+    const acctIn = el("input", {
+      class: "input",
+      type: "text",
+      maxlength: "64",
+      value: qr.account_name || "",
+      placeholder: "e.g. MA***U D.",
+    });
+    const mobileIn = el("input", {
+      class: "input",
+      type: "text",
+      maxlength: "48",
+      value: qr.mobile_mask || "",
+      placeholder: "e.g. +63 945 889 ••••",
+    });
+    const instrIn = el("textarea", {
+      class: "input",
+      rows: "3",
+      maxlength: "320",
+      style: "resize: vertical;",
+    });
+    instrIn.value = qr.instructions || "";
+
+    openModal(
+      "GCash / Payment QR Editor (Synced to Online App & Cashier)",
+      [
+        el("div", { style: "display:grid; grid-template-columns:minmax(200px, 240px) 1fr; gap:14px; align-items:start;" }, [
+          el("div", { style: "display:grid; gap:8px;" }, [
+            previewImg,
+            imgStatusText,
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Upload New GCash / Maya QR Image", fileInput]),
+          ]),
+          el("div", { style: "display:grid; gap:8px;" }, [
+            el("label", { style: "display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700;" }, [
+              enabledCb,
+              "Enable Merchant GCash QR Payment (Online App & Cashier POS)",
+            ]),
+            el("label", { style: "display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700; color:var(--ui-primary);" }, [
+              testModeCb,
+              "Enable Test Payment Mode (Demo — uncheck when going live!)",
+            ]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["QR Payment Title", labelIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Account Display Name", acctIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Mobile / Account Hint", mobileIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Customer Instructions", instrIn]),
+          ]),
+        ]),
+      ],
+      [
+        el("button", {
+          type: "button",
+          class: "btn btn-sm",
+          text: "Reset Default QR",
+          onClick: () => {
+            requireAdminAction(async () => {
+              try {
+                const reset = await api.resetPaymentQR();
+                state.paymentQR = reset;
+                pendingDataURL = "";
+                clearCustom = false;
+                previewImg.src = reset.image_url || "/assets/gcash-qr-default.jpg";
+                imgStatusText.textContent = "Restored bundled default GCash QR";
+                toast("Restored default GCash QR image");
+              } catch (err) {
+                toast(err.message, true);
+              }
+            }, ["ADMIN", "MANAGER"]);
+          },
+        }),
+        el("button", {
+          type: "button",
+          class: "btn btn-sm btn-primary",
+          text: "Save GCash QR",
+          onClick: () => {
+            requireAdminAction(async () => {
+              try {
+                const saved = await api.updatePaymentQR({
+                  enabled: enabledCb.checked,
+                  provider_label: labelIn.value.trim(),
+                  account_name: acctIn.value.trim(),
+                  mobile_mask: mobileIn.value.trim(),
+                  instructions: instrIn.value.trim(),
+                  test_payment_enabled: testModeCb.checked,
+                  custom_qr_data_url: pendingDataURL,
+                  clear_custom_image: clearCustom,
+                });
+                state.paymentQR = saved;
+                toast("GCash QR updated & synced to Online App and Cashier POS");
+                closeModal();
+                if (typeof onSavedCallback === "function") onSavedCallback();
+              } catch (err) {
+                toast(err.message, true);
+              }
+            }, ["ADMIN", "MANAGER"]);
+          },
+        }),
+      ],
+      { wide: true }
+    );
+  }
+
   if ($("btn-hardware-setup")) $("btn-hardware-setup").addEventListener("click", () => openHardwareModal());
   if ($("btn-receipt-editor")) $("btn-receipt-editor").addEventListener("click", () => openReceiptEditorModal());
+  if ($("btn-gcash-qr-editor")) $("btn-gcash-qr-editor").addEventListener("click", () => openPaymentQREditorModal());
+  if ($("btn-preorders-gcash-qr")) $("btn-preorders-gcash-qr").addEventListener("click", () => openPaymentQREditorModal());
   if ($("btn-manage-staff")) $("btn-manage-staff").addEventListener("click", () => requireAdminAction(() => openStaffManagementModal(), ["ADMIN"]));
   if ($("btn-security-audit")) $("btn-security-audit").addEventListener("click", () => requireAdminAction(() => openSecurityAuditModal(), ["ADMIN", "MANAGER"]));
   if ($("btn-sync-backups")) $("btn-sync-backups").addEventListener("click", () => openSyncAndBackupsModal());

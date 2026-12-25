@@ -2,6 +2,19 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.14] — 2026-12-25 (Commercial Release Candidate — Online Ordering APK, Bundled GCash QR + Test Payment & GCash QR Editor)
+
+### Added
+- **Online Ordering Android APK (`agri-order-online-v1.0.0-rc.14.apk`) (`android/template/res/drawable/ic_launcher_order.xml`, `android/template/src/StationActivity.java`, `scripts/build-android-apks.sh`, `.github/workflows/ci.yml`)**:
+  - Built a 4th standalone, zipaligned, signed Android 7+ (`minSdk 24`, `targetSdk 35`) customer APK: **`agri-order-online-v1.0.0-rc.14.apk`** (`com.agridrivethru.order`, launcher **Agri Order**, opens `/preorder`).
+  - Customer-only setup screen with zero staff credentials, PINs, or role controls: connects either over 4G/5G HTTPS (Cloudflare Worker URL) or local Booth Wi-Fi (`Scan Booth Wi-Fi`), plus hidden 3-second brand long-press to switch store URL.
+- **Bundled Merchant GCash QR & Editable GCash QR Editor (`web/static/assets/gcash-qr-default.jpg`, `internal/store/payment_qr.go`, `internal/api/payment_qr.go`, `worker/src/orders.ts`, `worker/src/index.ts`, `web/static/js/app.js`, `web/static/js/api.js`, `web/static/index.html`)**:
+  - Bundled the provided merchant GCash / InstaPay QR card verbatim at `/assets/gcash-qr-default.jpg` (embedded offline inside `agry.exe` and served as a static asset on Cloudflare Workers).
+  - Added **GCash QR Editor** modal (accessible from Pre-orders toolbar, Catalog & Tools, and Cashier Payment modal; requires `ADMIN`/`MANAGER` role; persists in existing `settings` KV table with zero schema bump): upload and client-side resize custom PNG/JPEG/WebP QR images (`<= 720px` / `< 450 KB`), edit provider label, account name, masked mobile, and customer instructions, toggle GCash QR display, toggle **Test Payment Mode (Demo)**, or **Reset to Default QR** (`GET/PUT /api/v1/payment-qr`, `POST /api/v1/payment-qr/reset`).
+- **Synced GCash QR & Sandbox Test Payment in Online Ordering APK (`/preorder`) and Windows Cashier POS (`web/static/preorder.html`, `web/static/css/preorder.css`, `web/static/js/preorder.js`, `web/static/js/app.js`)**:
+  - **Online Ordering APK & `/preorder`**: displays the live synced GCash QR card at checkout and in the live order tracker with full-screen **Zoom QR**, optional GCash Ref # entry, and **`Run Test GCash Payment (Demo)`** (`POST /api/v1/preorder/orders/{id}/test-pay`, gated strictly by the order's private `X-Agry-Tracker-Token` and Admin's `test_payment_enabled` toggle, stamping `TEST-GCASH-...` and auditing `PREORDER_TEST_PAID`).
+  - **Windows Cashier POS**: added **`GCash QR (Merchant QR / InstaPay)`** inside the Cashier Payment modal showing the live merchant QR, quick **`Edit QR`** button, GCash Reference # input, and **`Run Test GCash Payment (Demo)`** button when Test Payment Mode is enabled.
+
 ## [1.0.0-rc.13] — 2026-12-25 (Commercial Release Candidate — Customer Self-Order Kiosk APK, Synced Cashier+Packing Watermark Printing & Final Security/Sync Audit)
 
 ### Added

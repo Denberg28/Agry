@@ -25,6 +25,15 @@ const state = {
   submitting: false,
   activeTrack: null, // { id, token }
   trackedOrder: null,
+  paymentQR: {
+    enabled: true,
+    provider_label: "GCash / InstaPay QR Ph",
+    account_name: "MA***U D.",
+    mobile_mask: "+63 945 889 ••••",
+    instructions: "Scan with GCash, Maya, or any InstaPay app and enter the exact Order Total.",
+    test_payment_enabled: true,
+    image_url: "/assets/gcash-qr-default.jpg",
+  },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -59,9 +68,49 @@ function setView(view) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
+async function loadPaymentQR() {
+  try {
+    const qr = await fetchJSON("/api/v1/payment-qr");
+    if (qr && qr.image_url) {
+      state.paymentQR = qr;
+      renderCheckoutGCashQR();
+      renderTracker();
+    }
+  } catch (_) {}
+}
+
+function openQRZoom(amountText) {
+  const qr = state.paymentQR || {};
+  $("m-qr-zoom-title").textContent = qr.provider_label || "GCash / InstaPay QR";
+  $("m-qr-zoom-img").src = qr.image_url || "/assets/gcash-qr-default.jpg";
+  $("m-qr-zoom-sub").textContent = [qr.account_name, qr.mobile_mask, amountText ? `Amount: ${amountText}` : ""]
+    .filter(Boolean)
+    .join(" · ");
+  $("m-qr-zoom-overlay").classList.remove("hidden");
+}
+
+function renderCheckoutGCashQR() {
+  const box = $("m-gcash-qr-box");
+  if (!box) return;
+  const qr = state.paymentQR || {};
+  const payPref = $("m-pay-pref") ? $("m-pay-pref").value : "GCASH";
+  const show = Boolean(qr.enabled) && (payPref === "GCASH" || payPref === "EWALLET");
+  box.classList.toggle("hidden", !show);
+  if (!show) return;
+
+  $("m-qr-provider").textContent = qr.provider_label || "GCash / InstaPay QR Ph";
+  $("m-qr-account").textContent = [qr.account_name, qr.mobile_mask].filter(Boolean).join(" · ");
+  $("m-qr-img").src = qr.image_url || "/assets/gcash-qr-default.jpg";
+  $("m-qr-instructions").textContent = qr.instructions || "Scan QR with GCash and enter the exact order total.";
+  const testWrap = $("m-test-pay-wrap");
+  if (testWrap) {
+    testWrap.classList.toggle("hidden", !qr.test_payment_enabled);
+  }
+}
+
 async function loadCatalog() {
   try {
-    const data = await fetchJSON("/api/v1/preorder/catalog");
+    const [data] = await Promise.all([fetchJSON("/api/v1/preorder/catalog"), loadPaymentQR()]);
     state.storeName = data.store_name || "Agri Drive Thru";
     state.storeAddress = data.store_address || "Mobile Preorder";
     state.symbol = data.currency_symbol || "₱";
@@ -240,6 +289,7 @@ function renderCheckout() {
   );
   $("m-checkout-total").textContent = formatMoney(totals.total, state.symbol);
   renderSlots();
+  renderCheckoutGCashQR();
 
   // Restore saved Android customer profile for 1-tap repeat preorders
   try {
@@ -263,13 +313,38 @@ function renderReorderBanner() {
   }
 }
 
+async function runTrackerTestPayment() {
+  if (!state.activeTrack || !state.activeTrack.id) return;
+  const btn = $("btn-t-test-pay");
+  if (btn) btn.disabled = true;
+  try {
+    const updated = await fetchJSON(`/api/v1/preorder/orders/${state.activeTrack.id}/test-pay`, {
+      method: "POST",
+      headers: { "X-Agry-Tracker-Token": state.activeTrack.token },
+      body: { tracker_token: state.activeTrack.token },
+    });
+    state.trackedOrder = updated;
+    renderTracker();
+    showToast("Test GCash payment recorded (Demo)!");
+  } catch (err) {
+    showToast(err.message || "Test payment failed", true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function submitPreorder() {
   if (state.submitting || state.cart.length === 0) return;
   const name = $("m-cust-name").value.trim();
   const phone = $("m-cust-phone").value.trim();
   const vehicle = $("m-cust-vehicle").value.trim();
-  const notes = $("m-cust-notes").value.trim();
+  const rawNotes = $("m-cust-notes").value.trim();
+  const gcashRef = $("m-gcash-ref") ? $("m-gcash-ref").value.trim() : "";
   const payPref = $("m-pay-pref").value;
+  const runTestAfter =
+    Boolean(state.paymentQR && state.paymentQR.test_payment_enabled) &&
+    (payPref === "GCASH" || payPref === "EWALLET") &&
+    Boolean($("m-test-pay-check") && $("m-test-pay-check").checked);
 
   if (!name) {
     showToast("Please enter your name", true);
@@ -277,10 +352,14 @@ async function submitPreorder() {
     return;
   }
 
+  const notesParts = [];
+  if (gcashRef) notesParts.push(`[GCASH REF: ${gcashRef}]`);
+  if (rawNotes) notesParts.push(rawNotes);
+
   state.submitting = true;
   $("btn-submit-preorder").disabled = true;
   try {
-    const res = await fetchJSON("/api/v1/preorder/orders", {
+    let res = await fetchJSON("/api/v1/preorder/orders", {
       method: "POST",
       body: {
         client_request_id: state.requestKey,
@@ -289,7 +368,7 @@ async function submitPreorder() {
         vehicle_tag: vehicle,
         pickup_slot: state.selectedSlot,
         payment_preferred: payPref,
-        notes,
+        notes: notesParts.join(" "),
         items: state.cart.map((it) => ({ product_id: it.product_id, qty_milli: it.qty_milli })),
       },
     });
@@ -300,13 +379,27 @@ async function submitPreorder() {
     state.activeTrack = { id: res.id, token: res.tracker_token };
     localStorage.setItem(ACTIVE_TRACK_KEY, JSON.stringify(state.activeTrack));
 
+    if (runTestAfter && res.tracker_token) {
+      try {
+        res = await fetchJSON(`/api/v1/preorder/orders/${res.id}/test-pay`, {
+          method: "POST",
+          headers: { "X-Agry-Tracker-Token": res.tracker_token },
+          body: { tracker_token: res.tracker_token },
+        });
+      } catch (tpErr) {
+        showToast(`Order placed, test pay skipped: ${tpErr.message}`, true);
+      }
+    }
+
     state.trackedOrder = res;
     state.cart = [];
     state.requestKey = makeIdempotencyKey();
+    if ($("m-gcash-ref")) $("m-gcash-ref").value = "";
+    if ($("m-test-pay-check")) $("m-test-pay-check").checked = false;
     $("btn-view-tracker").classList.remove("hidden");
     renderTracker();
     setView("tracker");
-    showToast(`Preorder ${res.claim_code} sent!`);
+    showToast(res.payment_status === "PAID" ? `Order ${res.claim_code} paid (Test GCash)!` : `Order ${res.claim_code} sent!`);
   } catch (err) {
     showToast(err.message, true);
   } finally {
@@ -336,7 +429,7 @@ function renderTracker() {
 
   const banner = $("t-status-banner");
   const statusMap = {
-    PREORDER: { text: "Preorder sent! Waiting for the drive-thru booth to confirm.", cls: "" },
+    PREORDER: { text: "Order sent! Waiting for the drive-thru booth to confirm.", cls: "" },
     QUEUED: { text: "Accepted! Your produce order is queued for packing.", cls: "" },
     PACKING: { text: "Packing & weighing your fresh produce right now...", cls: "" },
     READY: { text: `Ready! Pull up to the Pickup Window and show code ${ord.claim_code}.`, cls: "" },
@@ -366,12 +459,28 @@ function renderTracker() {
       ])
     )
   );
-  $("t-total-label").textContent = ord.payment_status === "PAID" ? "Paid" : "Total Due at Window";
+  const isPaid = ord.payment_status === "PAID";
+  $("t-total-label").textContent = isPaid ? "Paid (GCash / Verified)" : "Total Due";
   $("t-total").textContent = formatMoney(ord.total_cents, state.symbol);
+
+  const tQrBox = $("t-gcash-box");
+  if (tQrBox) {
+    const qr = state.paymentQR || {};
+    const terminal = ord.status === "CANCELLED" || ord.status === "VOIDED" || ord.status === "COMPLETED";
+    const showQr = !isPaid && !terminal && Boolean(qr.enabled);
+    tQrBox.classList.toggle("hidden", !showQr);
+    if (showQr) {
+      $("t-qr-provider").textContent = `Pay via ${qr.provider_label || "GCash QR"}`;
+      $("t-qr-account").textContent = [qr.account_name, qr.mobile_mask].filter(Boolean).join(" · ");
+      $("t-qr-img").src = qr.image_url || "/assets/gcash-qr-default.jpg";
+      $("t-qr-instructions").textContent = qr.instructions || "Scan with GCash and pay the exact amount above.";
+      $("btn-t-test-pay").classList.toggle("hidden", !qr.test_payment_enabled);
+    }
+  }
 }
 
 // ==========================================================================
-// Bind Events & Live Polling / SSE Sync
+// Bind Events & Live Polling Sync
 // ==========================================================================
 $("m-search").addEventListener("input", (e) => {
   state.search = e.target.value;
@@ -382,6 +491,22 @@ $("btn-open-checkout").addEventListener("click", () => {
   renderCheckout();
   setView("checkout");
 });
+
+if ($("m-pay-pref")) {
+  $("m-pay-pref").addEventListener("change", renderCheckoutGCashQR);
+}
+if ($("btn-m-zoom-qr")) {
+  $("btn-m-zoom-qr").addEventListener("click", () => openQRZoom($("m-checkout-total").textContent));
+}
+if ($("btn-t-zoom-qr")) {
+  $("btn-t-zoom-qr").addEventListener("click", () => openQRZoom($("t-total").textContent));
+}
+if ($("btn-close-qr-zoom")) {
+  $("btn-close-qr-zoom").addEventListener("click", () => $("m-qr-zoom-overlay").classList.add("hidden"));
+}
+if ($("btn-t-test-pay")) {
+  $("btn-t-test-pay").addEventListener("click", runTrackerTestPayment);
+}
 
 $("btn-back-shop").addEventListener("click", () => setView("shop"));
 $("btn-submit-preorder").addEventListener("click", submitPreorder);
@@ -412,6 +537,25 @@ $("btn-reorder-last").addEventListener("click", () => {
     showToast(added ? `Loaded ${added} item${added === 1 ? "" : "s"} from last basket` : "Last basket items are currently sold out");
   } catch (_) {}
 });
+
+// Hidden 3-second brand long-press opens Server/Hub Setup inside the Online Ordering APK
+const brandEl = document.querySelector(".m-brand");
+if (brandEl) {
+  let holdTimer = null;
+  const startHold = () => {
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => {
+      if (window.AgriTablet && typeof window.AgriTablet.openHubConfig === "function") {
+        window.AgriTablet.openHubConfig();
+      }
+    }, 3000);
+  };
+  const cancelHold = () => clearTimeout(holdTimer);
+  brandEl.addEventListener("pointerdown", startHold);
+  brandEl.addEventListener("pointerup", cancelHold);
+  brandEl.addEventListener("pointerleave", cancelHold);
+  brandEl.addEventListener("pointercancel", cancelHold);
+}
 
 // Restore saved active tracker on Android reload
 try {

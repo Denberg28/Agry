@@ -75,12 +75,36 @@
         <div class="m-field">
           <label for="m-pay-pref">Payment Method</label>
           <select id="m-pay-pref" class="m-input">
+            <option value="GCASH">GCash QR (InstaPay / QR Ph)</option>
             <option value="CASH">Cash at Window</option>
-            <option value="EWALLET">GCash / Maya</option>
+            <option value="EWALLET">Maya / Other E-Wallet</option>
             <option value="CARD">Card</option>
             <option value="VOUCHER">Voucher</option>
           </select>
         </div>
+
+        <div id="m-gcash-qr-box" class="m-qr-card hidden">
+          <div class="m-qr-head">
+            <div>
+              <div id="m-qr-provider" class="m-qr-title">GCash / InstaPay QR Ph</div>
+              <div id="m-qr-account" class="m-qr-sub">MA***U D. · +63 945 889 ••••</div>
+            </div>
+            <button id="btn-m-zoom-qr" class="m-btn m-btn-soft" type="button" style="min-height: 34px; padding: 4px 10px; font-size: 12px;">Zoom QR</button>
+          </div>
+          <div class="m-qr-img-wrap">
+            <img id="m-qr-img" class="m-qr-img" src="/assets/gcash-qr-default.jpg" alt="Merchant GCash Payment QR" />
+          </div>
+          <div id="m-qr-instructions" class="m-qr-note"></div>
+          <div class="m-field" style="margin-top: 6px;">
+            <label for="m-gcash-ref">GCash Reference # (optional — or pay on next screen)</label>
+            <input id="m-gcash-ref" class="m-input" type="text" maxlength="48" placeholder="e.g. 1029 8841 7211" />
+          </div>
+          <label id="m-test-pay-wrap" class="m-test-pay-toggle hidden">
+            <input id="m-test-pay-check" type="checkbox" />
+            <span>Run <strong>Test GCash Payment (Demo)</strong> immediately after submitting order</span>
+          </label>
+        </div>
+
         <div class="m-field">
           <label for="m-cust-notes">Notes (optional)</label>
           <input id="m-cust-notes" class="m-input" type="text" maxlength="250" placeholder="e.g. separate bags" />
@@ -117,6 +141,24 @@
           <span id="t-total" class="money">₱0.00</span>
         </div>
 
+        <!-- Live GCash QR & Test Payment Box on Tracker -->
+        <div id="t-gcash-box" class="m-qr-card hidden">
+          <div class="m-qr-head">
+            <div>
+              <div id="t-qr-provider" class="m-qr-title">Pay via GCash QR</div>
+              <div id="t-qr-account" class="m-qr-sub">MA***U D.</div>
+            </div>
+            <button id="btn-t-zoom-qr" class="m-btn m-btn-soft" type="button" style="min-height: 34px; padding: 4px 10px; font-size: 12px;">Zoom QR</button>
+          </div>
+          <div class="m-qr-img-wrap">
+            <img id="t-qr-img" class="m-qr-img" src="/assets/gcash-qr-default.jpg" alt="Merchant GCash Payment QR" />
+          </div>
+          <div id="t-qr-instructions" class="m-qr-note"></div>
+          <button id="btn-t-test-pay" class="m-btn m-btn-primary hidden" type="button" style="width: 100%; min-height: 44px;">
+            Run Test GCash Payment (Demo)
+          </button>
+        </div>
+
         <div style="display: flex; gap: 8px;">
           <button id="btn-refresh-tracker" class="m-btn m-btn-soft" type="button" style="flex: 1;">Refresh</button>
           <button id="btn-new-preorder" class="m-btn" type="button" style="flex: 1;">New Order</button>
@@ -124,6 +166,16 @@
       </div>
     </section>
   </main>
+
+  <!-- Full-Screen GCash QR Zoom Overlay (for single-phone screenshot/scan) -->
+  <div id="m-qr-zoom-overlay" class="m-qr-zoom-overlay hidden" role="dialog" aria-modal="true" aria-label="GCash QR Fullscreen">
+    <div class="m-qr-zoom-card">
+      <div id="m-qr-zoom-title" style="font-weight: 800; font-size: 15px;">GCash QR</div>
+      <img id="m-qr-zoom-img" src="/assets/gcash-qr-default.jpg" alt="GCash QR Fullscreen" />
+      <div id="m-qr-zoom-sub" style="font-size: 13px; color: var(--ui-ink-muted);"></div>
+      <button id="btn-close-qr-zoom" class="m-btn m-btn-primary" type="button" style="width: 100%;">Close QR</button>
+    </div>
+  </div>
 
   <!-- Sticky Bottom Basket Bar -->
   <div id="m-basket-bar" class="m-basket-bar hidden">

@@ -290,6 +290,11 @@ export const api = {
     return await res.text();
   },
 
+  // Editable Merchant GCash QR & Test Payment Config
+  getPaymentQR: () => request("/api/v1/payment-qr"),
+  updatePaymentQR: (payload) => request("/api/v1/payment-qr", { method: "PUT", body: payload }),
+  resetPaymentQR: () => request("/api/v1/payment-qr/reset", { method: "POST" }),
+
   // Receipt Control Barcode / SI / Queue Lookup
   lookupOrderByControlCode: (code) => request(`/api/v1/orders/lookup?code=${encodeURIComponent(String(code || "").trim())}`),
 };

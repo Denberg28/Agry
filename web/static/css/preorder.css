@@ -458,3 +458,102 @@ button {
   background: var(--ui-danger);
   border-color: var(--ui-danger);
 }
+
+/* GCash / Merchant Payment QR & Test Payment Card */
+.m-qr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid #2563eb;
+  background: #eff6ff;
+}
+
+.m-qr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.m-qr-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #1d4ed8;
+}
+
+.m-qr-sub {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1e3a8a;
+}
+
+.m-qr-img-wrap {
+  display: flex;
+  justify-content: center;
+  background: #ffffff;
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  border: 1px solid #bfdbfe;
+}
+
+.m-qr-img {
+  max-width: 240px;
+  width: 100%;
+  height: auto;
+  max-height: 320px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.m-qr-note {
+  font-size: 12px;
+  color: #1e40af;
+  line-height: 1.4;
+}
+
+.m-test-pay-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: #dcfce7;
+  border: 1px solid #86efac;
+  color: #14532d;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.m-qr-zoom-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(11, 25, 19, 0.84);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.m-qr-zoom-card {
+  width: min(380px, 94vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  background: #ffffff;
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.m-qr-zoom-card img {
+  width: 100%;
+  max-height: 68vh;
+  object-fit: contain;
+  border-radius: 8px;
+}
+

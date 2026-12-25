@@ -6,8 +6,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-1.0.0-rc.13}"
-VERSION_CODE="${VERSION_CODE:-10013}"
+VERSION="${VERSION:-1.0.0-rc.14}"
+VERSION_CODE="${VERSION_CODE:-10014}"
 DIST_DIR="${ROOT_DIR}/dist"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agry-android-build.XXXXXX")"
 trap 'rm -rf "${WORK_DIR}"' EXIT
@@ -72,8 +72,9 @@ build_station_apk() {
   local app_id="$2"           # com.agridrivethru.packing | com.agridrivethru.pickup
   local app_label="$3"        # Agri Packing | Agri Pickup
   local station_path="$4"     # /packing | /pickup
-  local icon_drawable="$5"    # ic_launcher_packing | ic_launcher_pickup
-  local out_apk="${DIST_DIR}/agri-${station_key}-tablet-v${VERSION}.apk"
+  local icon_drawable="$5"    # ic_launcher_packing | ic_launcher_pickup | ic_launcher_kiosk | ic_launcher_order
+  local out_name="${6:-agri-${station_key}-tablet-v${VERSION}.apk}"
+  local out_apk="${DIST_DIR}/${out_name}"
 
   local stage="${WORK_DIR}/${station_key}"
   local pkg_rel="${app_id//./\/}"
@@ -138,14 +139,16 @@ build_station_apk() {
   echo "Built & verified: ${out_apk}"
 }
 
-echo "Building Agri Drive Thru Android Tablet APKs (v${VERSION}) using ${BUILD_TOOLS_DIR}..."
-build_station_apk "kiosk"   "com.agridrivethru.kiosk"   "Agri Order Kiosk" "/kiosk"   "ic_launcher_kiosk"
-build_station_apk "packing" "com.agridrivethru.packing" "Agri Packing"     "/packing" "ic_launcher_packing"
-build_station_apk "pickup"  "com.agridrivethru.pickup"  "Agri Pickup"      "/pickup"  "ic_launcher_pickup"
+echo "Building Agri Drive Thru Android APKs (v${VERSION}) using ${BUILD_TOOLS_DIR}..."
+build_station_apk "order"   "com.agridrivethru.order"   "Agri Order"       "/preorder" "ic_launcher_order"   "agri-order-online-v${VERSION}.apk"
+build_station_apk "kiosk"   "com.agridrivethru.kiosk"   "Agri Order Kiosk" "/kiosk"    "ic_launcher_kiosk"
+build_station_apk "packing" "com.agridrivethru.packing" "Agri Packing"     "/packing"  "ic_launcher_packing"
+build_station_apk "pickup"  "com.agridrivethru.pickup"  "Agri Pickup"      "/pickup"   "ic_launcher_pickup"
 
 (
   cd "${DIST_DIR}"
   sha256sum \
+    "agri-order-online-v${VERSION}.apk" \
     "agri-kiosk-tablet-v${VERSION}.apk" \
     "agri-packing-tablet-v${VERSION}.apk" \
     "agri-pickup-tablet-v${VERSION}.apk" > SHA256SUMS-android.txt
