@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Agri Order Kiosk Tablet Launcher Icon — Soft Sage & Eucalyptus Touch Basket Badge -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#264638"
+        android:pathData="M20,8 L88,8 C94.6,8 100,13.4 100,20 L100,88 C100,94.6 94.6,100 88,100 L20,100 C13.4,100 8,94.6 8,88 L8,20 C8,13.4 13.4,8 20,8 Z" />
+    <path
+        android:fillColor="#EBF4EF"
+        android:pathData="M24,44 L84,44 L76,78 C75.2,81.4 72.2,84 68.7,84 L39.3,84 C35.8,84 32.8,81.4 32,78 Z" />
+    <path
+        android:fillColor="#4A8B6E"
+        android:pathData="M34,44 L44,24 L52,24 L42,44 Z M74,44 L64,24 L56,24 L66,44 Z" />
+    <path
+        android:fillColor="#2F7D5B"
+        android:pathData="M42,56 L48,56 L48,74 L42,74 Z M51,56 L57,56 L57,74 L51,74 Z M60,56 L66,56 L66,74 L60,74 Z" />
+</vector>

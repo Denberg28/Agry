@@ -93,6 +93,7 @@ func (s *Server) handleGetNetworkStatus(w http.ResponseWriter, r *http.Request) 
 		"hub_ip":           hubIP,
 		"hub_port":         port,
 		"hub_url":          hubBaseURL,
+		"kiosk_url":        hubBaseURL + "/kiosk",
 		"packing_url":      hubBaseURL + "/packing",
 		"pickup_url":       hubBaseURL + "/pickup",
 		"customer_url":     hubBaseURL + "/customer",
@@ -266,21 +267,24 @@ func (s *Server) handleStationPairQR(w http.ResponseWriter, r *http.Request) {
 	port := s.activeListenPort()
 
 	role := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("role")))
-	if role != "pickup" {
+	if role != "pickup" && role != "kiosk" {
 		role = "packing"
 	}
 	stationName := strings.TrimSpace(r.URL.Query().Get("station"))
 	if stationName == "" {
-		if role == "pickup" {
+		switch role {
+		case "pickup":
 			stationName = "Pickup Lane 1"
-		} else {
+		case "kiosk":
+			stationName = "Order Kiosk 1"
+		default:
 			stationName = "Packing 1"
 		}
 	}
 	lane := strings.TrimSpace(r.URL.Query().Get("lane"))
 	q := url.Values{}
 	q.Set("station", stationName)
-	if role == "pickup" && lane != "" {
+	if (role == "pickup" || role == "kiosk") && lane != "" {
 		q.Set("lane", lane)
 	}
 	target := fmt.Sprintf("http://%s:%d/%s?%s", hubIP, port, role, q.Encode())

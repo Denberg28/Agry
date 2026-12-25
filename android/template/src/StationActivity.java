@@ -107,10 +107,12 @@ public class StationActivity extends Activity {
     };
 
     private String defaultStationName() {
+        if ("kiosk".equals(STATION_KEY)) return "Order Kiosk 1";
         return "pickup".equals(STATION_KEY) ? "Pickup Lane 1" : "Packing 1";
     }
 
     private String defaultLaneForStation() {
+        if ("kiosk".equals(STATION_KEY)) return "Lane 1";
         return "pickup".equals(STATION_KEY) ? "Lane 1" : "All";
     }
 
@@ -236,13 +238,19 @@ public class StationActivity extends Activity {
             addPresetChip(presetRow, "Pickup Lane 1", "Lane 1", false);
             addPresetChip(presetRow, "Pickup Lane 2", "Lane 2", false);
             addPresetChip(presetRow, "Pickup Walkup", "Walk-up", true);
+        } else if ("kiosk".equals(STATION_KEY)) {
+            addPresetChip(presetRow, "Order Kiosk 1", "Lane 1", false);
+            addPresetChip(presetRow, "Order Kiosk 2", "Lane 2", false);
+            addPresetChip(presetRow, "Walk-up Kiosk", "Walk-up", true);
         } else {
             addPresetChip(presetRow, "Packing 1", "All", false);
             addPresetChip(presetRow, "Packing 2", "All", true);
         }
         card.addView(presetRow);
 
-        TextView stationLabel = makeFieldLabel("Station Name (prevents double-packing)");
+        TextView stationLabel = makeFieldLabel("kiosk".equals(STATION_KEY)
+                ? "Kiosk Tablet Name (Customers order here & pay at Cashier)"
+                : "Station Name (prevents double-packing)");
         stationLabel.setPadding(0, dp(12), 0, dp(6));
         card.addView(stationLabel);
 
@@ -250,8 +258,10 @@ public class StationActivity extends Activity {
                 defaultStationName(), InputType.TYPE_CLASS_TEXT);
         card.addView(stationNameInput);
 
-        if ("pickup".equals(STATION_KEY)) {
-            TextView laneLabel = makeFieldLabel("Sticky Lane Lock (Lane 1 / Lane 2 / Walk-up / All)");
+        if ("pickup".equals(STATION_KEY) || "kiosk".equals(STATION_KEY)) {
+            TextView laneLabel = makeFieldLabel("kiosk".equals(STATION_KEY)
+                    ? "Default Drive-Thru Lane (Lane 1 / Lane 2 / Walk-up)"
+                    : "Sticky Lane Lock (Lane 1 / Lane 2 / Walk-up / All)");
             laneLabel.setPadding(0, dp(12), 0, dp(6));
             card.addView(laneLabel);
 
@@ -268,13 +278,15 @@ public class StationActivity extends Activity {
                 "http://192.168.1.10:8787", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         card.addView(hubUrlInput);
 
-        TextView pinLabel = makeFieldLabel("LAN Write PIN (Optional — leave blank if not enabled)");
-        pinLabel.setPadding(0, dp(12), 0, dp(6));
-        card.addView(pinLabel);
+        if (!"kiosk".equals(STATION_KEY)) {
+            TextView pinLabel = makeFieldLabel("LAN Write PIN (Optional — leave blank if not enabled)");
+            pinLabel.setPadding(0, dp(12), 0, dp(6));
+            card.addView(pinLabel);
 
-        pinInput = makeInput(prefs.getString(KEY_LAN_PIN, ""),
-                "Optional 4–8 digit PIN", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        card.addView(pinInput);
+            pinInput = makeInput(prefs.getString(KEY_LAN_PIN, ""),
+                    "Optional 4–8 digit PIN", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            card.addView(pinInput);
+        }
 
         setupStatusText = new TextView(this);
         setupStatusText.setTextColor(COLOR_MUTED);
@@ -372,7 +384,9 @@ public class StationActivity extends Activity {
         if (defaultLaneInput != null) {
             defaultLaneInput.setText(prefs.getString(KEY_DEFAULT_LANE, defaultLaneForStation()));
         }
-        pinInput.setText(prefs.getString(KEY_LAN_PIN, ""));
+        if (pinInput != null) {
+            pinInput.setText(prefs.getString(KEY_LAN_PIN, ""));
+        }
         setSetupStatus(statusMsg, false);
     }
 
@@ -399,7 +413,7 @@ public class StationActivity extends Activity {
 
     private void verifyAndConnect() {
         final String normalized = normalizeHubUrl(hubUrlInput.getText().toString());
-        final String pin = pinInput.getText().toString().trim();
+        final String pin = pinInput != null ? pinInput.getText().toString().trim() : "";
         final String rawStation = stationNameInput != null ? stationNameInput.getText().toString().trim() : "";
         final String stationName = rawStation.isEmpty() ? defaultStationName() : rawStation;
         final String rawLane = defaultLaneInput != null ? defaultLaneInput.getText().toString().trim() : defaultLaneForStation();

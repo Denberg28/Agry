@@ -6,8 +6,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-1.0.0-rc.12}"
-VERSION_CODE="${VERSION_CODE:-10012}"
+VERSION="${VERSION:-1.0.0-rc.13}"
+VERSION_CODE="${VERSION_CODE:-10013}"
 DIST_DIR="${ROOT_DIR}/dist"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agry-android-build.XXXXXX")"
 trap 'rm -rf "${WORK_DIR}"' EXIT
@@ -139,12 +139,14 @@ build_station_apk() {
 }
 
 echo "Building Agri Drive Thru Android Tablet APKs (v${VERSION}) using ${BUILD_TOOLS_DIR}..."
-build_station_apk "packing" "com.agridrivethru.packing" "Agri Packing" "/packing" "ic_launcher_packing"
-build_station_apk "pickup"  "com.agridrivethru.pickup"  "Agri Pickup"  "/pickup"  "ic_launcher_pickup"
+build_station_apk "kiosk"   "com.agridrivethru.kiosk"   "Agri Order Kiosk" "/kiosk"   "ic_launcher_kiosk"
+build_station_apk "packing" "com.agridrivethru.packing" "Agri Packing"     "/packing" "ic_launcher_packing"
+build_station_apk "pickup"  "com.agridrivethru.pickup"  "Agri Pickup"      "/pickup"  "ic_launcher_pickup"
 
 (
   cd "${DIST_DIR}"
   sha256sum \
+    "agri-kiosk-tablet-v${VERSION}.apk" \
     "agri-packing-tablet-v${VERSION}.apk" \
     "agri-pickup-tablet-v${VERSION}.apk" > SHA256SUMS-android.txt
 )

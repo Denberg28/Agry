@@ -30,6 +30,8 @@ var (
 	escDoubleHeightOn   = []byte{0x1D, 0x21, 0x01}             // GS ! 0x01 — Double height (crisp on 58mm without wrap)
 	escDoubleSizeOn     = []byte{0x1D, 0x21, 0x11}             // GS ! 0x11 — Double width + height
 	escNormalSize       = []byte{0x1D, 0x21, 0x00}             // GS ! 0x00 — Normal font size
+	escReverseOn        = []byte{0x1D, 0x42, 0x01}             // GS B 1 — White-on-black inverted watermark banner
+	escReverseOff       = []byte{0x1D, 0x42, 0x00}             // GS B 0 — Normal black-on-white text
 	escFeed1cm          = []byte{0x1B, 0x4A, 0x50}             // ESC J 80 — Exact 10mm (1cm at 203 dpi) feed below last entry
 	escPartialCut       = []byte{0x1D, 0x56, 0x42, 0x00}       // GS V 66 0 — Feed & partial cut (80mm auto-cutters)
 	escDrawerKick       = []byte{0x1B, 0x70, 0x00, 0x19, 0xFA} // ESC p 0 25 250 — RJ11 drawer pin 2 pulse
@@ -260,6 +262,102 @@ func EncodeCustomTextESCPOSWithBarcode(queueNumber, text, barcodeCode string, wi
 	return buf.Bytes()
 }
 
+// EncodePackingSlipESCPOSWithMeta encodes a Packing Section thermal slip with an inverted
+// bold "PACKING SECTION COPY" watermark banner, item checklist, 1D barcode, and 1cm feed.
+func EncodePackingSlipESCPOSWithMeta(order domain.Order, cfg domain.Settings, width int, meta interop.ReceiptMeta) []byte {
+	tpl := domain.DefaultReceiptTemplate()
+	if cfg.ReceiptTemplate != nil {
+		tpl = cfg.ReceiptTemplate.Normalize()
+	}
+	if width <= 0 {
+		width = tpl.PaperWidth
+	}
+	if width < 24 || width > 64 {
+		width = DefaultPrinterWidthCols
+	}
+	is58 := width <= 34
+	metaCopy := meta
+	metaCopy.SuppressTextBarcodeCode = true
+	body := interop.FormatPackingSlipTextWithMeta(order, cfg, width, metaCopy)
+	controlCode := ""
+	if tpl.ShowBarcode {
+		controlCode = domain.ComputeOrderControlCode(order, tpl)
+	}
+
+	var buf bytes.Buffer
+	buf.Write(escInit)
+	buf.Write(escLeftMarginZero)
+	if is58 {
+		buf.Write(escPrintWidth58mm)
+	} else {
+		buf.Write(escPrintWidth80mm)
+	}
+	buf.Write(escLineSpaceCompact)
+
+	// High-visibility inverted white-on-black PACKING SECTION watermark header
+	buf.Write(escAlignCenter)
+	buf.Write(escBoldOn)
+	buf.Write(escReverseOn)
+	buf.Write(escDoubleHeightOn)
+	buf.WriteString("  PACKING SECTION COPY  \n")
+	buf.Write(escNormalSize)
+	buf.Write(escReverseOff)
+	buf.Write(escBoldOff)
+	buf.Write(escAlignLeft)
+
+	cleanBody := strings.TrimRight(body, "\r\n")
+	if cleanBody != "" {
+		buf.WriteString(sanitizeESCPOSWidth(cleanBody, width) + "\n")
+	}
+
+	if controlCode != "" && len(controlCode) <= 32 {
+		buf.Write(escAlignCenter)
+		buf.Write([]byte{0x1D, 0x68, 0x38})
+		buf.Write([]byte{0x1D, 0x77, 0x02})
+		buf.Write([]byte{0x1D, 0x48, 0x02})
+		buf.Write([]byte{0x1D, 0x66, 0x01})
+		payload := "{B" + controlCode
+		buf.Write([]byte{0x1D, 0x6B, 0x49, byte(len(payload))})
+		buf.WriteString(payload)
+		buf.WriteByte('\n')
+		buf.Write(escAlignLeft)
+	}
+
+	// Bottom inverted PACKING SECTION watermark + 1cm tear-off feed
+	buf.Write(escAlignCenter)
+	buf.Write(escBoldOn)
+	buf.Write(escReverseOn)
+	buf.WriteString("  PACKING SECTION ONLY  \n")
+	buf.Write(escReverseOff)
+	buf.Write(escBoldOff)
+	buf.Write(escAlignLeft)
+
+	buf.Write(escFeed1cm)
+	if tpl.FeedLines > 0 {
+		buf.WriteString(strings.Repeat("\n", tpl.FeedLines))
+	}
+	if !is58 {
+		buf.Write(escPartialCut)
+	}
+	return buf.Bytes()
+}
+
+// EncodeSyncedReceiptsESCPOSWithMeta encodes Cashier receipt ("cashier"), Packing Section
+// watermark copy ("packing"), or both back-to-back in one synced thermal print job ("both").
+func EncodeSyncedReceiptsESCPOSWithMeta(order domain.Order, cfg domain.Settings, width int, kickDrawer bool, copyMode string, meta interop.ReceiptMeta) []byte {
+	switch strings.ToLower(strings.TrimSpace(copyMode)) {
+	case "packing":
+		return EncodePackingSlipESCPOSWithMeta(order, cfg, width, meta)
+	case "both":
+		var buf bytes.Buffer
+		buf.Write(EncodeOrderESCPOSWithMeta(order, cfg, width, kickDrawer, meta))
+		buf.Write(EncodePackingSlipESCPOSWithMeta(order, cfg, width, meta))
+		return buf.Bytes()
+	default:
+		return EncodeOrderESCPOSWithMeta(order, cfg, width, kickDrawer, meta)
+	}
+}
+
 // EncodeTestTicketESCPOS generates a deterministic printer alignment & tear/cutter test ticket.
 func EncodeTestTicketESCPOS(cfg domain.Settings, width int, kickDrawer bool) []byte {
 	feedLines := 2
@@ -341,6 +439,12 @@ func (m *Manager) PrintReceiptDetailed(ctx context.Context, order domain.Order, 
 
 // PrintReceiptDetailedWithMeta dispatches an ESC/POS receipt with Cashier/Bagger shift metadata and 1D barcode.
 func (m *Manager) PrintReceiptDetailedWithMeta(ctx context.Context, order domain.Order, cfg domain.Settings, widthOverride int, kickDrawer bool, meta interop.ReceiptMeta) (int, string, bool, error) {
+	return m.PrintReceiptCopyDetailedWithMeta(ctx, order, cfg, widthOverride, kickDrawer, "cashier", meta)
+}
+
+// PrintReceiptCopyDetailedWithMeta dispatches Cashier ("cashier"), Packing Section Watermark
+// ("packing"), or Synced Cashier + Packing ("both") ESC/POS receipts in one thermal job.
+func (m *Manager) PrintReceiptCopyDetailedWithMeta(ctx context.Context, order domain.Order, cfg domain.Settings, widthOverride int, kickDrawer bool, copyMode string, meta interop.ReceiptMeta) (int, string, bool, error) {
 	resolved, autoDetected, err := resolveDirectPrinter(m.GetConfig())
 	if err != nil {
 		return 0, "", false, err
@@ -353,7 +457,7 @@ func (m *Manager) PrintReceiptDetailedWithMeta(ctx context.Context, order domain
 			width = resolved.PrinterWidth
 		}
 	}
-	raw := EncodeOrderESCPOSWithMeta(order, cfg, width, kickDrawer && resolved.DrawerEnabled, meta)
+	raw := EncodeSyncedReceiptsESCPOSWithMeta(order, cfg, width, kickDrawer && resolved.DrawerEnabled, copyMode, meta)
 	n, err := m.writeRawPrinter(ctx, resolved, "Agri Drive Thru "+order.QueueNumber, raw)
 	m.mu.Lock()
 	if err != nil {

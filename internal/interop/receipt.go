@@ -362,6 +362,106 @@ func FormatReceiptTextWithMeta(order domain.Order, cfg domain.Settings, width in
 	return b.String()
 }
 
+// FormatPackingSlipTextWithMeta renders a Packing Section copy with repeating
+// PACKING SECTION watermark banners, item checkboxes, and control barcode (no prices/VAT).
+func FormatPackingSlipTextWithMeta(order domain.Order, cfg domain.Settings, width int, meta ReceiptMeta) string {
+	tpl := domain.DefaultReceiptTemplate()
+	if cfg.ReceiptTemplate != nil {
+		tpl = cfg.ReceiptTemplate.Normalize()
+	}
+	if width <= 0 {
+		width = tpl.PaperWidth
+	}
+	if width < 24 || width > 64 {
+		width = 32
+	}
+
+	sep := strings.Repeat("-", width)
+	eq := strings.Repeat("=", width)
+	siNumber := domain.FormatSINumber(order.ID, tpl)
+	controlCode := domain.ComputeOrderControlCode(order, tpl)
+	storeName := tpl.HeaderTitle
+	if storeName == "" {
+		storeName = cfg.StoreName
+	}
+
+	var b strings.Builder
+	b.WriteString(eq + "\n")
+	writeCenter(&b, "*** PACKING SECTION COPY ***", width)
+	writeCenter(&b, "INTERNAL PACKING SLIP ONLY", width)
+	b.WriteString(eq + "\n")
+	if storeName != "" {
+		writeCenter(&b, storeName, width)
+	}
+	writeKV(&b, "QUEUE: "+order.QueueNumber, "["+order.Lane+"]", width)
+	if strings.TrimSpace(order.VehicleTag) != "" {
+		writeKV(&b, "VEHICLE:", truncate(order.VehicleTag, width-9), width)
+	}
+	if strings.TrimSpace(order.CustomerName) != "" {
+		writeKV(&b, "CUSTOMER:", truncate(order.CustomerName, width-10), width)
+	}
+	if strings.TrimSpace(order.ClaimCode) != "" {
+		writeKV(&b, "CLAIM:", order.ClaimCode, width)
+	}
+	writeKV(&b, "SI: "+siNumber, formatCompactReceiptTime(order.CreatedAt), width)
+	if strings.TrimSpace(meta.CashierName) != "" {
+		writeKV(&b, "Cashier:", truncate(meta.CashierName, width-9), width)
+	}
+	packer := strings.TrimSpace(order.AssignedPacker)
+	if packer == "" {
+		packer = strings.TrimSpace(meta.BaggerName)
+	}
+	if packer != "" {
+		writeKV(&b, "Packer:", truncate(packer, width-8), width)
+	}
+	if strings.TrimSpace(order.Notes) != "" {
+		for _, line := range wrapWords("NOTE: "+order.Notes, width) {
+			b.WriteString(line + "\n")
+		}
+	}
+
+	b.WriteString(sep + "\n")
+	writeCenter(&b, "--- PACKING SECTION ---", width)
+	b.WriteString(sep + "\n")
+
+	for _, it := range order.Items {
+		qty := fmt.Sprintf("%s %s", FormatMilliTrim(it.QtyMilli), it.Unit)
+		tag := ""
+		if it.Weighted {
+			tag = " [WEIGH]"
+		}
+		line := fmt.Sprintf("[ ] %s  %s%s", qty, it.ProductName, tag)
+		for idx, wrapped := range wrapWords(line, width) {
+			if idx == 0 {
+				b.WriteString(wrapped + "\n")
+			} else {
+				b.WriteString("    " + truncate(wrapped, maxInt(4, width-4)) + "\n")
+			}
+		}
+		if strings.TrimSpace(it.SKU) != "" {
+			b.WriteString("    SKU: " + truncate(it.SKU, maxInt(4, width-9)) + "\n")
+		}
+		if strings.TrimSpace(it.Notes) != "" {
+			for _, nLine := range wrapWords("Note: "+it.Notes, maxInt(8, width-4)) {
+				b.WriteString("    " + nLine + "\n")
+			}
+		}
+	}
+
+	b.WriteString(sep + "\n")
+	writeKV(&b, "Items to Pack:", fmt.Sprintf("%d", len(order.Items)), width)
+	writeKV(&b, "Payment:", string(order.PaymentStatus), width)
+	b.WriteString("\n")
+	writeCenter(&b, "PACKING SECTION COPY", width)
+	if tpl.ShowBarcode && controlCode != "" && !meta.SuppressTextBarcodeCode {
+		writeCenter(&b, controlCode, width)
+	}
+	b.WriteString(eq + "\n")
+	writeCenter(&b, "*** PACKING SECTION COPY ***", width)
+	b.WriteString(eq + "\n")
+	return b.String()
+}
+
 func formatCompactReceiptTime(raw string) string {
 	t, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {

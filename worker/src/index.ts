@@ -31,6 +31,7 @@ import {
   exportCatalogCSV,
   exportOrdersCSV,
   extractBaggerFromShiftNotes,
+  formatPackingSlipText,
   formatReceiptText,
   generateQRSVG,
   parseCatalogCSV,
@@ -1000,7 +1001,11 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     const openShift = await getOpenShiftForCashier(env.DB, "").catch(() => null);
     const cashierName = (openShift && openShift.cashier_username) || "";
     const baggerName = ord.assigned_packer || (openShift ? extractBaggerFromShiftNotes(openShift.opening_notes) : "");
-    const text = formatReceiptText(ord, cfg, width, { cashier_name: cashierName, bagger_name: baggerName });
+    const cashierText = formatReceiptText(ord, cfg, width, { cashier_name: cashierName, bagger_name: baggerName });
+    const packingText = formatPackingSlipText(ord, cfg, width, { cashier_name: cashierName, bagger_name: baggerName });
+    const copyMode = (url.searchParams.get("copy") || "cashier").trim().toLowerCase();
+    const resolvedCopy = copyMode === "packing" || copyMode === "both" ? copyMode : "cashier";
+    const text = resolvedCopy === "packing" ? packingText : resolvedCopy === "both" ? `${cashierText}\n${packingText}` : cashierText;
     if (url.searchParams.get("format") === "text") {
       return new Response(text, {
         status: 200,
@@ -1011,7 +1016,9 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       order: ord,
       settings: cfg,
       width,
+      copy: resolvedCopy,
       text,
+      packing_text: packingText,
       si_number: formatSINumber(ord.id, tpl),
       control_code: computeOrderControlCode(ord, tpl),
       cashier_name: cashierName,
@@ -1160,9 +1167,25 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     return jsonResponse(await businessReport(env.DB, url.searchParams.get("from") || "", url.searchParams.get("to") || ""));
   }
 
-  // Public Android Customer Preorder endpoints
+  // Public Android Customer Preorder & Self-Order Kiosk endpoints
   if (pathname === "/api/v1/preorder/catalog" && method === "GET") {
     const [cfg, products] = await Promise.all([getSettings(env.DB), listProducts(env.DB, false)]);
+    const publicProducts = products.map((p) => {
+      const avail = Math.max(0, (p.stock_milli || 0) - (p.hold_milli || 0));
+      return {
+        id: p.id,
+        sku: p.sku,
+        name: p.name,
+        category: p.category,
+        unit: p.unit,
+        price_cents: p.price_cents,
+        weighted: p.weighted,
+        stock_milli: avail,
+        available_milli: avail,
+        low_stock_milli: p.low_stock_milli,
+        active: p.active,
+      };
+    });
     return jsonResponse({
       store_name: cfg.store_name,
       store_address: cfg.store_address,
@@ -1171,7 +1194,8 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       tax_rate_bps: cfg.tax_rate_bps,
       preorders_enabled: cfg.preorders_enabled,
       pickup_slots: cfg.pickup_slots,
-      products,
+      lanes: cfg.lanes,
+      products: publicProducts,
     });
   }
   if (pathname === "/api/v1/preorder/orders" && method === "POST") {

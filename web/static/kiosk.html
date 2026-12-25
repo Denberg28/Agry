@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#264638" />
+  <title>Agri Drive Thru — Self-Order Kiosk</title>
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/kiosk.css" />
+</head>
+<body>
+  <div class="kiosk-shell">
+    <header class="kiosk-bar">
+      <div id="kiosk-brand" class="kiosk-brand" title="Hold 3 seconds for staff hub settings">
+        <div class="kiosk-mark" aria-hidden="true">AD</div>
+        <div>
+          <div id="kiosk-store-name" class="kiosk-title">Agri Drive Thru</div>
+          <div id="kiosk-store-sub" class="kiosk-sub">Tap items to order · Pay at Cashier</div>
+        </div>
+      </div>
+
+      <div class="kiosk-bar-tools">
+        <input id="kiosk-search" class="kiosk-search" type="search" placeholder="Search fresh produce, rice, eggs, meat..." autocomplete="off" />
+        <span class="kiosk-pay-badge">Pay at Cashier</span>
+        <span id="kiosk-status-pill" class="kiosk-status-pill">
+          <span class="k-dot" aria-hidden="true"></span>
+          <span id="kiosk-status-text">Ready</span>
+        </span>
+      </div>
+    </header>
+
+    <div class="kiosk-workspace">
+      <section class="kiosk-menu-pane" aria-label="Product Menu">
+        <div id="kiosk-categories" class="kiosk-categories" role="tablist" aria-label="Categories"></div>
+        <div id="kiosk-product-grid" class="kiosk-grid"></div>
+      </section>
+
+      <aside class="kiosk-cart-pane" aria-label="Your Order">
+        <div class="kiosk-cart-head">
+          <h2>Your Order</h2>
+          <button id="btn-kiosk-clear" class="k-btn k-btn-ghost k-btn-sm" type="button">Clear</button>
+        </div>
+
+        <div class="kiosk-meta-box">
+          <div class="kiosk-field-label">Drive-Thru Lane</div>
+          <div id="kiosk-lane-chips" class="kiosk-lane-chips"></div>
+          <div class="kiosk-inputs-row">
+            <input id="kiosk-customer-name" class="k-input" type="text" maxlength="60" placeholder="Your Name (optional)" autocomplete="off" />
+            <input id="kiosk-vehicle-tag" class="k-input" type="text" maxlength="40" placeholder="Plate / Car Color (optional)" autocomplete="off" />
+          </div>
+        </div>
+
+        <div id="kiosk-cart-list" class="kiosk-cart-list"></div>
+
+        <div class="kiosk-cart-footer">
+          <div class="kiosk-totals">
+            <div class="kiosk-total-row">
+              <span>Items</span>
+              <span id="kiosk-item-count" class="num">0</span>
+            </div>
+            <div class="kiosk-total-row kiosk-total-grand">
+              <span>Total (Pay at Cashier)</span>
+              <span id="kiosk-total-amount" class="num">₱0.00</span>
+            </div>
+          </div>
+          <button id="btn-kiosk-submit" class="k-btn k-btn-primary k-btn-submit" type="button" disabled>
+            Place Order — Pay at Cashier
+          </button>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Full-Screen Order Ticket Confirmation Overlay -->
+  <div id="kiosk-confirm-overlay" class="kiosk-confirm-overlay hidden" role="dialog" aria-modal="true" aria-label="Order Placed">
+    <div class="kiosk-confirm-card">
+      <div class="kiosk-confirm-badge">Order Sent to Cashier</div>
+      <div class="kiosk-confirm-title">Please Proceed to Cashier to Pay</div>
+
+      <div class="kiosk-ticket-hero">
+        <div class="kiosk-ticket-col">
+          <div class="kiosk-ticket-label">Queue Number</div>
+          <div id="confirm-queue-number" class="kiosk-ticket-value">Q-0001</div>
+        </div>
+        <div class="kiosk-ticket-col">
+          <div class="kiosk-ticket-label">Claim Code</div>
+          <div id="confirm-claim-code" class="kiosk-ticket-value">AG-0000</div>
+        </div>
+        <div class="kiosk-ticket-col">
+          <div class="kiosk-ticket-label">Amount Due at Cashier</div>
+          <div id="confirm-total-due" class="kiosk-ticket-value kiosk-ticket-money">₱0.00</div>
+        </div>
+      </div>
+
+      <div id="confirm-items-summary" class="kiosk-confirm-items"></div>
+
+      <div class="kiosk-confirm-actions">
+        <button id="btn-kiosk-new-order" class="k-btn k-btn-primary k-btn-submit" type="button">
+          Start New Order (<span id="confirm-countdown">20</span>s)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="kiosk-toast-stack" class="kiosk-toast-stack" aria-live="polite"></div>
+  <script type="module" src="/js/kiosk.js"></script>
+</body>
+</html>

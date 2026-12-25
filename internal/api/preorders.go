@@ -80,6 +80,23 @@ func (s *Server) handlePreorderCatalog(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	publicProducts := make([]map[string]any, 0, len(products))
+	for _, p := range products {
+		avail := p.AvailableStockMilli()
+		publicProducts = append(publicProducts, map[string]any{
+			"id":              p.ID,
+			"sku":             p.SKU,
+			"name":            p.Name,
+			"category":        p.Category,
+			"unit":            p.Unit,
+			"price_cents":     p.PriceCents,
+			"weighted":        p.Weighted,
+			"stock_milli":     avail,
+			"available_milli": avail,
+			"low_stock_milli": p.LowStockMilli,
+			"active":          p.Active,
+		})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"store_name":        cfg.StoreName,
 		"store_address":     cfg.StoreAddress,
@@ -88,7 +105,8 @@ func (s *Server) handlePreorderCatalog(w http.ResponseWriter, r *http.Request) {
 		"tax_rate_bps":      cfg.TaxRateBps,
 		"preorders_enabled": cfg.PreordersEnabled,
 		"pickup_slots":      cfg.PickupSlots,
-		"products":          products,
+		"lanes":             cfg.Lanes,
+		"products":          publicProducts,
 	})
 }
 

@@ -102,7 +102,7 @@ func (s *Store) CreatePreorder(ctx context.Context, in domain.CreatePreorderInpu
 		if !prod.Active {
 			return domain.PreorderTrackView{}, false, fmt.Errorf("%w: %s is unavailable", domain.ErrInvalidInput, prod.Name)
 		}
-		if prod.StockMilli < spec.QtyMilli {
+		if prod.AvailableStockMilli() < spec.QtyMilli {
 			return domain.PreorderTrackView{}, false, fmt.Errorf("%w: %s", domain.ErrOutOfStock, prod.Name)
 		}
 

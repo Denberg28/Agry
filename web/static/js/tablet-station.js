@@ -579,10 +579,9 @@ import { api, connectEvents, getStoredPin, setStoredPin, setAdminToken } from ".
               closeModal();
               await syncAll();
               if (methodSel.value === "CASH") {
-                api.kickCashDrawer(`Tablet cash payment ${ord.queue_number}`).catch(() => {});
                 const change = Math.max(0, (paid && typeof paid.change_cents === "number" ? paid.change_cents : tendered - total));
                 openModal(
-                  `Cash Register Open — ${ord.queue_number}`,
+                  `Cash Payment Recorded — ${ord.queue_number}`,
                   [
                     el("div", {
                       style: "padding:12px; border-radius:10px; border:2px solid #d97706; background:#fffbeb; color:#92400e; text-align:center;",
@@ -590,15 +589,10 @@ import { api, connectEvents, getStoredPin, setStoredPin, setAdminToken } from ".
                       el("div", { style: "font-size:12px; font-weight:800; text-transform:uppercase;", text: "Cash Register Open" }),
                       el("div", { style: "font-size:1.6rem; font-weight:900; margin-top:4px; color:#1b5e3a;", text: `Change Due: ${formatMoney(change, sym)}` }),
                       el("div", { style: "font-size:13px; margin-top:4px;", text: `Due: ${formatMoney(total, sym)} · Tendered: ${formatMoney(tendered, sym)}` }),
+                      el("div", { style: "font-size:12px; margin-top:6px; opacity:0.9;", text: "Receipts print exclusively at the Cashier Area." }),
                     ]),
                   ],
                   [
-                    el("button", {
-                      type: "button",
-                      class: "t-btn",
-                      text: "Print Receipt",
-                      onClick: () => printOnWindowsHub(paid || ord),
-                    }),
                     el("button", {
                       type: "button",
                       class: "t-btn t-btn-primary t-btn-grow",
@@ -682,16 +676,6 @@ import { api, connectEvents, getStoredPin, setStoredPin, setAdminToken } from ".
         }),
       ]
     );
-  }
-
-  async function printOnWindowsHub(ord) {
-    try {
-      const res = await api.printOrderDirect(ord.id, { kick_drawer: false });
-      const target = res.printer_target ? ` → ${res.printer_target}` : "";
-      toast(`Printed ${ord.queue_number}${target}`);
-    } catch (err) {
-      toast(`Print failed: ${err.message}`, true);
-    }
   }
 
   function renderPickupStation() {
@@ -798,11 +782,9 @@ import { api, connectEvents, getStoredPin, setStoredPin, setAdminToken } from ".
             el("strong", { text: ord.queue_number }),
             el("span", { style: "margin-left: 8px; color: var(--ui-ink-muted);", text: `${ord.lane} · ${formatMoney(ord.total_cents, sym)}` }),
           ]),
-          el("button", {
-            type: "button",
-            class: "t-btn t-btn-sm",
-            text: "Reprint",
-            onClick: () => printOnWindowsHub(ord),
+          el("span", {
+            style: "font-size: 12px; color: var(--ui-ink-muted); font-weight: 600;",
+            text: "Printed at Cashier",
           }),
         ])
       )

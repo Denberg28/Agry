@@ -470,6 +470,75 @@ export function formatReceiptText(ord: Order, cfg: Settings, width?: number, met
   return lines.join("\n") + "\n";
 }
 
+export function formatPackingSlipText(ord: Order, cfg: Settings, width?: number, meta: ReceiptMeta = {}): string {
+  const tpl = normalizeReceiptTemplate(cfg.receipt_template);
+  let w = Number(width || tpl.paper_width || 32);
+  if (!Number.isFinite(w) || w < 24 || w > 64) w = 32;
+  const hr = "-".repeat(w);
+  const eq = "=".repeat(w);
+  const siNumber = formatSINumber(ord.id, tpl);
+  const controlCode = computeOrderControlCode(ord, tpl);
+  const storeName = tpl.header_title || cfg.store_name || "AGRI DRIVE THRU";
+  const center = (s: string) => {
+    const t = truncateReceipt(String(s || "").trim(), w);
+    const pad = Math.max(0, Math.floor((w - Array.from(t).length) / 2));
+    return " ".repeat(pad) + t;
+  };
+  const padLine = (left: string, right: string) => {
+    let l = left;
+    const rLen = Array.from(right).length;
+    let lLen = Array.from(l).length;
+    if (w - lLen - rLen < 1) {
+      const avail = w - rLen - 1;
+      if (avail >= 4 && lLen > avail) {
+        l = truncateReceipt(l, avail);
+        lLen = Array.from(l).length;
+      }
+    }
+    const gap = Math.max(1, w - lLen - rLen);
+    return `${l}${" ".repeat(gap)}${right}`;
+  };
+  const lines: string[] = [
+    eq,
+    center("*** PACKING SECTION COPY ***"),
+    center("INTERNAL PACKING SLIP ONLY"),
+    eq,
+    center(storeName),
+    padLine(`QUEUE: ${ord.queue_number}`, `[${ord.lane}]`),
+  ];
+  if (ord.vehicle_tag) lines.push(padLine("VEHICLE:", truncateReceipt(ord.vehicle_tag, w - 9)));
+  if (ord.customer_name) lines.push(padLine("CUSTOMER:", truncateReceipt(ord.customer_name, w - 10)));
+  if (ord.claim_code) lines.push(padLine("CLAIM:", ord.claim_code));
+  lines.push(padLine(`SI: ${siNumber}`, formatCompactReceiptTimePHT(ord.created_at)));
+  if (meta.cashier_name) lines.push(padLine("Cashier:", truncateReceipt(meta.cashier_name, w - 9)));
+  const packer = (ord.assigned_packer || meta.bagger_name || "").trim();
+  if (packer) lines.push(padLine("Packer:", truncateReceipt(packer, w - 8)));
+  if (ord.notes) {
+    for (const l of wrapReceiptWords(`NOTE: ${ord.notes}`, w)) lines.push(l);
+  }
+  lines.push(hr, center("--- PACKING SECTION ---"), hr);
+  for (const it of ord.items || []) {
+    const tag = it.weighted ? " [WEIGH]" : "";
+    const qtyTrim = formatMilliPlain(it.qty_milli).replace(/\.?0+$/, "");
+    const wrapped = wrapReceiptWords(`[ ] ${qtyTrim} ${it.unit}  ${it.product_name}${tag}`, w);
+    wrapped.forEach((l, idx) => lines.push(idx === 0 ? l : `    ${truncateReceipt(l, Math.max(4, w - 4))}`));
+    if (it.sku) lines.push(`    SKU: ${truncateReceipt(it.sku, Math.max(4, w - 9))}`);
+    if (it.notes) {
+      for (const nl of wrapReceiptWords(`Note: ${it.notes}`, Math.max(8, w - 4))) lines.push(`    ${nl}`);
+    }
+  }
+  lines.push(
+    hr,
+    padLine("Items to Pack:", String((ord.items || []).length)),
+    padLine("Payment:", String(ord.payment_status || "")),
+    "",
+    center("PACKING SECTION COPY")
+  );
+  if (tpl.show_barcode && controlCode) lines.push(center(`*${controlCode}*`));
+  lines.push(eq, center("*** PACKING SECTION COPY ***"), eq);
+  return lines.join("\n") + "\n";
+}
+
 export function generateQRSVG(targetURL: string): string {
   const qr = qrcode(0, "M");
   qr.addData(targetURL);

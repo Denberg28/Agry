@@ -3094,6 +3094,8 @@ function printReceiptViaIframe(text, opts = {}) {
   const targetPt = Math.max(6, Math.min(12, parseInt(opts.fontSizePt || tpl.font_size_pt, 10) || (is58 ? 8 : 9)));
   const feedLines = Math.max(0, Math.min(6, opts.feedLines !== undefined ? parseInt(opts.feedLines, 10) : tpl.feed_lines));
   const barcodeCode = String(opts.barcodeCode || "").trim();
+  const copyMode = opts.copyMode === "packing" || opts.copyMode === "both" ? opts.copyMode : "cashier";
+  const packingText = String(opts.packingText || "");
 
   const iframe = document.createElement("iframe");
   iframe.setAttribute("aria-hidden", "true");
@@ -3127,7 +3129,36 @@ function printReceiptViaIframe(text, opts = {}) {
     color: #000000;
     overflow: hidden;
   }
+  .slip-block {
+    position: relative;
+    width: ${printableMM}mm;
+    overflow: hidden;
+  }
+  .slip-watermark {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-evenly;
+    align-items: center;
+    pointer-events: none;
+    z-index: 1;
+    overflow: hidden;
+  }
+  .slip-watermark span {
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: ${is58 ? "10pt" : "13pt"};
+    font-weight: 900;
+    letter-spacing: 0.08em;
+    color: rgba(0, 0, 0, 0.14);
+    transform: rotate(-28deg);
+    white-space: nowrap;
+    border: 1.5px solid rgba(0, 0, 0, 0.14);
+    padding: 2px 6px;
+  }
   pre {
+    position: relative;
+    z-index: 2;
     display: inline-block;
     margin: 0;
     padding: 0.5mm 0 0 0;
@@ -3140,9 +3171,23 @@ function printReceiptViaIframe(text, opts = {}) {
     color: #000000;
   }
   .barcode-wrap {
+    position: relative;
+    z-index: 2;
     width: 100%;
     padding: 1mm 1mm 0 1mm;
     text-align: center;
+  }
+  .tear-divider {
+    width: 100%;
+    height: 10mm;
+    border-bottom: 1px dashed #444;
+    margin-bottom: 4mm;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    font-family: Consolas, monospace;
+    font-size: 6.5pt;
+    color: #555;
   }
 </style>
 <style id="agry-page-size"></style>
@@ -3151,40 +3196,68 @@ function printReceiptViaIframe(text, opts = {}) {
 </html>`);
   doc.close();
 
-  const pre = doc.createElement("pre");
-  let trimmed = String(text || "").replace(/\s+$/, "");
-  if (barcodeCode) {
-    // Strip fallback ASCII *CODE* line because we render the crisp scannable 1D SVG barcode below
-    trimmed = trimmed.replace(/\n\s*\*X\d{14}\*\s*$/, "");
-  }
-  const tail = !barcodeCode && feedLines > 0 ? "\n".repeat(feedLines) + " " : "";
-  pre.textContent = trimmed + tail;
-  doc.body.appendChild(pre);
-
-  // 1. Fit font size across 98.5% of the full 48mm (58mm RP21) or 72mm (80mm) thermal head width
   const pxPerMM = 96 / 25.4;
   const targetWidthPx = doc.body.clientWidth || Math.round(printableMM * pxPerMM);
-  const measuredWidthPx = pre.scrollWidth || targetWidthPx;
-  if (measuredWidthPx > 0 && targetWidthPx > 0) {
-    const fittedPt = Math.max(
-      5.5,
-      Math.min(12.5, Number(((targetPt * targetWidthPx) / measuredWidthPx) * 0.985).toFixed(2))
-    );
-    pre.style.fontSize = `${fittedPt}pt`;
+  let totalHeightPx = 0;
+
+  function appendSlip(rawText, withPackingWatermark) {
+    const block = doc.createElement("div");
+    block.className = "slip-block";
+    if (withPackingWatermark) {
+      const wm = doc.createElement("div");
+      wm.className = "slip-watermark";
+      for (let i = 0; i < 3; i++) {
+        const s = doc.createElement("span");
+        s.textContent = "PACKING SECTION";
+        wm.appendChild(s);
+      }
+      block.appendChild(wm);
+    }
+    const pre = doc.createElement("pre");
+    let trimmed = String(rawText || "").replace(/\s+$/, "");
+    if (barcodeCode) {
+      trimmed = trimmed.replace(/\n\s*\*X\d{14}\*\s*$/, "");
+    }
+    const tail = !barcodeCode && feedLines > 0 ? "\n".repeat(feedLines) + " " : "";
+    pre.textContent = trimmed + tail;
+    block.appendChild(pre);
+    doc.body.appendChild(block);
+
+    const measuredWidthPx = pre.scrollWidth || targetWidthPx;
+    if (measuredWidthPx > 0 && targetWidthPx > 0) {
+      const fittedPt = Math.max(
+        5.5,
+        Math.min(12.5, Number(((targetPt * targetWidthPx) / measuredWidthPx) * 0.985).toFixed(2))
+      );
+      pre.style.fontSize = `${fittedPt}pt`;
+    }
+
+    let barcodeH = 0;
+    if (barcodeCode) {
+      const bw = doc.createElement("div");
+      bw.className = "barcode-wrap";
+      bw.innerHTML = buildCode39BarcodeSVG(barcodeCode);
+      block.appendChild(bw);
+      barcodeH = Math.ceil(bw.getBoundingClientRect().height || 54);
+    }
+    totalHeightPx += Math.ceil(pre.getBoundingClientRect().height || pre.scrollHeight || 120) + barcodeH;
   }
 
-  // 2. Append real 1D Code39 SVG control barcode below text if enabled
-  let barcodeH = 0;
-  if (barcodeCode) {
-    const bw = doc.createElement("div");
-    bw.className = "barcode-wrap";
-    bw.innerHTML = buildCode39BarcodeSVG(barcodeCode);
-    doc.body.appendChild(bw);
-    barcodeH = Math.ceil(bw.getBoundingClientRect().height || 54);
+  if (copyMode === "packing") {
+    appendSlip(packingText || text, true);
+  } else if (copyMode === "both") {
+    appendSlip(text, false);
+    const tear = doc.createElement("div");
+    tear.className = "tear-divider";
+    tear.textContent = "✂ TEAR HERE — PACKING COPY BELOW";
+    doc.body.appendChild(tear);
+    totalHeightPx += Math.ceil(14 * pxPerMM);
+    appendSlip(packingText || text, true);
+  } else {
+    appendSlip(text, false);
   }
 
-  // 3. Measure total rendered receipt height (text + SVG barcode) + 10mm (1cm) tear-off space
-  const measuredHeightPx = Math.ceil(pre.getBoundingClientRect().height || pre.scrollHeight || 120) + barcodeH;
+  // Guaranteed 10mm (1cm) tear-off feed space below last printed line
   const tailSpacer = doc.createElement("div");
   tailSpacer.style.height = "10mm";
   tailSpacer.style.width = "100%";
@@ -3192,7 +3265,7 @@ function printReceiptViaIframe(text, opts = {}) {
   tailSpacer.textContent = "\u200B";
   doc.body.appendChild(tailSpacer);
 
-  const exactHeightMM = Math.max(34, Math.ceil(measuredHeightPx / pxPerMM) + 10 + feedLines * 3);
+  const exactHeightMM = Math.max(34, Math.ceil(totalHeightPx / pxPerMM) + 10 + feedLines * 3);
   const pageStyle = doc.getElementById("agry-page-size");
   if (pageStyle) {
     pageStyle.textContent = `
@@ -3257,10 +3330,11 @@ async function openReceiptModal(orderId, requestedWidth, options = {}) {
 
     const data = await api.getReceipt(orderId, width);
     const originalText = data.text;
+    const packingOriginalText = data.packing_text || "";
     const controlCode = data.show_barcode && data.control_code ? String(data.control_code) : "";
-    const displayText = controlCode
-      ? String(originalText).replace(/\n\s*\*X\d{14}\*\s*$/, "\n")
-      : originalText;
+    const stripAsciiBarcode = (raw) => (controlCode ? String(raw || "").replace(/\n\s*\*X\d{14}\*\s*$/, "\n") : String(raw || ""));
+    const displayText = stripAsciiBarcode(originalText);
+    const packingDisplayText = stripAsciiBarcode(packingOriginalText);
     let editedText = originalText;
     let editMode = false;
 
@@ -3268,6 +3342,13 @@ async function openReceiptModal(orderId, requestedWidth, options = {}) {
       (options && options.cashRegisterFlow) ||
       (state.cashRegister && state.cashRegister.open && Number(state.cashRegister.orderId) === Number(orderId))
     );
+    let activeCopy =
+      options && (options.copyMode === "cashier" || options.copyMode === "packing" || options.copyMode === "both")
+        ? options.copyMode
+        : isCashRegisterFlow
+        ? "both"
+        : "cashier";
+
     const sym = (state.settings && state.settings.currency_symbol) || "₱";
     let cashRegisterCard = null;
     if (isCashRegisterFlow) {
@@ -3308,7 +3389,7 @@ async function openReceiptModal(orderId, requestedWidth, options = {}) {
         ]),
         el("div", {
           style: "font-size: 12px; color: var(--ui-ink-secondary);",
-          text: cr.drawerKickNote || "Cash register open — hand receipt & change, then close cash register to confirm next transaction.",
+          text: cr.drawerKickNote || "Cash register open — print Cashier + Packing copies at Cashier Area, then close cash register to confirm next transaction.",
         }),
         el("div", { class: "cash-register-kpis" }, [
           el("div", { class: "cash-register-kpi" }, [
@@ -3327,32 +3408,62 @@ async function openReceiptModal(orderId, requestedWidth, options = {}) {
       ]);
     }
 
-    const pre = el("pre", {
-      id: "receipt-print-area",
-      class: `receipt-pre${is58 ? " receipt-58mm" : ""}`,
-      text: displayText,
-    });
-    const slipChildren = [pre];
-    if (controlCode) {
-      const bcBox = el("div", {
-        style: "padding: 4px 10px 8px 10px; background: #ffffff; text-align: center;",
+    function buildSlipCard(textBody, withPackingWatermark) {
+      const preNode = el("pre", {
+        class: `receipt-pre${is58 ? " receipt-58mm" : ""}`,
+        text: textBody,
       });
-      bcBox.innerHTML = buildCode39BarcodeSVG(controlCode);
-      slipChildren.push(bcBox);
-    }
-    const slipCard = el(
-      "div",
-      {
-        style: "display: flex; flex-direction: column; align-items: stretch; background: #ffffff; border: 1px solid var(--ui-border-strong); border-radius: var(--radius-md); overflow: hidden; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);",
-      },
-      slipChildren
-    );
-    // Remove duplicate outer border on <pre> when wrapped inside slipCard
-    pre.style.border = "0";
-    pre.style.boxShadow = "none";
-    pre.style.borderRadius = "0";
+      preNode.style.border = "0";
+      preNode.style.boxShadow = "none";
+      preNode.style.borderRadius = "0";
+      preNode.style.position = "relative";
+      preNode.style.zIndex = "2";
+      preNode.style.background = "transparent";
 
-    const previewStage = el("div", { class: "receipt-preview-stage" }, [slipCard]);
+      const children = [];
+      if (withPackingWatermark) {
+        children.push(
+          el(
+            "div",
+            {
+              "aria-hidden": "true",
+              style:
+                "position:absolute; inset:0; display:flex; flex-direction:column; justify-content:space-evenly; align-items:center; pointer-events:none; z-index:1; overflow:hidden;",
+            },
+            [0, 1, 2].map(() =>
+              el("span", {
+                style:
+                  "font-family:var(--font-sans); font-size:15px; font-weight:900; letter-spacing:0.1em; color:rgba(180,35,24,0.16); border:2px solid rgba(180,35,24,0.16); padding:3px 10px; transform:rotate(-24deg); white-space:nowrap;",
+                text: "PACKING SECTION",
+              })
+            )
+          )
+        );
+      }
+      children.push(preNode);
+      if (controlCode) {
+        const bcBox = el("div", {
+          style: "position:relative; z-index:2; padding: 4px 10px 8px 10px; background: transparent; text-align: center;",
+        });
+        bcBox.innerHTML = buildCode39BarcodeSVG(controlCode);
+        children.push(bcBox);
+      }
+      return {
+        card: el(
+          "div",
+          {
+            style:
+              "position:relative; display: flex; flex-direction: column; align-items: stretch; background: #ffffff; border: 1px solid var(--ui-border-strong); border-radius: var(--radius-md); overflow: hidden; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);",
+          },
+          children
+        ),
+        preNode,
+      };
+    }
+
+    const cashierSlip = buildSlipCard(displayText, false);
+    const packingSlip = buildSlipCard(packingDisplayText || displayText, true);
+    const previewStage = el("div", { class: "receipt-preview-stage", style: "gap: 12px; flex-wrap: wrap;" }, []);
     const editArea = el("textarea", {
       class: "receipt-edit-area hidden",
       spellcheck: "false",
@@ -3361,7 +3472,7 @@ async function openReceiptModal(orderId, requestedWidth, options = {}) {
     editArea.value = originalText;
     editArea.addEventListener("input", () => {
       editedText = editArea.value;
-      pre.textContent = controlCode ? String(editedText).replace(/\n\s*\*X\d{14}\*\s*$/, "\n") : editedText;
+      cashierSlip.preNode.textContent = stripAsciiBarcode(editedText);
     });
 
     const editToggleBtn = el("button", {
@@ -3376,7 +3487,7 @@ async function openReceiptModal(orderId, requestedWidth, options = {}) {
       onClick: () => {
         editedText = originalText;
         editArea.value = originalText;
-        pre.textContent = displayText;
+        cashierSlip.preNode.textContent = displayText;
       },
     });
     editToggleBtn.addEventListener("click", () => {
@@ -3389,13 +3500,89 @@ async function openReceiptModal(orderId, requestedWidth, options = {}) {
       if (editMode) editArea.focus();
     });
 
+    const thermalPrintBtn = el("button", {
+      class: !isCashRegisterFlow && hasDirectPrinter ? "btn btn-primary" : "btn btn-info",
+      type: "button",
+      text: "Thermal Print",
+    });
+    const browserPrintBtn = el("button", {
+      class: !isCashRegisterFlow && !hasDirectPrinter ? "btn btn-primary" : "btn",
+      type: "button",
+      text: "Browser Print",
+    });
+
+    const copyButtons = {
+      both: el("button", { class: "btn btn-sm", type: "button", text: "Synced: Cashier + Packing" }),
+      cashier: el("button", { class: "btn btn-sm", type: "button", text: "Cashier Only" }),
+      packing: el("button", { class: "btn btn-sm", type: "button", text: "Packing Watermark Only" }),
+    };
+
+    function syncCopyView() {
+      Object.entries(copyButtons).forEach(([k, btn]) => {
+        btn.classList.toggle("btn-primary", k === activeCopy);
+      });
+      if (activeCopy === "both") {
+        previewStage.replaceChildren(cashierSlip.card, packingSlip.card);
+        thermalPrintBtn.textContent = "Thermal Print (Cashier + Packing)";
+        browserPrintBtn.textContent = "Browser Print (Both)";
+      } else if (activeCopy === "packing") {
+        previewStage.replaceChildren(packingSlip.card);
+        thermalPrintBtn.textContent = "Thermal Print (Packing Copy)";
+        browserPrintBtn.textContent = "Browser Print (Packing)";
+      } else {
+        previewStage.replaceChildren(cashierSlip.card);
+        thermalPrintBtn.textContent = "Thermal Print (Cashier)";
+        browserPrintBtn.textContent = "Browser Print";
+      }
+    }
+
+    copyButtons.both.addEventListener("click", () => {
+      activeCopy = "both";
+      syncCopyView();
+    });
+    copyButtons.cashier.addEventListener("click", () => {
+      activeCopy = "cashier";
+      syncCopyView();
+    });
+    copyButtons.packing.addEventListener("click", () => {
+      activeCopy = "packing";
+      syncCopyView();
+    });
+    syncCopyView();
+
+    thermalPrintBtn.addEventListener("click", async () => {
+      try {
+        const payload = { kick_drawer: false, width, copy: activeCopy };
+        if (activeCopy === "cashier" && editedText !== originalText) {
+          payload.custom_text = editedText;
+        }
+        const res = await api.printOrderDirect(orderId, payload);
+        const targetLabel = res.printer_target ? ` → ${res.printer_target}` : "";
+        const copyLabel = res.copy === "both" ? "Cashier + Packing" : res.copy === "packing" ? "Packing Copy" : "Cashier";
+        toast(`Printed ${res.queue_number} (${copyLabel})${targetLabel} (${res.bytes_sent} bytes)`);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+
+    browserPrintBtn.addEventListener("click", () =>
+      printReceiptViaIframe(editedText, {
+        paperWidthCols: width,
+        fontSizePt: tpl.font_size_pt,
+        feedLines: tpl.feed_lines,
+        barcodeCode: controlCode,
+        copyMode: activeCopy,
+        packingText: packingOriginalText,
+      })
+    );
+
     const siTag = data.si_number ? ` · SI ${data.si_number}` : "";
     const rollSubtitle = is58
       ? `58mm RP21 (${width} cols${siTag})`
       : `80mm Roll (${width} cols${siTag})`;
     const printerBadge = resolvedThermalName
-      ? `${rollSubtitle} · Direct: ${resolvedThermalName}`
-      : rollSubtitle;
+      ? `${rollSubtitle} · Cashier Printer: ${resolvedThermalName}`
+      : `${rollSubtitle} · Cashier Area Print Only`;
 
     const widthSwitch = el("div", { class: "no-print", style: "display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;" }, [
       el("span", {
@@ -3407,13 +3594,13 @@ async function openReceiptModal(orderId, requestedWidth, options = {}) {
           class: `btn btn-sm${is58 ? " btn-primary" : ""}`,
           type: "button",
           text: "58mm",
-          onClick: () => openReceiptModal(orderId, 32, { cashRegisterFlow: isCashRegisterFlow }),
+          onClick: () => openReceiptModal(orderId, 32, { cashRegisterFlow: isCashRegisterFlow, copyMode: activeCopy }),
         }),
         el("button", {
           class: `btn btn-sm${!is58 ? " btn-primary" : ""}`,
           type: "button",
           text: "80mm",
-          onClick: () => openReceiptModal(orderId, 42, { cashRegisterFlow: isCashRegisterFlow }),
+          onClick: () => openReceiptModal(orderId, 42, { cashRegisterFlow: isCashRegisterFlow, copyMode: activeCopy }),
         }),
         editToggleBtn,
         resetCopyBtn,
@@ -3421,9 +3608,17 @@ async function openReceiptModal(orderId, requestedWidth, options = {}) {
           class: "btn btn-sm",
           type: "button",
           text: "Template",
-          onClick: () => openReceiptEditorModal(() => openReceiptModal(orderId, width, { cashRegisterFlow: isCashRegisterFlow })),
+          onClick: () => openReceiptEditorModal(() => openReceiptModal(orderId, width, { cashRegisterFlow: isCashRegisterFlow, copyMode: activeCopy })),
         }),
       ]),
+    ]);
+
+    const copyBar = el("div", {
+      class: "no-print",
+      style: "display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; padding: 6px 8px; border-radius: 8px; background: var(--ui-surface-2); border: 1px solid var(--ui-border);",
+    }, [
+      el("span", { style: "font-size: 11.5px; font-weight: 700; color: var(--ui-ink-secondary);", text: "Synced Print Copy (Cashier Area Only):" }),
+      el("div", { class: "pill-row" }, [copyButtons.both, copyButtons.cashier, copyButtons.packing]),
     ]);
 
     const closeRegisterBtn = isCashRegisterFlow
@@ -3439,54 +3634,27 @@ async function openReceiptModal(orderId, requestedWidth, options = {}) {
     const actions = [
       el("a", {
         class: "btn btn-sm",
-        href: `/api/v1/orders/${orderId}/receipt?format=text&width=${width}`,
+        href: `/api/v1/orders/${orderId}/receipt?format=text&width=${width}&copy=${activeCopy}`,
         download: `receipt-${data.order.queue_number}.txt`,
         text: ".TXT",
       }),
       el("a", {
         class: "btn btn-sm",
-        href: `/api/v1/orders/${orderId}/receipt?format=escpos&width=${width}`,
+        href: `/api/v1/orders/${orderId}/receipt?format=escpos&width=${width}&copy=${activeCopy}`,
         download: `receipt-${data.order.queue_number}.escpos`,
         text: ".ESCPOS",
       }),
-      el("button", {
-        class: !isCashRegisterFlow && hasDirectPrinter ? "btn btn-primary" : "btn btn-info",
-        type: "button",
-        text: "Thermal Print",
-        onClick: async () => {
-          try {
-            const payload = { kick_drawer: false, width };
-            if (editedText !== originalText) {
-              payload.custom_text = editedText;
-            }
-            const res = await api.printOrderDirect(orderId, payload);
-            const targetLabel = res.printer_target ? ` → ${res.printer_target}` : "";
-            toast(`Printed ${res.queue_number}${targetLabel} (${res.bytes_sent} bytes${res.edited ? " · edited" : ""})`);
-          } catch (err) {
-            toast(err.message, true);
-          }
-        },
-      }),
-      el("button", {
-        class: !isCashRegisterFlow && !hasDirectPrinter ? "btn btn-primary" : "btn",
-        type: "button",
-        text: "Browser Print",
-        onClick: () =>
-          printReceiptViaIframe(editedText, {
-            paperWidthCols: width,
-            fontSizePt: tpl.font_size_pt,
-            feedLines: tpl.feed_lines,
-            barcodeCode: controlCode,
-          }),
-      }),
+      thermalPrintBtn,
+      browserPrintBtn,
       closeRegisterBtn,
     ].filter(Boolean);
 
     const modalTitle = isCashRegisterFlow
-      ? `Cash Register Open & Receipt — ${data.order.queue_number}`
-      : `Receipt — ${data.order.queue_number}`;
-    openModal(modalTitle, [cashRegisterCard, widthSwitch, previewStage, editArea], actions, {
+      ? `Cash Register Open & Synced Receipts — ${data.order.queue_number}`
+      : `Synced Receipts — ${data.order.queue_number}`;
+    openModal(modalTitle, [cashRegisterCard, widthSwitch, copyBar, previewStage, editArea], actions, {
       locked: isCashRegisterFlow,
+      wide: true,
     });
     if (closeRegisterBtn) {
       setTimeout(() => closeRegisterBtn.focus(), 40);
@@ -7003,11 +7171,11 @@ function bindEvents() {
   }
 
   async function openStationPairQRModal(st, hubUrl) {
-    const role = st.role === "pickup" ? "pickup" : "packing";
+    const role = st.role === "pickup" ? "pickup" : st.role === "kiosk" ? "kiosk" : "packing";
     const qs = new URLSearchParams({ role, station: st.station_name });
-    if (role === "pickup" && st.lane && st.lane !== "All") qs.set("lane", st.lane);
+    if ((role === "pickup" || role === "kiosk") && st.lane && st.lane !== "All") qs.set("lane", st.lane);
     const directUrl = `${hubUrl}/${role}?${new URLSearchParams(
-      role === "pickup" && st.lane && st.lane !== "All"
+      (role === "pickup" || role === "kiosk") && st.lane && st.lane !== "All"
         ? { station: st.station_name, lane: st.lane }
         : { station: st.station_name }
     ).toString()}`;
@@ -7268,7 +7436,7 @@ function bindEvents() {
               el("strong", { text: st.station_name }),
               el("span", {
                 style: "margin-left:6px; font-size:11px; color:var(--ui-ink-muted);",
-                text: st.role === "pickup" ? `Pickup · ${st.lane || "All"}` : "Packing Bay",
+                text: st.role === "pickup" ? `Pickup · ${st.lane || "All"}` : st.role === "kiosk" ? `Self-Order Kiosk · ${st.lane || "Lane 1"}` : "Packing Bay",
               }),
             ]),
             el("div", { style: "display:flex; align-items:center; gap:6px;" }, [

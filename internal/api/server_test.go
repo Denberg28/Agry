@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -334,8 +335,11 @@ func TestTabletStationRoutesServed(t *testing.T) {
 	}{
 		{"/packing", `data-station="packing"`},
 		{"/pickup", `data-station="pickup"`},
+		{"/kiosk", `Self-Order Kiosk`},
 		{"/css/tablet.css", `.tablet-bar`},
+		{"/css/kiosk.css", `.kiosk-shell`},
 		{"/js/tablet-station.js", `AgriTablet`},
+		{"/js/kiosk.js", `Pay at Cashier`},
 	} {
 		resp, err := http.Get(ts.URL + tc.path)
 		if err != nil || resp.StatusCode != http.StatusOK {
@@ -366,7 +370,7 @@ func TestBoothNetworkStatusConfigHeartbeatAndQR(t *testing.T) {
 	t.Cleanup(ts.Close)
 	adminToken := loginAndRotateAdminForTest(t, ts.URL, "", "Harvest2026!")
 
-	// 1. Initial GET /api/v1/network/status returns 5 default booth stations and masked password state.
+	// 1. Initial GET /api/v1/network/status returns 6 default booth stations (Kiosk + 2 Packing + 3 Pickup).
 	resp, err := http.Get(ts.URL + "/api/v1/network/status")
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/v1/network/status failed: status=%v err=%v", resp, err)
@@ -374,8 +378,8 @@ func TestBoothNetworkStatusConfigHeartbeatAndQR(t *testing.T) {
 	var stBody map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&stBody)
 	resp.Body.Close()
-	if got := int(stBody["total_stations"].(float64)); got != 5 {
-		t.Fatalf("expected 5 default booth stations, got %d", got)
+	if got := int(stBody["total_stations"].(float64)); got != 6 {
+		t.Fatalf("expected 6 default booth stations, got %d", got)
 	}
 
 	// 2. PUT /api/v1/network/config requires admin/manager and saves Wi-Fi SSID/password + LAN settings.
@@ -417,9 +421,10 @@ func TestBoothNetworkStatusConfigHeartbeatAndQR(t *testing.T) {
 		t.Fatalf("expected 1 online station after heartbeat, got %d", got)
 	}
 
-	// 4. Wi-Fi Join QR and Station Pair QR return valid offline SVG documents.
+	// 4. Wi-Fi Join QR and Station Pair QRs (including role=kiosk) return valid offline SVG documents.
 	for _, qrPath := range []string{
 		"/api/v1/network/wifi-qr.svg",
+		"/api/v1/network/station-qr.svg?role=kiosk&station=Order+Kiosk+1&lane=Lane+1",
 		"/api/v1/network/station-qr.svg?role=pickup&station=Pickup+Lane+1&lane=Lane+1",
 	} {
 		resp, err = http.Get(ts.URL + qrPath)
@@ -432,5 +437,84 @@ func TestBoothNetworkStatusConfigHeartbeatAndQR(t *testing.T) {
 		if !strings.Contains(buf.String(), "<svg") {
 			t.Fatalf("GET %s expected SVG payload, got %q", qrPath, buf.String())
 		}
+	}
+}
+
+func TestKioskPublicCatalogSecurityAndCashierOnlySyncedPrint(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "kiosk_print.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	srv := NewServer(config.Config{ListenAddr: "127.0.0.1:0", DBPath: dbPath}, st, events.NewBroker(), nil)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+
+	// 1. Public kiosk/preorder catalog MUST NOT leak internal cost_cents or hold_reason.
+	resp, err := http.Get(ts.URL + "/api/v1/preorder/catalog")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/preorder/catalog failed: status=%v err=%v", resp, err)
+	}
+	var catBody map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&catBody)
+	resp.Body.Close()
+	prods, ok := catBody["products"].([]any)
+	if !ok || len(prods) == 0 {
+		t.Fatalf("expected public products in catalog")
+	}
+	firstProd := prods[0].(map[string]any)
+	if _, leaked := firstProd["cost_cents"]; leaked {
+		t.Fatalf("public catalog leaked internal cost_cents: %+v", firstProd)
+	}
+	if _, leaked := firstProd["hold_reason"]; leaked {
+		t.Fatalf("public catalog leaked internal hold_reason: %+v", firstProd)
+	}
+	prodID := int64(firstProd["id"].(float64))
+
+	// 2. Customer self-order kiosk submits order without auth, paying later at Cashier.
+	kioskOrderJSON := `{"client_request_id":"kiosk-test-01","customer_name":"Kiosk (Lane 1)","pickup_slot":"Pay at Cashier","payment_preferred":"CASH","notes":"[SELF-ORDER KIOSK]","items":[{"product_id":` + strconv.FormatInt(prodID, 10) + `,"qty_milli":1000}]}`
+	resp, err = http.Post(ts.URL+"/api/v1/preorder/orders", "application/json", strings.NewReader(kioskOrderJSON))
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("kiosk order submit failed: status=%v err=%v", resp, err)
+	}
+	var kioskOrd map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&kioskOrd)
+	resp.Body.Close()
+	orderID := int64(kioskOrd["id"].(float64))
+
+	// 3. Synced receipt endpoint returns both Cashier receipt text and PACKING SECTION watermark copy.
+	resp, err = http.Get(ts.URL + "/api/v1/orders/" + strconv.FormatInt(orderID, 10) + "/receipt?width=32")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET receipt failed: status=%v err=%v", resp, err)
+	}
+	var rcpt map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&rcpt)
+	resp.Body.Close()
+	packingText, _ := rcpt["packing_text"].(string)
+	if !strings.Contains(packingText, "PACKING SECTION COPY") || !strings.Contains(packingText, "[ ]") {
+		t.Fatalf("expected PACKING SECTION COPY watermark and checklist, got:\n%s", packingText)
+	}
+
+	// 4. Synced ESC/POS binary (?format=escpos&copy=both) includes inverted watermark header.
+	resp, err = http.Get(ts.URL + "/api/v1/orders/" + strconv.FormatInt(orderID, 10) + "/receipt?format=escpos&width=32&copy=both")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET escpos both failed: status=%v err=%v", resp, err)
+	}
+	var escBuf bytes.Buffer
+	_, _ = escBuf.ReadFrom(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(escBuf.String(), "PACKING SECTION COPY") {
+		t.Fatalf("expected PACKING SECTION COPY in synced ESC/POS stream")
+	}
+
+	// 5. Remote LAN station print attempt MUST be rejected with 403 Forbidden (Cashier Area Only).
+	rr := httptest.NewRecorder()
+	remoteReq := httptest.NewRequest(http.MethodPost, "/api/v1/orders/"+strconv.FormatInt(orderID, 10)+"/print", strings.NewReader(`{"copy":"both"}`))
+	remoteReq.RemoteAddr = "192.168.1.45:51234"
+	remoteReq.Header.Set("Content-Type", "application/json")
+	srv.ServeHTTP(rr, remoteReq)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for remote LAN print attempt, got %d body=%s", rr.Code, rr.Body.String())
 	}
 }

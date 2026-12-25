@@ -618,19 +618,38 @@ func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	meta := s.resolveReceiptMeta(r.Context(), ord)
+	copyMode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("copy")))
+	if copyMode != "packing" && copyMode != "both" {
+		copyMode = "cashier"
+	}
 	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
 	if format == "escpos" {
-		raw := hardware.EncodeOrderESCPOSWithMeta(ord, cfg, width, false, meta)
+		raw := hardware.EncodeSyncedReceiptsESCPOSWithMeta(ord, cfg, width, false, copyMode, meta)
+		suffix := ""
+		if copyMode != "cashier" {
+			suffix = "-" + copyMode
+		}
 		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"receipt-%s.escpos\"", ord.QueueNumber))
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"receipt-%s%s.escpos\"", ord.QueueNumber, suffix))
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(raw)
 		return
 	}
-	text := interop.FormatReceiptTextWithMeta(ord, cfg, width, meta)
+	cashierText := interop.FormatReceiptTextWithMeta(ord, cfg, width, meta)
+	packingText := interop.FormatPackingSlipTextWithMeta(ord, cfg, width, meta)
+	text := cashierText
+	if copyMode == "packing" {
+		text = packingText
+	} else if copyMode == "both" {
+		text = cashierText + "\n" + packingText
+	}
 	if format == "text" {
+		suffix := ""
+		if copyMode != "cashier" {
+			suffix = "-" + copyMode
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=\"receipt-%s.txt\"", ord.QueueNumber))
+		w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=\"receipt-%s%s.txt\"", ord.QueueNumber, suffix))
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, text)
 		return
@@ -641,7 +660,9 @@ func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
 		"order":        ord,
 		"settings":     cfg,
 		"width":        width,
+		"copy":         copyMode,
 		"text":         text,
+		"packing_text": packingText,
 		"si_number":    siNumber,
 		"control_code": controlCode,
 		"cashier_name": meta.CashierName,

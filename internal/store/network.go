@@ -14,7 +14,7 @@ import (
 // BoothStationSpec defines a configured tablet station in the drive-thru booth roster.
 type BoothStationSpec struct {
 	StationName string `json:"station_name"`
-	Role        string `json:"role"` // "packing" | "pickup"
+	Role        string `json:"role"` // "kiosk" | "packing" | "pickup"
 	Lane        string `json:"lane"` // "All" | "Lane 1" | "Lane 2" | "Walk-up"
 }
 
@@ -31,9 +31,11 @@ type BoothNetworkConfig struct {
 	StationRoster  []BoothStationSpec `json:"station_roster"`
 }
 
-// DefaultBoothStationRoster returns the standard 5-tablet agricultural drive-thru station roster.
+// DefaultBoothStationRoster returns the standard 6-tablet agricultural drive-thru station roster
+// (1 Customer Self-Order Kiosk + 2 Packing Bay tablets + 3 Pickup Window tablets).
 func DefaultBoothStationRoster() []BoothStationSpec {
 	return []BoothStationSpec{
+		{StationName: "Order Kiosk 1", Role: "kiosk", Lane: "Lane 1"},
 		{StationName: "Packing 1", Role: "packing", Lane: "All"},
 		{StationName: "Packing 2", Role: "packing", Lane: "All"},
 		{StationName: "Pickup Lane 1", Role: "pickup", Lane: "Lane 1"},
@@ -101,7 +103,7 @@ func (c BoothNetworkConfig) Normalize() (BoothNetworkConfig, error) {
 				continue
 			}
 			role := strings.ToLower(strings.TrimSpace(st.Role))
-			if role != "pickup" {
+			if role != "pickup" && role != "kiosk" {
 				role = "packing"
 			}
 			lane := trimMax(st.Lane, 48)

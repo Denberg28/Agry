@@ -2,6 +2,22 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.13] — 2026-12-25 (Commercial Release Candidate — Customer Self-Order Kiosk APK, Synced Cashier+Packing Watermark Printing & Final Security/Sync Audit)
+
+### Added
+- **Dedicated Customer Self-Touch Ordering Kiosk UI (`/kiosk`) & Signed Android APK (`web/static/kiosk.html`, `web/static/css/kiosk.css`, `web/static/js/kiosk.js`, `android/template/`, `scripts/build-android-apks.sh`, `.github/workflows/ci.yml`)**:
+  - Built a 3rd standalone, zipaligned, signed Android 7+ (`minSdk 24`, `targetSdk 35`) tablet APK: **`agri-kiosk-tablet-v1.0.0-rc.13.apk`** (`com.agridrivethru.kiosk`, launcher **Agri Order Kiosk**, opens `/kiosk`).
+  - Zero-auth least-privilege customer kiosk: large touch categories, live stock availability badges, quick weight presets (`0.5`, `1`, `2` kg), lane selector, idempotent order submission to Cashier (`POST /api/v1/preorder/orders`, `Pay at Cashier`), full-screen **Proceed to Cashier to Pay** ticket with Queue # / Claim Code / Total Due, 20-second auto-reset for the next customer, and hidden 3-second logo long-press for staff hub configuration (zero staff credentials/PINs stored on the kiosk).
+  - Added **`Order Kiosk 1`** (`role: "kiosk"`) to the Booth Wi-Fi Modem LAN setup roster & 1-scan Pair QR generator (`GET /api/v1/network/station-qr.svg?role=kiosk`).
+- **Synced Cashier + Packing Section Watermark Receipt Printing — Cashier Area Only (`internal/interop/receipt.go`, `internal/hardware/escpos.go`, `internal/api/handlers.go`, `internal/api/hardware.go`, `worker/src/interop.ts`, `worker/src/index.ts`, `web/static/js/app.js`, `web/static/js/tablet-station.js`)**:
+  - Added `FormatPackingSlipTextWithMeta` & `EncodePackingSlipESCPOSWithMeta` producing a dedicated **Packing Section Copy** with repeating **`*** PACKING SECTION COPY ***`** / inverted white-on-black ESC/POS watermark banners, `[ ]` item checkboxes, `[WEIGH]` tags, control barcode, and zero financial/VAT clutter.
+  - Added synced dual-copy printing (`copy: "both" | "cashier" | "packing"`) inside the Cashier POS Receipt modal (defaulting to **`Synced: Cashier + Packing`** on cash payment) with diagonal translucent **`PACKING SECTION`** watermarks in preview and Browser Print.
+  - Enforced **Cashier-Area-Only Direct Printing**: backend (`POST /api/v1/orders/{id}/print` and `POST /api/v1/hardware/printer/test`) restricts direct thermal printing exclusively to local Cashier PC loopback (`127.0.0.1`/`::1`) and `ADMIN`/`MANAGER`/`CASHIER` roles, rejecting remote LAN tablet print requests with HTTP `403` + `PRINT_BLOCKED_REMOTE_STATION` audit logging, and removed remote print/reprint buttons from Packing/Pickup tablets.
+
+### Security & Audit Fixes
+- **Public Catalog Redaction (`internal/api/preorders.go`, `worker/src/index.ts`)**: Stripped internal `cost_cents`, `hold_milli`, and `hold_reason` from the public `GET /api/v1/preorder/catalog` endpoint across both Go/SQLite and Cloudflare Worker/D1 so self-order kiosks and customer phones only see public retail prices and sellable `available_milli` stock.
+- **Preorder Hold-Stock Check Consistency (`internal/store/preorders.go`)**: Aligned pre-transaction stock check in `CreatePreorder` to `prod.AvailableStockMilli()` (excluding held/quarantined stock).
+
 ## [1.0.0-rc.12] — 2026-12-25 (Commercial Release Candidate — Auto Cash Register Open, Receipt Popup & Close-to-Confirm Next Transaction)
 
 ### Added

@@ -31,8 +31,8 @@ func TestStationRegistryPresenceAndTTL(t *testing.T) {
 	reg.RecordHeartbeat("Pickup Lane 2", "pickup", "Lane 2", "192.168.1.24")
 
 	snap := reg.Snapshot(store.DefaultBoothStationRoster(), 45*time.Second)
-	if len(snap) != 5 {
-		t.Fatalf("expected 5 default roster stations, got %d", len(snap))
+	if len(snap) != 6 {
+		t.Fatalf("expected 6 default roster stations, got %d", len(snap))
 	}
 	onlineCount := 0
 	for _, s := range snap {

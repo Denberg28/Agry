@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 
@@ -60,6 +61,10 @@ func (s *Server) handleUpdateHardwareConfig(w http.ResponseWriter, r *http.Reque
 func (s *Server) handleTestPrinter(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.requireOperationalRole(w, r, domain.RoleAdmin, domain.RoleManager, domain.RoleCashier)
 	if !ok {
+		return
+	}
+	if !isCashierLocalLoopback(r) {
+		writeError(w, http.StatusForbidden, "Direct printer test is restricted to the Cashier PC area only.")
 		return
 	}
 	var body struct {
@@ -188,9 +193,30 @@ func (s *Server) handleSimulateScale(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, reading)
 }
 
+func isCashierLocalLoopback(r *http.Request) bool {
+	ip := net.ParseIP(strings.TrimSpace(clientIP(r)))
+	return ip != nil && ip.IsLoopback()
+}
+
 func (s *Server) handlePrintOrder(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.requireOperationalRole(w, r, domain.RoleAdmin, domain.RoleManager, domain.RoleCashier, domain.RolePacking)
+	actor, ok := s.requireOperationalRole(w, r, domain.RoleAdmin, domain.RoleManager, domain.RoleCashier)
 	if !ok {
+		return
+	}
+	// Printing is restricted exclusively to the Cashier PC area (local hub loopback)
+	// so packing/pickup/kiosk LAN tablets cannot trigger remote thermal printer output.
+	if !isCashierLocalLoopback(r) {
+		_ = s.store.LogSystemAudit(r.Context(), domain.SystemAuditEvent{
+			ActorUserID:   actor.ID,
+			ActorUsername: actor.Username,
+			ActorRole:     string(actor.Role),
+			Action:        "PRINT_BLOCKED_REMOTE_STATION",
+			TargetType:    "hardware",
+			TargetID:      "printer",
+			Detail:        fmt.Sprintf("blocked remote print attempt from %s", clientIP(r)),
+			IPAddr:        clientIP(r),
+		})
+		writeError(w, http.StatusForbidden, "Direct receipt printing is restricted to the Cashier PC area only.")
 		return
 	}
 	id, err := parsePathID(r, "id")
@@ -203,12 +229,17 @@ func (s *Server) handlePrintOrder(w http.ResponseWriter, r *http.Request) {
 		CustomText string `json:"custom_text"`
 		Width      int    `json:"width"`
 		FeedLines  *int   `json:"feed_lines"`
+		Copy       string `json:"copy"` // "cashier" (default) | "packing" | "both"
 	}
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := decodeJSON(w, r, &body); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid print request JSON: "+err.Error())
 			return
 		}
+	}
+	copyMode := strings.ToLower(strings.TrimSpace(body.Copy))
+	if copyMode != "packing" && copyMode != "both" {
+		copyMode = "cashier"
 	}
 	ord, err := s.store.GetOrder(r.Context(), id)
 	if err != nil {
@@ -237,7 +268,7 @@ func (s *Server) handlePrintOrder(w http.ResponseWriter, r *http.Request) {
 		bytesSent, printerUsed, autoDetected, err = s.hw.PrintCustomTextDetailed(r.Context(), ord.QueueNumber, body.CustomText, body.Width, body.KickDrawer, feedLines)
 	} else {
 		meta := s.resolveReceiptMeta(r.Context(), ord)
-		bytesSent, printerUsed, autoDetected, err = s.hw.PrintReceiptDetailedWithMeta(r.Context(), ord, cfg, body.Width, body.KickDrawer, meta)
+		bytesSent, printerUsed, autoDetected, err = s.hw.PrintReceiptCopyDetailedWithMeta(r.Context(), ord, cfg, body.Width, body.KickDrawer, copyMode, meta)
 	}
 	if err != nil {
 		status := http.StatusBadGateway
@@ -255,7 +286,7 @@ func (s *Server) handlePrintOrder(w http.ResponseWriter, r *http.Request) {
 			Action:        "ORDER_RECEIPT_PRINTED",
 			TargetType:    "order",
 			TargetID:      fmt.Sprintf("%d", ord.ID),
-			Detail:        fmt.Sprintf("queue=%s target=%s bytes=%d kick_drawer=%v edited=%v auto=%v", ord.QueueNumber, printerUsed, bytesSent, body.KickDrawer, edited, autoDetected),
+			Detail:        fmt.Sprintf("queue=%s copy=%s target=%s bytes=%d kick_drawer=%v edited=%v auto=%v", ord.QueueNumber, copyMode, printerUsed, bytesSent, body.KickDrawer, edited, autoDetected),
 			IPAddr:        clientIP(r),
 		})
 	}
@@ -267,6 +298,7 @@ func (s *Server) handlePrintOrder(w http.ResponseWriter, r *http.Request) {
 		"ok":             true,
 		"order_id":       ord.ID,
 		"queue_number":   ord.QueueNumber,
+		"copy":           copyMode,
 		"bytes_sent":     bytesSent,
 		"printer_mode":   mode,
 		"printer_target": printerUsed,
