@@ -15,6 +15,7 @@ import (
 const (
 	PrinterModeBrowser  = "browser"
 	PrinterModeWinSpool = "winspool"
+	PrinterModeSerial   = "serial" // Bluetooth SPP / USB-COM virtual serial (e.g. RP21 on COM5)
 	PrinterModeTCP      = "tcp"
 	PrinterModeFile     = "file"
 
@@ -24,16 +25,16 @@ const (
 	ScaleModeFile      = "file"
 	ScaleModeSimulator = "simulator"
 
-	DefaultPrinterWidthCols = 42   // 80mm thermal paper (use 32 for 58mm)
+	DefaultPrinterWidthCols = 42   // 80mm thermal paper (use 32 for 58mm RP21 / POS-58)
 	DefaultScaleBaud        = 9600 // Standard RS-232 / USB-serial agri scale baud
 	DefaultScaleMaxAgeMs    = 5000 // Freshness watchdog: readings older than 5s are stale
 )
 
 // Config holds persisted peripheral configuration for the local POS hub.
 type Config struct {
-	PrinterMode   string `json:"printer_mode"`     // browser, winspool, tcp, file
-	PrinterTarget string `json:"printer_target"`   // e.g. "POS-80", "192.168.1.50:9100", "/tmp/receipt.bin"
-	PrinterWidth  int    `json:"printer_width"`    // 42 (80mm) or 32 (58mm)
+	PrinterMode   string `json:"printer_mode"`     // browser, winspool, serial, tcp, file
+	PrinterTarget string `json:"printer_target"`   // e.g. "POS-58", "COM5", "192.168.1.50:9100"
+	PrinterWidth  int    `json:"printer_width"`    // 32 (58mm) or 42 (80mm)
 	DrawerEnabled bool   `json:"drawer_enabled"`   // allow RJ11 ESC/POS drawer kick
 	ScaleMode     string `json:"scale_mode"`       // wedge, serial, tcp, file, simulator
 	ScaleTarget   string `json:"scale_target"`     // e.g. "COM3", "192.168.1.55:4001", "/dev/ttyUSB0"
@@ -62,9 +63,9 @@ func (c Config) Validate() (Config, error) {
 		c.PrinterMode = PrinterModeBrowser
 	}
 	switch c.PrinterMode {
-	case PrinterModeBrowser, PrinterModeWinSpool, PrinterModeTCP, PrinterModeFile:
+	case PrinterModeBrowser, PrinterModeWinSpool, PrinterModeSerial, PrinterModeTCP, PrinterModeFile:
 	default:
-		return c, fmt.Errorf("unsupported printer_mode %q (use browser, winspool, tcp, or file)", c.PrinterMode)
+		return c, fmt.Errorf("unsupported printer_mode %q (use browser, winspool, serial, tcp, or file)", c.PrinterMode)
 	}
 	c.PrinterTarget = strings.TrimSpace(c.PrinterTarget)
 	if c.PrinterMode != PrinterModeBrowser && c.PrinterTarget == "" {
@@ -100,17 +101,18 @@ func (c Config) Validate() (Config, error) {
 
 // Status reports live peripheral health, freshness watchdog state, and last diagnostics.
 type Status struct {
-	HardwareMode     string        `json:"hardware_mode"`
-	Config           Config        `json:"config"`
-	PrinterReady     bool          `json:"printer_ready"`
-	PrinterLastError string        `json:"printer_last_error,omitempty"`
-	LastPrintAtUTC   string        `json:"last_print_at_utc,omitempty"`
-	LastDrawerKickAt string        `json:"last_drawer_kick_at_utc,omitempty"`
-	ScaleReady       bool          `json:"scale_ready"`
-	ScaleLastError   string        `json:"scale_last_error,omitempty"`
-	LastScaleReading *ScaleReading `json:"last_scale_reading,omitempty"`
-	BarcodeMode      string        `json:"barcode_mode"`
-	CheckedAtUTC     string        `json:"checked_at_utc"`
+	HardwareMode      string        `json:"hardware_mode"`
+	Config            Config        `json:"config"`
+	AvailablePrinters []string      `json:"available_printers,omitempty"`
+	PrinterReady      bool          `json:"printer_ready"`
+	PrinterLastError  string        `json:"printer_last_error,omitempty"`
+	LastPrintAtUTC    string        `json:"last_print_at_utc,omitempty"`
+	LastDrawerKickAt  string        `json:"last_drawer_kick_at_utc,omitempty"`
+	ScaleReady        bool          `json:"scale_ready"`
+	ScaleLastError    string        `json:"scale_last_error,omitempty"`
+	LastScaleReading  *ScaleReading `json:"last_scale_reading,omitempty"`
+	BarcodeMode       string        `json:"barcode_mode"`
+	CheckedAtUTC      string        `json:"checked_at_utc"`
 }
 
 // Manager coordinates thread-safe access to printer, drawer, and scale peripherals.
@@ -181,16 +183,17 @@ func (m *Manager) Status() Status {
 		lastCopy = &cp
 	}
 	return Status{
-		HardwareMode:     "local-direct",
-		Config:           m.cfg,
-		PrinterReady:     m.cfg.PrinterMode == PrinterModeBrowser || m.cfg.PrinterTarget != "",
-		PrinterLastError: m.printerLastError,
-		LastPrintAtUTC:   m.lastPrintAt,
-		LastDrawerKickAt: m.lastDrawerKickAt,
-		ScaleReady:       m.cfg.ScaleMode == ScaleModeWedge || m.cfg.ScaleMode == ScaleModeSimulator || m.cfg.ScaleTarget != "",
-		ScaleLastError:   m.scaleLastError,
-		LastScaleReading: lastCopy,
-		BarcodeMode:      "keyboard-wedge (SKU or SKU*WEIGHT + Enter)",
-		CheckedAtUTC:     now.Format(time.RFC3339),
+		HardwareMode:      "local-direct",
+		Config:            m.cfg,
+		AvailablePrinters: listSystemPrinters(),
+		PrinterReady:      m.cfg.PrinterMode == PrinterModeBrowser || m.cfg.PrinterTarget != "",
+		PrinterLastError:  m.printerLastError,
+		LastPrintAtUTC:    m.lastPrintAt,
+		LastDrawerKickAt:  m.lastDrawerKickAt,
+		ScaleReady:        m.cfg.ScaleMode == ScaleModeWedge || m.cfg.ScaleMode == ScaleModeSimulator || m.cfg.ScaleTarget != "",
+		ScaleLastError:    m.scaleLastError,
+		LastScaleReading:  lastCopy,
+		BarcodeMode:       "keyboard-wedge (SKU or SKU*WEIGHT + Enter)",
+		CheckedAtUTC:      now.Format(time.RFC3339),
 	}
 }

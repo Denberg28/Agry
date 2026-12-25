@@ -1,36 +1,36 @@
 /* ==========================================================================
-   Agri Drive Thru — Commercial Design Tokens (Botanical Slate & Deep Forest)
-   Neutral alabaster canvas, crisp slate typography, and deep pine/emerald accents
-   engineered for commercial readability across daylight & night drive-thru shifts.
+   Agri Drive Thru — Pastel Relaxing Green Design Tokens (Soft Sage & Eucalyptus)
+   Calming pastel sage canvas, crisp white cards, muted forest-sage chrome,
+   and high-contrast charcoal-sage ink for effortless all-day readability.
    ========================================================================== */
 
-/* UI — Theme colors (Daylight Commercial Default)
-   Edit --green-* or --ui-* tokens here to retune the full application palette.
-   Preserve >= 4.5:1 WCAG AA contrast for body text and primary CTAs. */
+/* UI — Theme colors (Daylight Pastel Relaxing Green default)
+   Edit --green-* or --ui-* tokens here to retune the entire palette in one place.
+   Preserves >= 4.5:1 WCAG AA contrast for body text, badges, and primary buttons. */
 :root {
-  --green-950: #0b2219;
-  --green-900: #113225;
-  --green-800: #194836;
-  --green-700: #186243;
-  --green-600: #1f7a54;
-  --green-400: #34a372;
-  --green-300: #7cd4aa;
-  --green-200: #cbead9;
-  --green-100: #eaf6f0;
-  --green-50: #f4faf7;
+  --green-950: #264638;
+  --green-900: #2f5544;
+  --green-800: #3b6854;
+  --green-700: #3d755c;
+  --green-600: #4a8b6e;
+  --green-400: #7bb599;
+  --green-300: #b5dfc9;
+  --green-200: #d4ece0;
+  --green-100: #eaf5ef;
+  --green-50: #f5faf7;
 
   --white: #ffffff;
-  --ui-bg: #f4f6f5;
+  --ui-bg: #f2f7f4;
   --ui-surface: #ffffff;
-  --ui-surface-subtle: #f8faf9;
-  --ui-surface-hover: #eef3f0;
-  --ui-surface-muted: #f1f5f3;
-  --ui-border: #dce3df;
-  --ui-border-strong: #c3cec8;
+  --ui-surface-subtle: #eaf3ee;
+  --ui-surface-hover: #dfede5;
+  --ui-surface-muted: #edf5f0;
+  --ui-border: #d1e3d8;
+  --ui-border-strong: #b3cebe;
 
-  --ui-ink: #111c17;
-  --ui-ink-secondary: #3d4f47;
-  --ui-ink-muted: #63756d;
+  --ui-ink: #1e332a;
+  --ui-ink-secondary: #476356;
+  --ui-ink-muted: #668174;
   --ui-ink-inverse: #ffffff;
 
   --ui-primary: var(--green-600);
@@ -42,53 +42,53 @@
   --ui-accent-hover: var(--green-700);
   --ui-accent-soft: var(--green-100);
 
-  --ui-warn: #b45309;
-  --ui-warn-soft: #fef3c7;
+  --ui-warn: #a16207;
+  --ui-warn-soft: #fef7e6;
 
-  --ui-danger: #b91c1c;
-  --ui-danger-hover: #991b1b;
-  --ui-danger-soft: #fee2e2;
+  --ui-danger: #b44343;
+  --ui-danger-hover: #963535;
+  --ui-danger-soft: #fceeee;
 
-  --ui-shadow-xs: 0 1px 2px rgba(17, 28, 23, 0.05);
-  --ui-shadow-sm: 0 2px 8px rgba(17, 28, 23, 0.07);
-  --ui-shadow-md: 0 12px 28px rgba(17, 28, 23, 0.14);
+  --ui-shadow-xs: 0 1px 2px rgba(38, 70, 56, 0.05);
+  --ui-shadow-sm: 0 2px 8px rgba(38, 70, 56, 0.07);
+  --ui-shadow-md: 0 12px 26px rgba(38, 70, 56, 0.12);
 }
 
-/* UI — Theme colors (Night Booth Commercial Dark Mode)
+/* UI — Theme colors (Night Booth Soft Sage Dark Mode)
    Toggled via [data-theme="dark"] on <html> for low-glare evening drive-thru shifts. */
 :root[data-theme="dark"] {
-  --ui-bg: #0a120f;
-  --ui-surface: #121d18;
-  --ui-surface-subtle: #182720;
-  --ui-surface-hover: #1f332a;
-  --ui-surface-muted: #16241d;
-  --ui-border: #253a30;
-  --ui-border-strong: #345244;
+  --ui-bg: #131f1a;
+  --ui-surface: #1a2a23;
+  --ui-surface-subtle: #22362d;
+  --ui-surface-hover: #2a4238;
+  --ui-surface-muted: #1e3028;
+  --ui-border: #2f493e;
+  --ui-border-strong: #416254;
 
-  --ui-ink: #f1f5f3;
-  --ui-ink-secondary: #c1d1c9;
-  --ui-ink-muted: #8aa095;
-  --ui-ink-inverse: #062016;
+  --ui-ink: #ebf4ef;
+  --ui-ink-secondary: #c1d8cc;
+  --ui-ink-muted: #8fae9f;
+  --ui-ink-inverse: #13241c;
 
-  --ui-primary: #34d399;
-  --ui-primary-hover: #5eead4;
-  --ui-primary-soft: rgba(52, 211, 153, 0.14);
+  --ui-primary: #86c7a8;
+  --ui-primary-hover: #a2d8be;
+  --ui-primary-soft: rgba(134, 199, 168, 0.16);
 
-  --ui-accent: #34d399;
-  --ui-accent-primary: #34d399;
-  --ui-accent-hover: #6ee7b7;
-  --ui-accent-soft: rgba(52, 211, 153, 0.14);
+  --ui-accent: #86c7a8;
+  --ui-accent-primary: #86c7a8;
+  --ui-accent-hover: #a2d8be;
+  --ui-accent-soft: rgba(134, 199, 168, 0.16);
 
-  --ui-warn: #fbbf24;
-  --ui-warn-soft: rgba(251, 191, 36, 0.15);
+  --ui-warn: #f0be67;
+  --ui-warn-soft: rgba(240, 190, 103, 0.15);
 
-  --ui-danger: #f87171;
-  --ui-danger-hover: #fca5a5;
-  --ui-danger-soft: rgba(248, 113, 113, 0.15);
+  --ui-danger: #eb8686;
+  --ui-danger-hover: #f3a4a4;
+  --ui-danger-soft: rgba(235, 134, 134, 0.15);
 
-  --ui-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --ui-shadow-sm: 0 3px 10px rgba(0, 0, 0, 0.48);
-  --ui-shadow-md: 0 14px 32px rgba(0, 0, 0, 0.6);
+  --ui-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --ui-shadow-sm: 0 3px 10px rgba(0, 0, 0, 0.4);
+  --ui-shadow-md: 0 14px 30px rgba(0, 0, 0, 0.5);
 }
 
 /* UI — Typography (size, weight, offline Windows font stack)
@@ -119,14 +119,14 @@
   --space-5: 20px;
   --space-6: 24px;
 
-  --radius-sm: 6px;
-  --radius-md: 9px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
   --radius-lg: 12px;
   --radius-pill: 999px;
 }
 
 /* UI — Layout dimensions
-   Slim 42px obsidian-forest titlebar and 204px navigation rail for crisp operational focus. */
+   Slim 42px calm eucalyptus-pine titlebar and 204px navigation rail. */
 :root {
   --titlebar-height: 42px;
   --sidebar-width: 204px;

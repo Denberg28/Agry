@@ -244,7 +244,7 @@ func TestPhase6HardwarePeripheralsAPIAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read spool file: %v", err)
 	}
-	if !bytes.Contains(spoolBytes, []byte("AGRY POS TEST")) || !bytes.Contains(spoolBytes, []byte(ord.QueueNumber)) {
+	if !bytes.Contains(spoolBytes, []byte("AGRI DRIVE THRU")) || !bytes.Contains(spoolBytes, []byte(ord.QueueNumber)) {
 		t.Fatalf("spool file missing expected test ticket and order receipt bytes")
 	}
 

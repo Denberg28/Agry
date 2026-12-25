@@ -2530,58 +2530,103 @@ function openRefundPaymentModal(tx, reconDate) {
   reasonInput.focus();
 }
 
-async function openReceiptModal(orderId) {
+async function openReceiptModal(orderId, requestedWidth) {
   try {
-    const data = await api.getReceipt(orderId, 42);
-    const pre = el("pre", { id: "receipt-print-area", class: "receipt-pre", text: data.text });
+    let hwCfg = state.hardwareConfig;
+    if (!hwCfg) {
+      try {
+        const hw = await api.hardwareStatus();
+        if (hw && hw.config) {
+          hwCfg = hw.config;
+          state.hardwareConfig = hwCfg;
+        }
+      } catch (_) {}
+    }
+    const width = requestedWidth || (hwCfg && hwCfg.printer_width === 32 ? 32 : 42);
+    const is58 = width <= 34;
+    const hasDirectPrinter = Boolean(hwCfg && hwCfg.printer_mode && hwCfg.printer_mode !== "browser");
+
+    const data = await api.getReceipt(orderId, width);
+    const pre = el("pre", {
+      id: "receipt-print-area",
+      class: `receipt-pre${is58 ? " receipt-58mm" : ""}`,
+      text: data.text,
+    });
+
+    const widthSwitch = el("div", { style: "display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;" }, [
+      el("span", { style: "font-size: 12px; color: var(--ui-ink-muted);", text: is58 ? "58mm Roll (32 cols)" : "80mm Roll (42 cols)" }),
+      el("div", { class: "pill-row" }, [
+        el("button", {
+          class: `btn btn-sm${is58 ? " btn-primary" : ""}`,
+          type: "button",
+          text: "58mm",
+          onClick: () => openReceiptModal(orderId, 32),
+        }),
+        el("button", {
+          class: `btn btn-sm${!is58 ? " btn-primary" : ""}`,
+          type: "button",
+          text: "80mm",
+          onClick: () => openReceiptModal(orderId, 42),
+        }),
+      ]),
+    ]);
+
     const actions = [
       el("a", {
-        class: "btn",
-        href: `/api/v1/orders/${orderId}/receipt?format=text&width=42`,
+        class: "btn btn-sm",
+        href: `/api/v1/orders/${orderId}/receipt?format=text&width=${width}`,
         download: `receipt-${data.order.queue_number}.txt`,
-        text: "Download .TXT",
+        text: ".TXT",
       }),
       el("a", {
-        class: "btn",
-        href: `/api/v1/orders/${orderId}/receipt?format=escpos&width=42`,
+        class: "btn btn-sm",
+        href: `/api/v1/orders/${orderId}/receipt?format=escpos&width=${width}`,
         download: `receipt-${data.order.queue_number}.escpos`,
-        text: "Raw .ESCPOS",
+        text: ".ESCPOS",
       }),
       el("button", {
-        class: "btn btn-info",
+        class: hasDirectPrinter ? "btn btn-primary" : "btn btn-info",
         type: "button",
-        text: "Direct Thermal Print",
+        text: "Thermal Print",
         onClick: async () => {
           try {
             const res = await api.printOrderDirect(orderId, { kick_drawer: false });
-            toast(`Printed ${res.queue_number} to ${res.printer_mode} (${res.bytes_sent} bytes)`);
+            toast(`Printed ${res.queue_number} (${res.bytes_sent} bytes)`);
           } catch (err) {
-            toast(`Direct print unavailable: ${err.message}`, true);
+            toast(err.message, true);
           }
         },
       }),
-      el("button", { class: "btn btn-primary", type: "button", text: "Browser Print", onClick: () => window.print() }),
+      el("button", {
+        class: hasDirectPrinter ? "btn" : "btn btn-primary",
+        type: "button",
+        text: "Browser Print",
+        onClick: () => window.print(),
+      }),
     ];
-    openModal(`Receipt — ${data.order.queue_number}`, [pre], actions);
+    openModal(`Receipt — ${data.order.queue_number}`, [widthSwitch, pre], actions);
   } catch (err) {
     toast(`Receipt failed: ${err.message}`, true);
   }
 }
 
 // ==========================================================================
-// Hardware & Peripherals Setup Modal (ESC/POS Printer, RJ11 Drawer, Scale)
+// Hardware Setup Modal (58mm/80mm Thermal Printer, Drawer, Weighing Scale)
 // ==========================================================================
 async function openHardwareModal() {
   try {
     const status = await api.hardwareStatus();
     const cfg = status.config || {};
+    state.hardwareConfig = cfg;
     const isLocal = status.hardware_mode === "local-direct";
+    const detected = Array.isArray(status.available_printers) ? status.available_printers : [];
 
     const printerModeSel = el("select", { class: "input" }, [
-      el("option", { value: "browser", text: "Browser Print Dialog (Default)" }),
-      el("option", { value: "winspool", text: "Windows Raw Spooler (winspool.drv)" }),
-      el("option", { value: "tcp", text: "LAN Thermal Printer (TCP :9100)" }),
-      el("option", { value: "file", text: "Spool File / Diagnostics (file)" }),
+      el("option", { value: "browser", text: "Browser Print" }),
+      el("option", { value: "winspool", text: "Windows USB / Installed Printer" }),
+      el("option", { value: "serial", text: "Bluetooth / COM Serial (COMx)" }),
+      el("option", { value: "tcp", text: "LAN Printer (TCP :9100)" }),
+      el("option", { value: "file", text: "Spool File (Test)" }),
     ]);
     printerModeSel.value = cfg.printer_mode || "browser";
 
@@ -2589,12 +2634,12 @@ async function openHardwareModal() {
       class: "input",
       type: "text",
       value: cfg.printer_target || "",
-      placeholder: "e.g. POS-80, 192.168.1.50:9100, or C:\\Agry\\receipt.bin",
+      placeholder: "POS-58, RP21, COM5, or 192.168.1.50:9100",
     });
 
     const printerWidthSel = el("select", { class: "input" }, [
-      el("option", { value: "42", text: "80mm Thermal Roll (42 cols)" }),
-      el("option", { value: "32", text: "58mm Thermal Roll (32 cols)" }),
+      el("option", { value: "32", text: "58mm Roll (32 cols — RP21 / POS-58)" }),
+      el("option", { value: "42", text: "80mm Roll (42 cols)" }),
     ]);
     printerWidthSel.value = String(cfg.printer_width === 32 ? 32 : 42);
 
@@ -2602,11 +2647,11 @@ async function openHardwareModal() {
     drawerChk.checked = Boolean(cfg.drawer_enabled);
 
     const scaleModeSel = el("select", { class: "input" }, [
-      el("option", { value: "wedge", text: "USB Keyboard Wedge (SKU*WEIGHT + Enter)" }),
-      el("option", { value: "serial", text: "RS-232 / USB-Serial Scale (COM3 / ttyUSB0)" }),
-      el("option", { value: "tcp", text: "Ethernet / LAN Scale (TCP IP:Port)" }),
-      el("option", { value: "file", text: "Scale Frame File (Diagnostics)" }),
-      el("option", { value: "simulator", text: "Built-in Scale Simulator (QA / Training)" }),
+      el("option", { value: "wedge", text: "USB Keyboard Wedge" }),
+      el("option", { value: "serial", text: "Serial Scale (COMx)" }),
+      el("option", { value: "tcp", text: "LAN Scale (TCP)" }),
+      el("option", { value: "file", text: "Scale File (Test)" }),
+      el("option", { value: "simulator", text: "Simulator" }),
     ]);
     scaleModeSel.value = cfg.scale_mode || "wedge";
 
@@ -2614,14 +2659,14 @@ async function openHardwareModal() {
       class: "input",
       type: "text",
       value: cfg.scale_target || "",
-      placeholder: "e.g. COM3 or 192.168.1.55:4001",
+      placeholder: "COM3 or 192.168.1.55:4001",
     });
 
     const scaleBaudSel = el("select", { class: "input" }, [
-      el("option", { value: "9600", text: "9600 baud (Standard)" }),
-      el("option", { value: "19200", text: "19200 baud" }),
-      el("option", { value: "38400", text: "38400 baud" }),
-      el("option", { value: "115200", text: "115200 baud" }),
+      el("option", { value: "9600", text: "9600" }),
+      el("option", { value: "19200", text: "19200" }),
+      el("option", { value: "38400", text: "38400" }),
+      el("option", { value: "115200", text: "115200" }),
     ]);
     scaleBaudSel.value = String(cfg.scale_baud || 9600);
 
@@ -2638,22 +2683,20 @@ async function openHardwareModal() {
       class: "input",
       type: "text",
       value: "ST,GS,+  2.350kg",
-      placeholder: "ST,GS,+  2.350kg or US,NT,+  1.200kg",
+      placeholder: "ST,GS,+  2.350kg",
     });
 
     const diagOut = el("pre", {
       style: "margin: 0; padding: 8px 10px; background: var(--ui-surface-muted); border-radius: 6px; font-size: 11.5px; white-space: pre-wrap;",
       text: [
         `Mode: ${status.hardware_mode}`,
-        `Barcode Scanner: ${status.barcode_mode || "keyboard-wedge"}`,
-        status.last_print_at_utc ? `Last ESC/POS Print: ${status.last_print_at_utc}` : "Last ESC/POS Print: none",
-        status.last_drawer_kick_at_utc ? `Last Drawer Kick: ${status.last_drawer_kick_at_utc}` : "Last Drawer Kick: none",
+        status.last_print_at_utc ? `Last Print: ${status.last_print_at_utc}` : "Last Print: none",
         status.last_scale_reading
-          ? `Last Scale Reading: ${formatMilli(status.last_scale_reading.weight_milli)} ${status.last_scale_reading.unit} (${status.last_scale_reading.stable ? "STABLE" : "UNSTABLE"}, ${status.last_scale_reading.fresh ? "FRESH" : "STALE"} ${status.last_scale_reading.age_ms}ms)`
-          : "Last Scale Reading: none",
+          ? `Scale: ${formatMilli(status.last_scale_reading.weight_milli)} ${status.last_scale_reading.unit} (${status.last_scale_reading.stable ? "STABLE" : "UNSTABLE"}, ${status.last_scale_reading.fresh ? "FRESH" : "STALE"})`
+          : "Scale: none",
         status.printer_last_error ? `Printer Error: ${status.printer_last_error}` : "",
         status.scale_last_error ? `Scale Error: ${status.scale_last_error}` : "",
-        status.notice ? `Note: ${status.notice}` : "",
+        status.notice ? status.notice : "",
       ]
         .filter(Boolean)
         .join("\n"),
@@ -2665,24 +2708,50 @@ async function openHardwareModal() {
       );
     }
 
-    const body = [
-      diagOut,
+    const body = [diagOut];
+
+    if (isLocal && detected.length) {
+      body.push(
+        el("div", { style: "margin-top: 8px;" }, [
+          el("div", { class: "label", text: "Detected Windows Printers (click to select)" }),
+          el(
+            "div",
+            { class: "pill-row", style: "flex-wrap: wrap; gap: 6px;" },
+            detected.map((pName) =>
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: pName,
+                onClick: () => {
+                  printerModeSel.value = "winspool";
+                  printerTargetInput.value = pName;
+                  if (/58|rp21/i.test(pName)) printerWidthSel.value = "32";
+                  toast(`Selected printer: ${pName}`);
+                },
+              })
+            )
+          ),
+        ])
+      );
+    }
+
+    body.push(
       el("div", { class: "form-grid", style: "margin-top: 10px;" }, [
-        el("div", {}, [el("label", { class: "label", text: "Thermal Printer Mode" }), printerModeSel]),
-        el("div", {}, [el("label", { class: "label", text: "Printer Name / IP:Port / Path" }), printerTargetInput]),
-        el("div", {}, [el("label", { class: "label", text: "Paper Width" }), printerWidthSel]),
+        el("div", {}, [el("label", { class: "label", text: "Printer Mode" }), printerModeSel]),
+        el("div", {}, [el("label", { class: "label", text: "Printer Name / COM / IP" }), printerTargetInput]),
+        el("div", {}, [el("label", { class: "label", text: "Paper Size" }), printerWidthSel]),
         el("div", { style: "display: flex; align-items: flex-end; padding-bottom: 6px;" }, [
           el("label", { style: "display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;" }, [
             drawerChk,
-            document.createTextNode("Enable RJ11 Cash Drawer Kick"),
+            document.createTextNode("Cash Drawer Kick (RJ11)"),
           ]),
         ]),
-        el("div", {}, [el("label", { class: "label", text: "Weighing Scale Mode" }), scaleModeSel]),
-        el("div", {}, [el("label", { class: "label", text: "Scale COM Port / IP:Port / File" }), scaleTargetInput]),
-        el("div", {}, [el("label", { class: "label", text: "Serial Baud Rate" }), scaleBaudSel]),
-        el("div", {}, [el("label", { class: "label", text: "Scale Freshness Watchdog (ms)" }), maxAgeInput]),
-      ]),
-    ];
+        el("div", {}, [el("label", { class: "label", text: "Scale Mode" }), scaleModeSel]),
+        el("div", {}, [el("label", { class: "label", text: "Scale Port / IP" }), scaleTargetInput]),
+        el("div", {}, [el("label", { class: "label", text: "Baud" }), scaleBaudSel]),
+        el("div", {}, [el("label", { class: "label", text: "Watchdog (ms)" }), maxAgeInput]),
+      ])
+    );
 
     if (isLocal) {
       body.push(
@@ -2690,7 +2759,7 @@ async function openHardwareModal() {
           el("button", {
             class: "btn btn-sm",
             type: "button",
-            text: "Test ESC/POS Print",
+            text: "Test Print",
             onClick: async () => {
               try {
                 const res = await api.testPrinter(false);
@@ -2704,11 +2773,11 @@ async function openHardwareModal() {
           el("button", {
             class: "btn btn-sm",
             type: "button",
-            text: "Kick Cash Drawer",
+            text: "Open Drawer",
             onClick: async () => {
               try {
-                await api.kickCashDrawer("manual hardware test");
-                toast("RJ11 cash drawer pulse sent (logged to audit)");
+                await api.kickCashDrawer("manual test");
+                toast("Drawer pulse sent");
                 openHardwareModal();
               } catch (err) {
                 toast(err.message, true);
@@ -2718,11 +2787,11 @@ async function openHardwareModal() {
           el("button", {
             class: "btn btn-sm btn-info",
             type: "button",
-            text: "Read Scale Now",
+            text: "Read Scale",
             onClick: async () => {
               try {
                 const r = await api.readScale();
-                toast(`Scale: ${formatMilli(r.weight_milli)} ${r.unit} (${r.stable ? "STABLE" : "UNSTABLE"}, ${r.fresh ? "FRESH" : "STALE"})`);
+                toast(`Scale: ${formatMilli(r.weight_milli)} ${r.unit} (${r.stable ? "STABLE" : "UNSTABLE"})`);
                 openHardwareModal();
               } catch (err) {
                 toast(err.message, true);
@@ -2735,11 +2804,11 @@ async function openHardwareModal() {
           el("button", {
             class: "btn btn-sm",
             type: "button",
-            text: "Inject Sim Frame",
+            text: "Simulate Scale",
             onClick: async () => {
               try {
                 const r = await api.simulateScale(simFrameInput.value);
-                toast(`Injected ${formatMilli(r.weight_milli)} ${r.unit} (${r.stable ? "STABLE" : "UNSTABLE"})`);
+                toast(`Simulated ${formatMilli(r.weight_milli)} ${r.unit}`);
                 openHardwareModal();
               } catch (err) {
                 toast(err.message, true);
@@ -2756,21 +2825,22 @@ async function openHardwareModal() {
         el("button", {
           class: "btn btn-primary",
           type: "button",
-          text: "Save Hardware Config",
+          text: "Save",
           onClick: () =>
             requireAdminAction(async () => {
               try {
-                await api.updateHardwareConfig({
+                const saved = await api.updateHardwareConfig({
                   printer_mode: printerModeSel.value,
                   printer_target: printerTargetInput.value.trim(),
-                  printer_width: parseInt(printerWidthSel.value, 10) || 42,
+                  printer_width: parseInt(printerWidthSel.value, 10) || 32,
                   drawer_enabled: drawerChk.checked,
                   scale_mode: scaleModeSel.value,
                   scale_target: scaleTargetInput.value.trim(),
                   scale_baud: parseInt(scaleBaudSel.value, 10) || 9600,
                   scale_max_age_ms: parseInt(maxAgeInput.value, 10) || 5000,
                 });
-                toast("Hardware peripheral configuration saved");
+                if (saved && saved.config) state.hardwareConfig = saved.config;
+                toast("Hardware saved");
                 openHardwareModal();
               } catch (err) {
                 if (!handleAdminAuthError(err)) toast(err.message, true);
@@ -2780,9 +2850,9 @@ async function openHardwareModal() {
       );
     }
 
-    openModal("Hardware & Peripherals (Thermal Printer, Cash Drawer, Scale)", body, actions);
+    openModal("Hardware", body, actions);
   } catch (err) {
-    toast(`Hardware status failed: ${err.message}`, true);
+    toast(`Hardware error: ${err.message}`, true);
   }
 }
 

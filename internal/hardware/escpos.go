@@ -37,10 +37,15 @@ func EncodeOrderESCPOS(order domain.Order, cfg domain.Settings, width int, kickD
 	if width < 28 || width > 64 {
 		width = DefaultPrinterWidthCols
 	}
-	// Replace UTF-8 peso sign with ASCII "PHP " for universal ESC/POS thermal firmware compatibility.
+	// Replace UTF-8 peso sign with ASCII currency for universal ESC/POS thermal firmware safety.
+	// Use compact "P" on 58mm (32-col) rolls like RP21 so item lines never wrap; "PHP " on 80mm.
 	asciiCfg := cfg
 	if asciiCfg.CurrencySymbol == "₱" {
-		asciiCfg.CurrencySymbol = "PHP "
+		if width <= 34 {
+			asciiCfg.CurrencySymbol = "P"
+		} else {
+			asciiCfg.CurrencySymbol = "PHP "
+		}
 	}
 	body := interop.FormatReceiptText(order, asciiCfg, width)
 
@@ -54,7 +59,8 @@ func EncodeOrderESCPOS(order domain.Order, cfg domain.Settings, width int, kickD
 	buf.Write(escBoldOff)
 	buf.Write(escAlignLeft)
 	buf.WriteString(sanitizeESCPOS(body))
-	buf.WriteString("\n\n\n")
+	// 4 trailing line feeds clear manual tear bars cleanly on 58mm printers (RP21 / POS-58).
+	buf.WriteString("\n\n\n\n")
 	buf.Write(escPartialCut)
 	if kickDrawer {
 		buf.Write(escDrawerKick)
@@ -62,7 +68,7 @@ func EncodeOrderESCPOS(order domain.Order, cfg domain.Settings, width int, kickD
 	return buf.Bytes()
 }
 
-// EncodeTestTicketESCPOS generates a deterministic printer alignment & cutter test ticket.
+// EncodeTestTicketESCPOS generates a deterministic printer alignment & tear/cutter test ticket.
 func EncodeTestTicketESCPOS(cfg domain.Settings, width int, kickDrawer bool) []byte {
 	if width < 28 || width > 64 {
 		width = DefaultPrinterWidthCols
@@ -75,18 +81,19 @@ func EncodeTestTicketESCPOS(cfg domain.Settings, width int, kickDrawer bool) []b
 	buf.Write(escAlignCenter)
 	buf.Write(escBoldOn)
 	buf.Write(escDoubleSizeOn)
-	buf.WriteString("AGRY POS TEST\n")
+	buf.WriteString("AGRI DRIVE THRU\n")
 	buf.Write(escNormalSize)
 	buf.Write(escBoldOff)
+	buf.WriteString("PRINTER TEST\n")
 	buf.WriteString(sanitizeESCPOS(cfg.StoreName) + "\n")
 	buf.Write(escAlignLeft)
 	buf.WriteString(sep + "\n")
-	buf.WriteString(fmt.Sprintf("Width: %d cols (%s)\n", width, paperLabel(width)))
-	buf.WriteString(fmt.Sprintf("Time:  %s\n", time.Now().UTC().Format(time.RFC3339)))
+	buf.WriteString(fmt.Sprintf("Paper: %s (%d cols)\n", paperLabel(width), width))
+	buf.WriteString(fmt.Sprintf("Time:  %s\n", time.Now().UTC().Format("2006-01-02 15:04Z")))
 	buf.WriteString("Ruler:\n")
 	buf.WriteString(ruler + "\n")
 	buf.WriteString(sep + "\n")
-	buf.WriteString("ESC/POS Alignment & Cutter OK\n\n\n")
+	buf.WriteString("ESC/POS Alignment OK\n\n\n\n")
 	buf.Write(escPartialCut)
 	if kickDrawer {
 		buf.Write(escDrawerKick)
@@ -108,7 +115,7 @@ func (m *Manager) PrintReceipt(ctx context.Context, order domain.Order, cfg doma
 		return 0, ErrBrowserPrintMode
 	}
 	raw := EncodeOrderESCPOS(order, cfg, hwCfg.PrinterWidth, kickDrawer && hwCfg.DrawerEnabled)
-	n, err := m.writeRawPrinter(ctx, hwCfg, "Agry Receipt "+order.QueueNumber, raw)
+	n, err := m.writeRawPrinter(ctx, hwCfg, "Agri Drive Thru "+order.QueueNumber, raw)
 	m.mu.Lock()
 	if err != nil {
 		m.printerLastError = err.Error()
@@ -130,7 +137,7 @@ func (m *Manager) PrintTestTicket(ctx context.Context, cfg domain.Settings, kick
 		return 0, ErrBrowserPrintMode
 	}
 	raw := EncodeTestTicketESCPOS(cfg, hwCfg.PrinterWidth, kickDrawer && hwCfg.DrawerEnabled)
-	n, err := m.writeRawPrinter(ctx, hwCfg, "Agry Printer Test", raw)
+	n, err := m.writeRawPrinter(ctx, hwCfg, "Agri Drive Thru Test", raw)
 	m.mu.Lock()
 	if err != nil {
 		m.printerLastError = err.Error()
@@ -151,7 +158,7 @@ func (m *Manager) KickDrawer(ctx context.Context) error {
 	if hwCfg.PrinterMode == PrinterModeBrowser {
 		return ErrBrowserPrintMode
 	}
-	_, err := m.writeRawPrinter(ctx, hwCfg, "Agry Drawer Kick", EncodeDrawerKickESCPOS())
+	_, err := m.writeRawPrinter(ctx, hwCfg, "Agri Drive Thru Drawer", EncodeDrawerKickESCPOS())
 	m.mu.Lock()
 	if err != nil {
 		m.printerLastError = err.Error()
@@ -195,6 +202,9 @@ func (m *Manager) writeRawPrinter(ctx context.Context, hwCfg Config, docName str
 			return n, fmt.Errorf("write printer spool file %q: %w", path, err)
 		}
 		return n, f.Sync()
+
+	case PrinterModeSerial:
+		return writeSerialRawPrinter(hwCfg.PrinterTarget, data)
 
 	case PrinterModeWinSpool:
 		return writeWindowsRawPrinter(hwCfg.PrinterTarget, docName, data)

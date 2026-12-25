@@ -27,6 +27,12 @@ func TestConfigValidation(t *testing.T) {
 	if _, err := (Config{PrinterMode: PrinterModeTCP}).Validate(); err == nil {
 		t.Fatalf("expected error when tcp printer_target is empty")
 	}
+	if _, err := (Config{PrinterMode: PrinterModeSerial}).Validate(); err == nil {
+		t.Fatalf("expected error when serial printer_target is empty")
+	}
+	if vSer, err := (Config{PrinterMode: PrinterModeSerial, PrinterTarget: "COM5", PrinterWidth: 32}).Validate(); err != nil || vSer.PrinterMode != PrinterModeSerial || vSer.PrinterWidth != 32 {
+		t.Fatalf("expected valid 58mm serial printer config, got %+v err=%v", vSer, err)
+	}
 	if _, err := (Config{ScaleMode: ScaleModeSerial}).Validate(); err == nil {
 		t.Fatalf("expected error when serial scale_target is empty")
 	}
@@ -71,10 +77,10 @@ func TestESCPOSReceiptAndTestTicketEncoding(t *testing.T) {
 		t.Fatalf("expected queue number in ESC/POS payload")
 	}
 	if bytes.Contains(rawNoKick, []byte("₱")) {
-		t.Fatalf("raw UTF-8 peso glyph must be sanitized to ASCII PHP for thermal firmware safety")
+		t.Fatalf("raw UTF-8 peso glyph must be sanitized to ASCII for thermal firmware safety")
 	}
 	if !bytes.Contains(rawNoKick, []byte("PHP ")) {
-		t.Fatalf("expected ASCII PHP currency in ESC/POS payload")
+		t.Fatalf("expected ASCII PHP currency in 80mm ESC/POS payload")
 	}
 	if !bytes.Contains(rawNoKick, escPartialCut) {
 		t.Fatalf("expected partial cut sequence")
@@ -83,14 +89,17 @@ func TestESCPOSReceiptAndTestTicketEncoding(t *testing.T) {
 		t.Fatalf("did not expect drawer kick when kickDrawer=false")
 	}
 
-	rawKick := EncodeOrderESCPOS(ord, cfg, 32, true)
-	if !bytes.Contains(rawKick, escDrawerKick) {
+	raw58 := EncodeOrderESCPOS(ord, cfg, 32, true)
+	if !bytes.Contains(raw58, []byte("P235.00")) {
+		t.Fatalf("expected compact P currency for 58mm thermal rolls (RP21)")
+	}
+	if !bytes.Contains(raw58, escDrawerKick) {
 		t.Fatalf("expected RJ11 drawer kick sequence when kickDrawer=true")
 	}
 
-	testTicket := EncodeTestTicketESCPOS(cfg, 42, false)
-	if !bytes.Contains(testTicket, []byte("AGRY POS TEST")) || !bytes.Contains(testTicket, []byte("80mm")) {
-		t.Fatalf("unexpected test ticket content")
+	testTicket := EncodeTestTicketESCPOS(cfg, 32, false)
+	if !bytes.Contains(testTicket, []byte("AGRI DRIVE THRU")) || !bytes.Contains(testTicket, []byte("58mm")) {
+		t.Fatalf("unexpected 58mm test ticket content")
 	}
 }
 
@@ -144,7 +153,7 @@ func TestTCPAndFileThermalPrintingAndDrawerKick(t *testing.T) {
 		t.Fatalf("PrintTestTicket tcp failed: n=%d err=%v", n, err)
 	}
 	gotTicket := <-received
-	if !bytes.Contains(gotTicket, []byte("AGRY POS TEST")) {
+	if !bytes.Contains(gotTicket, []byte("AGRI DRIVE THRU")) {
 		t.Fatalf("mock TCP printer missing test ticket bytes")
 	}
 

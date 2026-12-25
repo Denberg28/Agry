@@ -76,18 +76,46 @@ func FormatReceiptText(order domain.Order, cfg domain.Settings, width int) strin
 	}
 	b.WriteString(sep + "\n")
 	if cfg.ReceiptFooter != "" {
-		writeCenter(&b, cfg.ReceiptFooter, width)
+		for _, line := range wrapWords(cfg.ReceiptFooter, width) {
+			writeCenter(&b, line, width)
+		}
 	}
 	return b.String()
 }
 
+func wrapWords(s string, width int) []string {
+	words := strings.Fields(s)
+	if len(words) == 0 {
+		return nil
+	}
+	var lines []string
+	cur := ""
+	for _, w := range words {
+		if cur == "" {
+			cur = w
+			continue
+		}
+		if len([]rune(cur))+1+len([]rune(w)) <= width {
+			cur += " " + w
+		} else {
+			lines = append(lines, cur)
+			cur = w
+		}
+	}
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	return lines
+}
+
 func writeCenter(b *strings.Builder, s string, width int) {
 	s = strings.TrimSpace(s)
-	if len(s) >= width {
+	n := len([]rune(s))
+	if n >= width {
 		b.WriteString(truncate(s, width) + "\n")
 		return
 	}
-	pad := (width - len(s)) / 2
+	pad := (width - n) / 2
 	b.WriteString(strings.Repeat(" ", pad) + s + "\n")
 }
 

@@ -2,6 +2,19 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.3] — 2026-12-25 (Commercial Release Candidate — RP21 58mm USB+Bluetooth Optimization & Pastel Relaxing Green Palette)
+
+### Added
+- **58mm Thermal Printer (RP21 / POS-58) USB + Bluetooth Optimization (`internal/hardware/`, `internal/interop/receipt.go`, `web/static/js/app.js`, `app.css`)**:
+  - Added pure-Go (`CGO_ENABLED=0`) Windows installed printer discovery (`EnumPrintersW` via `winspool.drv`) surfaced in `GET /api/v1/hardware/status` (`available_printers`) as one-click selection chips inside the **Hardware** modal.
+  - Added **Bluetooth / USB COM Serial (`serial`)** raw ESC/POS printer mode (`\\.\COMx` via `kernel32.dll` on Windows; `/dev/rfcomm0` or `/dev/usb/lp0` on POSIX) so USB+Bluetooth 58mm printers like the RP21 work via either Windows printer queue (`winspool`) or Bluetooth SPP COM port (`serial`).
+  - Optimized 58mm (`32`-col) receipts with compact ASCII `P` currency (matching Philippine 58mm POS rolls without wrapping), centered word-wrapped receipt footers, 4-line tear-bar feed clearance, a `58mm`/`80mm` live preview switcher in the Receipt modal, and `54mm` `@media print` formatting (`#receipt-print-area.receipt-58mm`).
+
+### Changed
+- **Pastel Relaxing Green Palette (`web/static/css/tokens.css`, `manifest.webmanifest`, `preorder.html`, `internal/api/server.go`)**:
+  - Updated daylight theme to **Soft Sage & Eucalyptus** (`#F2F7F4` canvas, `#FFFFFF` cards, `#264638`/`#2F5544` muted eucalyptus-pine chrome, `#4A8B6E` calm sage-emerald CTAs, `#1E332A` charcoal-sage ink) and Night mode to **Soft Sage Night** (`#131F1A` canvas, `#86C7A8` pastel mint CTAs).
+  - Further simplified Hardware and Receipt modal labels for fast booth setup.
+
 ## [1.0.0-rc.2] — 2026-12-22 (Commercial Release Candidate — Agri Drive Thru Rebrand, Commercial Palette & Simplified UI)
 
 ### Changed

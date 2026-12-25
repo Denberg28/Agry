@@ -1564,7 +1564,14 @@ table.data-table th {
     background: #ffffff !important;
     color: #000000 !important;
     border: 0 !important;
-    padding: 4mm;
+    padding: 3mm;
     font-size: 11px;
+    line-height: 1.3;
+  }
+  #receipt-print-area.receipt-58mm {
+    width: 54mm;
+    padding: 2mm;
+    font-size: 10px;
+    line-height: 1.25;
   }
 }
