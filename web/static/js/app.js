@@ -6754,8 +6754,437 @@ function bindEvents() {
       }
     });
   }
+  function parseSVGNode(svgText, sizePx = 156) {
+    try {
+      const doc = new DOMParser().parseFromString(String(svgText || ""), "image/svg+xml");
+      const svg = doc.documentElement;
+      if (!svg || svg.nodeName.toLowerCase() !== "svg") return null;
+      svg.setAttribute("width", String(sizePx));
+      svg.setAttribute("height", String(sizePx));
+      svg.style.display = "block";
+      svg.style.maxWidth = "100%";
+      svg.style.height = "auto";
+      svg.style.borderRadius = "6px";
+      svg.style.background = "#ffffff";
+      svg.style.padding = "4px";
+      return document.importNode(svg, true);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function openStationPairQRModal(st, hubUrl) {
+    const role = st.role === "pickup" ? "pickup" : "packing";
+    const qs = new URLSearchParams({ role, station: st.station_name });
+    if (role === "pickup" && st.lane && st.lane !== "All") qs.set("lane", st.lane);
+    const directUrl = `${hubUrl}/${role}?${new URLSearchParams(
+      role === "pickup" && st.lane && st.lane !== "All"
+        ? { station: st.station_name, lane: st.lane }
+        : { station: st.station_name }
+    ).toString()}`;
+
+    const qrBox = el("div", {
+      style: "display:flex; justify-content:center; align-items:center; min-height:200px; background:var(--ui-surface-2); border:1px solid var(--ui-border); border-radius:10px; padding:12px;",
+      text: "Generating Pair QR...",
+    });
+
+    openModal(
+      `Pair Tablet — ${st.station_name}`,
+      [
+        el("div", {
+          style: "font-size:12.5px; color:var(--ui-ink-secondary); margin-bottom:8px;",
+          text: "1) Connect this Android tablet to the Booth Wi-Fi first. 2) Scan this QR with the tablet camera (or enter the Hub URL in the Agri Packing / Pickup APK).",
+        }),
+        qrBox,
+        el("div", {
+          style: "margin-top:8px; padding:8px 10px; border-radius:8px; background:var(--ui-surface-2); border:1px solid var(--ui-border); font-family:var(--font-mono); font-size:12px; word-break:break-all;",
+          text: directUrl,
+        }),
+      ],
+      [
+        el("button", {
+          type: "button",
+          class: "btn btn-sm",
+          text: "Copy URL",
+          onClick: async () => {
+            try {
+              await navigator.clipboard.writeText(directUrl);
+              toast(`Copied URL for ${st.station_name}`);
+            } catch (_) {
+              toast(directUrl);
+            }
+          },
+        }),
+        el("button", {
+          type: "button",
+          class: "btn btn-sm btn-primary",
+          text: "Back to Wi-Fi Setup",
+          onClick: () => openBoothNetworkModal(false),
+        }),
+      ]
+    );
+
+    try {
+      const svgText = await api.fetchNetworkQRSVG(`/api/v1/network/station-qr.svg?${qs.toString()}`);
+      const node = parseSVGNode(svgText, 196);
+      if (node) qrBox.replaceChildren(node);
+      else qrBox.textContent = "Unable to render QR";
+    } catch (err) {
+      qrBox.textContent = err.message || "Failed to load QR";
+    }
+  }
+
+  async function openBoothNetworkModal(probe = true) {
+    let data = null;
+    try {
+      data = await api.networkStatus(probe);
+    } catch (err) {
+      toast(err.message || "Booth Wi-Fi status unavailable", true);
+      return;
+    }
+
+    const cfg = data.config || {};
+    const adapters = Array.isArray(data.adapters) ? data.adapters : [];
+    const stations = Array.isArray(data.stations) ? data.stations : [];
+    const internet = data.internet || null;
+
+    if (data.deployment_mode === "cloudflare") {
+      openModal("Booth Wi-Fi Modem LAN Setup", [
+        el("div", {
+          style: "padding:10px 12px; border-radius:8px; background:var(--ui-surface-2); border:1px solid var(--ui-border); font-size:13px;",
+          text: data.notice || "Booth Wi-Fi Modem LAN & 5-tablet local hub configuration runs on the Windows Cashier PC (agry.exe).",
+        }),
+      ]);
+      return;
+    }
+
+    const inetOnline = Boolean(internet && internet.online);
+    const inetBadgeText = !internet
+      ? "Not probed"
+      : inetOnline
+      ? `ONLINE (${internet.latency_ms}ms)`
+      : "OFFLINE — Local LAN Active";
+    const inetStyle = inetOnline
+      ? "border-color: var(--ui-accent); background: var(--ui-accent-soft);"
+      : "border-color: var(--ui-border); background: var(--ui-surface-2);";
+
+    const lanBadgeText = data.lan_exposed
+      ? `LAN Ready · ${data.hub_url}`
+      : "Local Only (127.0.0.1) — Enable LAN & Restart";
+    const lanStyle = data.lan_exposed
+      ? "border-color: var(--ui-accent); background: var(--ui-accent-soft);"
+      : "border-color: var(--ui-warn, #d97706); background: var(--ui-surface-2);";
+
+    const statusGrid = el(
+      "div",
+      { style: "display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; margin-bottom:10px;" },
+      [
+        el("div", { style: `padding:8px 10px; border-radius:8px; border:1px solid var(--ui-border); ${inetStyle}` }, [
+          el("div", { style: "font-size:11px; color:var(--ui-ink-muted); font-weight:700; text-transform:uppercase;", text: "Modem Internet" }),
+          el("div", { style: "font-size:13px; font-weight:700; margin-top:2px;", text: inetBadgeText }),
+        ]),
+        el("div", { style: `padding:8px 10px; border-radius:8px; border:1px solid var(--ui-border); ${lanStyle}` }, [
+          el("div", { style: "font-size:11px; color:var(--ui-ink-muted); font-weight:700; text-transform:uppercase;", text: "Cashier Hub LAN" }),
+          el("div", { style: "font-size:13px; font-weight:700; margin-top:2px; word-break:break-all;", text: lanBadgeText }),
+        ]),
+        el("div", { style: "padding:8px 10px; border-radius:8px; border:1px solid var(--ui-border); background:var(--ui-surface-2);" }, [
+          el("div", { style: "font-size:11px; color:var(--ui-ink-muted); font-weight:700; text-transform:uppercase;", text: "Booth Tablets" }),
+          el("div", {
+            style: "font-size:13px; font-weight:700; margin-top:2px;",
+            text: `${data.online_stations || 0} / ${data.total_stations || stations.length} Online`,
+          }),
+        ]),
+      ]
+    );
+
+    const lanEnabledCb = el("input", { type: "checkbox" });
+    lanEnabledCb.checked = Boolean(cfg.lan_enabled);
+    const ssidIn = el("input", {
+      class: "input",
+      type: "text",
+      placeholder: "e.g. AgriDriveThru_5G",
+      value: cfg.wifi_ssid || "",
+    });
+    const passIn = el("input", {
+      class: "input",
+      type: "password",
+      placeholder: cfg.wifi_password_set ? "Password saved (leave blank to keep)" : "Wi-Fi password",
+      value: "",
+    });
+    const secSel = el("select", { class: "input" }, [
+      el("option", { value: "WPA", text: "WPA / WPA2 / WPA3" }),
+      el("option", { value: "nopass", text: "Open (No Password)" }),
+    ]);
+    secSel.value = cfg.wifi_security === "nopass" ? "nopass" : "WPA";
+    const gwIn = el("input", {
+      class: "input",
+      type: "text",
+      placeholder: "192.168.1.1",
+      value: cfg.modem_gateway_ip || "",
+    });
+    const hubIpIn = el("input", {
+      class: "input",
+      type: "text",
+      placeholder: `Auto (${data.hub_ip || "192.168.1.10"})`,
+      value: cfg.preferred_hub_ip || "",
+    });
+    const portIn = el("input", {
+      class: "input",
+      type: "number",
+      min: "1024",
+      max: "65535",
+      value: String(cfg.lan_port || data.hub_port || 8787),
+    });
+
+    const adapterRows = adapters.length
+      ? adapters.map((ad) =>
+          el(
+            "div",
+            {
+              style:
+                "display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-radius:6px; border:1px solid var(--ui-border); background:var(--ui-surface); font-size:12px;",
+            },
+            [
+              el("div", {}, [
+                el("strong", { text: `${ad.name} (${ad.kind === "ethernet" ? "Ethernet LAN" : ad.kind === "wifi" ? "Wi-Fi" : "LAN"})` }),
+                ad.primary ? el("span", { style: "margin-left:6px; color:var(--ui-accent); font-weight:700;", text: "★ Primary" }) : null,
+                el("div", {
+                  style: "font-family:var(--font-mono); color:var(--ui-ink-secondary); margin-top:2px;",
+                  text: `IP: ${ad.ipv4}  ·  MAC: ${ad.mac || "n/a"}`,
+                }),
+              ]),
+              el("div", { style: "display:flex; gap:6px;" }, [
+                ad.mac
+                  ? el("button", {
+                      type: "button",
+                      class: "btn btn-sm",
+                      text: "Copy MAC",
+                      onClick: async () => {
+                        try {
+                          await navigator.clipboard.writeText(ad.mac);
+                          toast(`Copied MAC ${ad.mac} (for Modem Static DHCP)`);
+                        } catch (_) {
+                          toast(ad.mac);
+                        }
+                      },
+                    })
+                  : null,
+                el("button", {
+                  type: "button",
+                  class: "btn btn-sm",
+                  text: "Use IP",
+                  onClick: () => {
+                    hubIpIn.value = ad.ipv4;
+                    toast(`Preferred Hub IP set to ${ad.ipv4} — click Save Wi-Fi & LAN`);
+                  },
+                }),
+              ]),
+            ]
+          )
+        )
+      : [
+          el("div", {
+            style: "font-size:12px; color:var(--ui-ink-muted);",
+            text: "No active LAN/Wi-Fi IPv4 adapter detected. Plug Cashier PC into the Wi-Fi Modem LAN port or connect to Wi-Fi.",
+          }),
+        ];
+
+    const wifiQRBox = el("div", {
+      style:
+        "display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; padding:10px; border-radius:8px; border:1px solid var(--ui-border); background:var(--ui-surface-2); min-height:190px; text-align:center;",
+    });
+    if (cfg.wifi_ssid) {
+      wifiQRBox.appendChild(el("div", { style: "font-size:12px; font-weight:700;", text: `Wi-Fi Join QR: ${cfg.wifi_ssid}` }));
+      const qrHolder = el("div", { style: "font-size:12px; color:var(--ui-ink-muted);", text: "Loading QR..." });
+      wifiQRBox.appendChild(qrHolder);
+      wifiQRBox.appendChild(el("div", { style: "font-size:11px; color:var(--ui-ink-secondary);", text: "Scan on Android tablets to join Modem Wi-Fi" }));
+      api
+        .fetchNetworkQRSVG("/api/v1/network/wifi-qr.svg")
+        .then((svgText) => {
+          const node = parseSVGNode(svgText, 148);
+          if (node) qrHolder.replaceChildren(node);
+          else qrHolder.textContent = "QR unavailable";
+        })
+        .catch((err) => {
+          qrHolder.textContent = err.message || "QR unavailable";
+        });
+    } else {
+      wifiQRBox.appendChild(el("div", { style: "font-size:12.5px; font-weight:700;", text: "Wi-Fi Join QR" }));
+      wifiQRBox.appendChild(
+        el("div", {
+          style: "font-size:12px; color:var(--ui-ink-muted); max-width:210px;",
+          text: "Enter your Modem Wi-Fi SSID & password and click Save to generate a 1-scan Android Wi-Fi QR code.",
+        })
+      );
+    }
+
+    const stationList = el(
+      "div",
+      { style: "display:grid; gap:6px;" },
+      stations.map((st) => {
+        const badgeStyle = st.online
+          ? "background:var(--ui-accent-soft); color:var(--ui-accent-strong, #1b5e3a); border:1px solid var(--ui-accent);"
+          : "background:var(--ui-surface-2); color:var(--ui-ink-muted); border:1px solid var(--ui-border);";
+        const statusText = st.online
+          ? `ONLINE · ${st.ip_addr || "LAN"} (${st.seconds_ago || 0}s)`
+          : "WAITING";
+        return el(
+          "div",
+          {
+            style:
+              "display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; padding:6px 8px; border-radius:6px; border:1px solid var(--ui-border); background:var(--ui-surface); font-size:12px;",
+          },
+          [
+            el("div", {}, [
+              el("strong", { text: st.station_name }),
+              el("span", {
+                style: "margin-left:6px; font-size:11px; color:var(--ui-ink-muted);",
+                text: st.role === "pickup" ? `Pickup · ${st.lane || "All"}` : "Packing Bay",
+              }),
+            ]),
+            el("div", { style: "display:flex; align-items:center; gap:6px;" }, [
+              el("span", {
+                style: `padding:2px 7px; border-radius:999px; font-size:11px; font-weight:700; ${badgeStyle}`,
+                text: statusText,
+              }),
+              el("button", {
+                type: "button",
+                class: "btn btn-sm",
+                text: "Pair QR",
+                onClick: () => openStationPairQRModal(st, data.hub_url),
+              }),
+            ]),
+          ]
+        );
+      })
+    );
+
+    const fwResultNote = el("div", {
+      style: "font-size:12px; color:var(--ui-ink-secondary); margin-top:6px; display:none;",
+    });
+
+    openModal(
+      "Booth Wi-Fi Modem LAN & 5-Tablet Setup",
+      [
+        statusGrid,
+        el("div", { style: "display:grid; gap:6px; margin-bottom:10px;" }, [
+          el("div", { style: "display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;" }, [
+            el("strong", { style: "font-size:12.5px;", text: "1. Cashier PC ↔ Wi-Fi Modem LAN (Internet + Local Hub)" }),
+            el("div", { style: "display:flex; gap:6px;" }, [
+              el("button", {
+                type: "button",
+                class: "btn btn-sm",
+                text: "Copy Hub URL",
+                onClick: async () => {
+                  try {
+                    await navigator.clipboard.writeText(data.hub_url);
+                    toast(`Copied ${data.hub_url}`);
+                  } catch (_) {
+                    toast(data.hub_url);
+                  }
+                },
+              }),
+              el("a", {
+                class: "btn btn-sm",
+                href: data.modem_admin_url || "http://192.168.1.1",
+                target: "_blank",
+                rel: "noopener",
+                text: "Modem Admin",
+              }),
+            ]),
+          ]),
+          ...adapterRows,
+          el("div", {
+            style: "font-size:11.5px; color:var(--ui-ink-muted);",
+            text: "Tip: Connect Cashier PC to your Wi-Fi Modem via Ethernet LAN cable (preferred) or Wi-Fi. Reserve the PC MAC in Modem Admin (Static DHCP) so the Hub IP never changes.",
+          }),
+        ]),
+        el("div", { style: "border-top:1px solid var(--ui-border); padding-top:10px; margin-bottom:10px;" }, [
+          el("strong", { style: "font-size:12.5px; display:block; margin-bottom:6px;", text: "2. Wi-Fi Modem & LAN Listener Settings" }),
+          el("label", { style: "display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700; margin-bottom:8px;" }, [
+            lanEnabledCb,
+            "Enable Multi-Station LAN Mode on startup (0.0.0.0 — required for 5 tablets)",
+          ]),
+          el("div", { style: "display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:8px;" }, [
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Booth Wi-Fi Name (SSID)", ssidIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Wi-Fi Password", passIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Wi-Fi Security", secSel]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Modem Gateway IP", gwIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Preferred Hub IP (optional)", hubIpIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["LAN Port", portIn]),
+          ]),
+          fwResultNote,
+        ]),
+        el("div", { style: "border-top:1px solid var(--ui-border); padding-top:10px;" }, [
+          el("strong", { style: "font-size:12.5px; display:block; margin-bottom:6px;", text: "3. Connect 5 Android Tablets (Packing 1/2 + Pickup Lane 1/2/Walkup)" }),
+          el("div", { style: "display:grid; grid-template-columns:minmax(185px, 210px) 1fr; gap:10px; align-items:start;" }, [
+            wifiQRBox,
+            stationList,
+          ]),
+        ]),
+      ],
+      [
+        el("button", {
+          type: "button",
+          class: "btn btn-sm",
+          text: "Test Internet",
+          onClick: () => openBoothNetworkModal(true),
+        }),
+        el("button", {
+          type: "button",
+          class: "btn btn-sm",
+          text: "Online 4G Bridge",
+          onClick: () => openCloudSyncModal(),
+        }),
+        el("button", {
+          type: "button",
+          class: "btn btn-sm",
+          text: "Allow Firewall 8787",
+          onClick: () => {
+            requireAdminAction(async () => {
+              try {
+                const res = await api.applyNetworkFirewall();
+                fwResultNote.style.display = "block";
+                fwResultNote.textContent = res.message || (res.ok ? "Firewall rule applied" : "Run setup-booth-network.bat as Administrator");
+                toast(res.message || (res.ok ? "Firewall rule applied" : "Admin needed for Firewall"), !res.ok);
+              } catch (err) {
+                toast(err.message, true);
+              }
+            }, ["ADMIN", "MANAGER"]);
+          },
+        }),
+        el("button", {
+          type: "button",
+          class: "btn btn-sm btn-primary",
+          text: "Save Wi-Fi & LAN",
+          onClick: () => {
+            requireAdminAction(async () => {
+              try {
+                const res = await api.updateNetworkConfig({
+                  lan_enabled: lanEnabledCb.checked,
+                  wifi_ssid: ssidIn.value.trim(),
+                  wifi_password: passIn.value,
+                  wifi_security: secSel.value,
+                  modem_gateway_ip: gwIn.value.trim(),
+                  preferred_hub_ip: hubIpIn.value.trim(),
+                  lan_port: Math.max(1024, Math.min(65535, Number(portIn.value) || 8787)),
+                });
+                const restartNote = res.restart_required ? " Restart agry.exe to apply LAN binding." : "";
+                toast(`Booth Wi-Fi & LAN saved.${restartNote}`);
+                await openBoothNetworkModal(false);
+              } catch (err) {
+                toast(err.message, true);
+              }
+            }, ["ADMIN", "MANAGER"]);
+          },
+        }),
+      ]
+    );
+  }
+
   $("btn-send-packing").addEventListener("click", () => submitDraftOrder(null));
   $("btn-pay-send").addEventListener("click", () => openPaymentModal({ mode: "draft" }));
+  if ($("btn-booth-network")) $("btn-booth-network").addEventListener("click", () => openBoothNetworkModal(true));
   if ($("btn-admin-auth")) $("btn-admin-auth").addEventListener("click", openAdminAccountMenu);
   $("btn-lan-pin").addEventListener("click", openLanPinModal);
   if ($("btn-hardware-setup")) $("btn-hardware-setup").addEventListener("click", () => openHardwareModal());

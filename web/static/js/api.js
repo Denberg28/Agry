@@ -263,6 +263,33 @@ export const api = {
   updateCloudSyncConfig: (payload) => request("/api/v1/cloud-sync/config", { method: "PUT", body: payload }),
   triggerCloudSync: () => request("/api/v1/cloud-sync/trigger", { method: "POST" }),
 
+  // Booth Wi-Fi Modem LAN & 5-Tablet Setup
+  networkStatus: (probe = false) =>
+    request(probe ? "/api/v1/network/status?probe=1" : "/api/v1/network/status"),
+  updateNetworkConfig: (payload) => request("/api/v1/network/config", { method: "PUT", body: payload }),
+  applyNetworkFirewall: () => request("/api/v1/network/firewall", { method: "POST" }),
+  sendStationHeartbeat: (payload) => request("/api/v1/network/heartbeat", { method: "POST", body: payload }),
+  fetchNetworkQRSVG: async (path) => {
+    const headers = new Headers();
+    const pin = getStoredPin();
+    if (pin) headers.set("X-Agry-Pin", pin);
+    const adminToken = getAdminToken();
+    if (adminToken) {
+      headers.set("X-Agry-Auth-Token", adminToken);
+      headers.set("X-Agry-Admin-Token", adminToken);
+    }
+    const res = await fetch(path, { headers });
+    if (!res.ok) {
+      let msg = `QR failed (${res.status})`;
+      try {
+        const j = await res.json();
+        if (j && j.error) msg = j.error;
+      } catch (_) {}
+      throw new Error(msg);
+    }
+    return await res.text();
+  },
+
   // Receipt Control Barcode / SI / Queue Lookup
   lookupOrderByControlCode: (code) => request(`/api/v1/orders/lookup?code=${encodeURIComponent(String(code || "").trim())}`),
 };

@@ -17,6 +17,7 @@ import (
 	"github.com/Denberg28/Agry/internal/domain"
 	"github.com/Denberg28/Agry/internal/events"
 	"github.com/Denberg28/Agry/internal/hardware"
+	"github.com/Denberg28/Agry/internal/network"
 	"github.com/Denberg28/Agry/internal/payments"
 	"github.com/Denberg28/Agry/internal/store"
 	"github.com/Denberg28/Agry/internal/syncbridge"
@@ -29,6 +30,7 @@ type Server struct {
 	broker            *events.Broker
 	payments          *payments.Registry
 	hw                *hardware.Manager
+	stations          *network.StationRegistry
 	cloudBridge       *syncbridge.Bridge
 	uiFS              fs.FS
 	mux               *http.ServeMux
@@ -51,6 +53,7 @@ func NewServer(cfg config.Config, st *store.Store, broker *events.Broker, uiFS f
 		broker:            broker,
 		payments:          payments.NewRegistry(payments.ConfigFromEnv()),
 		hw:                hardware.NewManager(hwCfg),
+		stations:          network.NewStationRegistry(),
 		uiFS:              uiFS,
 		mux:               http.NewServeMux(),
 		preorderLimiter:   newIPRateLimiter(10, time.Minute),
@@ -304,6 +307,14 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/cloud-sync/status", s.handleGetCloudSyncStatus)
 	s.mux.HandleFunc("PUT /api/v1/cloud-sync/config", s.handleUpdateCloudSyncConfig)
 	s.mux.HandleFunc("POST /api/v1/cloud-sync/trigger", s.handleTriggerCloudSync)
+
+	// API — Booth Wi-Fi Modem LAN & Multi-Tablet Station Setup
+	s.mux.HandleFunc("GET /api/v1/network/status", s.handleGetNetworkStatus)
+	s.mux.HandleFunc("PUT /api/v1/network/config", s.handleUpdateNetworkConfig)
+	s.mux.HandleFunc("POST /api/v1/network/firewall", s.handleApplyNetworkFirewall)
+	s.mux.HandleFunc("POST /api/v1/network/heartbeat", s.handleStationHeartbeat)
+	s.mux.HandleFunc("GET /api/v1/network/wifi-qr.svg", s.handleWiFiJoinQR)
+	s.mux.HandleFunc("GET /api/v1/network/station-qr.svg", s.handleStationPairQR)
 
 	// API — Inter-system CSV/backup/QR endpoints
 	s.mux.HandleFunc("GET /api/v1/interop/catalog.csv", s.handleExportCatalogCSV)

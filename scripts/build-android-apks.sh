@@ -6,8 +6,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-1.0.0-rc.10}"
-VERSION_CODE="${VERSION_CODE:-10010}"
+VERSION="${VERSION:-1.0.0-rc.11}"
+VERSION_CODE="${VERSION_CODE:-10011}"
 DIST_DIR="${ROOT_DIR}/dist"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agry-android-build.XXXXXX")"
 trap 'rm -rf "${WORK_DIR}"' EXIT

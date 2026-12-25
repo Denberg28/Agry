@@ -176,6 +176,13 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
   - `VERSION=1.0.0-rc.10 ./scripts/build-windows.sh` — **PASS** (`dist/agry-v1.0.0-rc.10-windows-amd64.zip`, `CGO_ENABLED=0`, ZIP SHA256 `ee85c5767fbdf241cdda44d58b3f1330857161e52cc66f5680e215d6d418f616`, `agry.exe` SHA256 `7067d0c67a415c38a725673ffbd823d7d8a2b1136c33558d6e58797579ab8fe1`).
   - `VERSION=1.0.0-rc.10 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for `agri-packing-tablet-v1.0.0-rc.10.apk` & `agri-pickup-tablet-v1.0.0-rc.10.apk`).
   - Physical RP21 58mm Code128 barcode print scan, USB barcode scanner pickup control check, and Option 1 5-tablet booth HIL remain **PENDING FIELD VALIDATION** (`-rc.10` prerelease tier retained until physical booth sign-off).
+- **2026-12-25 (`v1.0.0-rc.11`, Booth Wi-Fi Modem LAN & 5-Tablet Setup Mechanism + Tablet Sync Module Fix):**
+  - `gofmt -l .` (clean), `go vet ./...`, `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...`, and `go test -race -count=1 ./...` — **PASS** across all 9 tested Go packages (`internal/api`, `internal/domain`, `internal/events`, `internal/hardware`, `internal/interop`, `internal/network`, `internal/payments`, `internal/store`, `internal/syncbridge`), including `internal/network/network_test.go` (Wi-Fi QR escaping, adapter ranking, presence TTL, `agry.config.json` persistence) and `TestBoothNetworkStatusConfigHeartbeatAndQR` (status, admin-gated config save + password masking, live tablet heartbeat presence, and offline Wi-Fi/Station Pair SVG QR generation).
+  - `node --check web/static/js/{app,api,customer,preorder,tablet-station}.js scripts/contract-parity.mjs`, `npm run typecheck`, `npm test` (14/14 Vitest PASS), `npm run db:migrate:local`, `npm run build` (`315.32 KiB` / `65.16 KiB` gzipped, 23 static assets), and live dual-runtime `npm run test:contract` — **PASS**.
+  - `VERSION=1.0.0-rc.11 ./scripts/build-windows.sh` — **PASS** (`dist/agry-v1.0.0-rc.11-windows-amd64.zip` including `setup-booth-network.bat`, `CGO_ENABLED=0`, ZIP SHA256 `5e83da56feeca0d19a5f3cbc1db306832588b9bf90c7bdfee878587c4bc6b780`, `agry.exe` SHA256 `54600b312a8c420f092d026f39a20f0afee179bca1d6b1fb62cc2018340857d7`).
+  - `VERSION=1.0.0-rc.11 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for `agri-packing-tablet-v1.0.0-rc.11.apk` & `agri-pickup-tablet-v1.0.0-rc.11.apk`).
+  - Physical Windows PC + Wi-Fi Modem LAN + 5 Android tablets + RP21 58mm HIL remain **PENDING FIELD VALIDATION** (`-rc.11` prerelease tier retained until physical booth sign-off).
+
 
 
 

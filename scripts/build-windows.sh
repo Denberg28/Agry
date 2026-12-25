@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${VERSION:-1.0.0-rc.10}"
+VERSION="${VERSION:-1.0.0-rc.11}"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
 STAGE_DIR="dist/agry-v${VERSION}-windows-amd64"
 ZIP_PATH="dist/agry-v${VERSION}-windows-amd64.zip"
@@ -15,6 +15,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS}"
 
 cp scripts/launch-agry.bat "${STAGE_DIR}/"
 cp scripts/launch-agry-lan.bat "${STAGE_DIR}/"
+cp scripts/setup-booth-network.bat "${STAGE_DIR}/"
 cp scripts/windows-hil-smoke.ps1 "${STAGE_DIR}/"
 cp docs/WINDOWS_HIL_RUNBOOK.md "${STAGE_DIR}/"
 cp docs/RELEASE_READINESS.md "${STAGE_DIR}/"

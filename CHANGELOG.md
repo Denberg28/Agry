@@ -2,6 +2,22 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.11] — 2026-12-25 (Commercial Release Candidate — Booth Wi-Fi Modem LAN & 5-Tablet Setup Mechanism + Tablet Sync Module Fix)
+
+### Added
+- **Booth Wi-Fi Modem LAN & 5-Tablet Setup Mechanism (`internal/store/network.go`, `internal/network/`, `internal/api/network.go`, `web/static/index.html`, `web/static/js/app.js`, `web/static/js/api.js`)**:
+  - Added topbar **`Wi-Fi`** setup modal (`#btn-booth-network`) enabling the Windows Cashier PC to stay online via a Wi-Fi Modem/Router LAN (for 4G/5G customer pre-orders & online payments) while locally serving all 5 Android tablets (`Packing 1`, `Packing 2`, `Pickup Lane 1`, `Pickup Lane 2`, `Pickup Walkup`) even during ISP outages.
+  - Added live Cashier PC network adapter inspector (`GET /api/v1/network/status?probe=1`) ranking Ethernet LAN ahead of Wi-Fi, surfacing IPv4, MAC address (1-click **Copy MAC** for Static DHCP reservation on the modem), auto-suggested Modem Admin URL, and live Modem Internet latency probe.
+  - Added persistent Booth Wi-Fi & LAN settings (`PUT /api/v1/network/config`, stored in SQLite `settings` `net_*` keys with password masking via `wifi_password_set`, plus automatic `agry.config.json` `listen_addr` persistence) and Windows Defender Firewall Private TCP `8787` helper (`POST /api/v1/network/firewall`).
+  - Added offline SVG **Wi-Fi Join QR** (`GET /api/v1/network/wifi-qr.svg`, standard `WIFI:T:WPA;S:...;P:...;;`) and per-station **Pair QR** (`GET /api/v1/network/station-qr.svg?role=...&station=...&lane=...`) for 1-scan tablet onboarding without external services.
+  - Added live **Connected Tablets Monitor** (`POST /api/v1/network/heartbeat` every 15s from `/packing` and `/pickup` tablets) showing real-time `ONLINE (IP · Xs)` vs `WAITING` status for all 5 booth stations.
+- **1-Click Windows Booth Network Setup Script (`scripts/setup-booth-network.bat`)**:
+  - Bundled in the Windows ZIP package: self-elevates UAC if needed, opens Windows Defender Firewall Private/Domain TCP `8787`, persists `listen_addr: "0.0.0.0:8787"` into `agry.config.json`, prints PC Hub IP / MAC / Modem Gateway / Tablet URLs, and launches `agry.exe --listen 0.0.0.0:8787`.
+
+### Fixed
+- **Tablet Station ES Module & Auth Sync (`web/static/packing.html`, `web/static/pickup.html`, `web/static/js/tablet-station.js`)**:
+  - Switched `/packing` and `/pickup` to `<script type="module" src="/js/tablet-station.js">` importing `{ api, connectEvents, getStoredPin, setStoredPin, setAdminToken }` cleanly from `./api.js`, fixed `connectEvents({...})` invocation, synced `setAdminToken()` / `setStoredPin()` on tablet login and PIN updates, and fixed `api.updateWeight()` in touch weight verification.
+
 ## [1.0.0-rc.10] — 2026-12-25 (Commercial Release Candidate — Reference Retail Receipt Layout, Shift Cashier Details, SN/SI & 1D Control Barcode Verification)
 
 ### Added

@@ -1,6 +1,8 @@
 // Tablet Station Controller — Dedicated Touchscreen Packing Bay & Pickup Window
 // Syncs live with the Windows Cashier Hub (agry.exe) via SSE (/api/v1/events) + polling fallback.
 
+import { api, connectEvents, getStoredPin, setStoredPin, setAdminToken } from "./api.js";
+
 (() => {
   const station = document.body.dataset.station === "pickup" ? "pickup" : "packing";
   const $ = (id) => document.getElementById(id);
@@ -157,7 +159,7 @@
     if (pinBtn) {
       const needPin = Boolean(state.health && state.health.lan_pin_required);
       pinBtn.style.display = needPin ? "" : "none";
-      pinBtn.textContent = localStorage.getItem("agry_lan_pin") ? "PIN ✓" : "Set PIN";
+      pinBtn.textContent = (getStoredPin() || localStorage.getItem("agry_lan_pin")) ? "PIN ✓" : "Set PIN";
     }
     const hubBtn = $("btn-tablet-hub");
     if (hubBtn && window.AgriTablet && typeof window.AgriTablet.openHubConfig === "function") {
@@ -328,7 +330,7 @@
               return;
             }
             try {
-              await api.updateOrderItemWeight(ord.id, item.id, {
+              await api.updateWeight(ord.id, item.id, {
                 qty_milli: milli,
                 expected_version: ord.version,
                 actor: actorName(),
@@ -795,6 +797,7 @@
               try {
                 await api.adminLogout();
               } catch (_) {}
+              setAdminToken("");
               state.admin = { authenticated: false, username: "", role: "" };
               renderTopBar();
               closeModal();
@@ -818,6 +821,7 @@
           onClick: async () => {
             try {
               const res = await api.adminLogin(uIn.value.trim(), pIn.value);
+              if (res && res.token) setAdminToken(res.token);
               state.admin = { authenticated: true, username: res.username, role: res.role };
               renderTopBar();
               closeModal();
@@ -838,7 +842,7 @@
       type: "password",
       inputmode: "numeric",
       placeholder: "Enter Cashier Hub LAN PIN",
-      value: localStorage.getItem("agry_lan_pin") || "",
+      value: getStoredPin() || localStorage.getItem("agry_lan_pin") || "",
     });
     openModal(
       "Station LAN PIN",
@@ -849,15 +853,30 @@
           class: "t-btn t-btn-primary t-btn-grow",
           text: "Save PIN",
           onClick: () => {
-            localStorage.setItem("agry_lan_pin", pinIn.value.trim());
+            const nextPin = pinIn.value.trim();
+            if (nextPin) localStorage.setItem("agry_lan_pin", nextPin);
+            else localStorage.removeItem("agry_lan_pin");
+            setStoredPin(nextPin);
             renderTopBar();
             closeModal();
             toast("LAN PIN updated");
             syncAll();
+            sendHeartbeat();
           },
         }),
       ]
     );
+  }
+
+  function sendHeartbeat() {
+    const lane = station === "pickup" ? state.defaultLane || state.selectedLane || "All" : "All";
+    return api
+      .sendStationHeartbeat({
+        station_name: state.stationName,
+        role: station,
+        lane,
+      })
+      .catch(() => {});
   }
 
   function initStationIdentity() {
@@ -959,6 +978,7 @@
           renderLaneChips();
           renderStation();
           closeModal();
+          sendHeartbeat();
           toast(`Station set: ${nextName}${station === "pickup" && nextLane !== "All" ? ` (${nextLane})` : ""}`);
         },
       }),
@@ -1016,12 +1036,17 @@
   }
 
   function bindEvents() {
+    let savedPin = localStorage.getItem("agry_lan_pin") || "";
     if (window.AgriTablet && typeof window.AgriTablet.getPin === "function") {
       try {
         const nativePin = window.AgriTablet.getPin();
-        if (nativePin) localStorage.setItem("agry_lan_pin", nativePin);
+        if (nativePin) {
+          savedPin = nativePin;
+          localStorage.setItem("agry_lan_pin", nativePin);
+        }
       } catch (_) {}
     }
+    if (savedPin) setStoredPin(savedPin);
 
     initStationIdentity();
 
@@ -1047,7 +1072,10 @@
         window.AgriTablet.openHubConfig();
       }
     });
-    $("btn-tablet-refresh").addEventListener("click", () => syncAll());
+    $("btn-tablet-refresh").addEventListener("click", () => {
+      syncAll();
+      sendHeartbeat();
+    });
     $("btn-tablet-theme").addEventListener("click", () => {
       const cur = document.documentElement.getAttribute("data-theme") || "light";
       const next = cur === "dark" ? "light" : "dark";
@@ -1076,17 +1104,19 @@
 
   initTheme();
   bindEvents();
-  syncAll();
+  syncAll().then(() => sendHeartbeat());
+  setInterval(() => sendHeartbeat(), 15000);
 
-  // Live SSE sync with resilient 4s polling fallback
-  api.connectEvents(
-    () => {
+  // Live SSE sync on local Windows hub with resilient 4s polling fallback
+  connectEvents({
+    onEvent: () => {
       clearTimeout(state.syncTimer);
       state.syncTimer = setTimeout(() => syncAll(), 150);
     },
-    (connected) => setSyncState(connected, connected ? "Live" : "Reconnecting..."),
-    { pollIntervalMs: 4000 }
-  );
+    onStatus: (connected) => setSyncState(connected, connected ? "Live" : "Reconnecting..."),
+    syncMode: "sse",
+    pollIntervalMs: 4000,
+  });
 
   if (station === "packing") {
     setInterval(() => {

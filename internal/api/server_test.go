@@ -349,3 +349,88 @@ func TestTabletStationRoutesServed(t *testing.T) {
 		}
 	}
 }
+
+func TestBoothNetworkStatusConfigHeartbeatAndQR(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "booth_net.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	srv := NewServer(config.Config{
+		ListenAddr: "127.0.0.1:0",
+		DBPath:     dbPath,
+		ConfigFile: filepath.Join(t.TempDir(), "agry.config.json"),
+	}, st, events.NewBroker(), nil)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	adminToken := loginAndRotateAdminForTest(t, ts.URL, "", "Harvest2026!")
+
+	// 1. Initial GET /api/v1/network/status returns 5 default booth stations and masked password state.
+	resp, err := http.Get(ts.URL + "/api/v1/network/status")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/network/status failed: status=%v err=%v", resp, err)
+	}
+	var stBody map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&stBody)
+	resp.Body.Close()
+	if got := int(stBody["total_stations"].(float64)); got != 5 {
+		t.Fatalf("expected 5 default booth stations, got %d", got)
+	}
+
+	// 2. PUT /api/v1/network/config requires admin/manager and saves Wi-Fi SSID/password + LAN settings.
+	cfgJSON := `{"lan_enabled":true,"wifi_ssid":"AgriBooth_5G","wifi_password":"secret-wifi-pass","wifi_security":"WPA","modem_gateway_ip":"192.168.1.1","preferred_hub_ip":"192.168.1.10","lan_port":8787}`
+	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/network/config", strings.NewReader(cfgJSON))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Agry-Auth-Token", adminToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /api/v1/network/config failed: status=%v err=%v", resp, err)
+	}
+	var saved map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&saved)
+	resp.Body.Close()
+	if saved["wifi_ssid"] != "AgriBooth_5G" || saved["wifi_password_set"] != true {
+		t.Fatalf("unexpected saved booth network config: %+v", saved)
+	}
+	if _, leaked := saved["wifi_password"]; leaked {
+		t.Fatalf("raw wifi_password must never be returned in JSON response")
+	}
+
+	// 3. POST /api/v1/network/heartbeat marks Packing 1 ONLINE in /api/v1/network/status.
+	hbReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/network/heartbeat", strings.NewReader(`{"station_name":"Packing 1","role":"packing","lane":"All"}`))
+	hbReq.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(hbReq)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/v1/network/heartbeat failed: status=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
+
+	resp, err = http.Get(ts.URL + "/api/v1/network/status")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/network/status after heartbeat failed: status=%v err=%v", resp, err)
+	}
+	stBody = map[string]any{}
+	_ = json.NewDecoder(resp.Body).Decode(&stBody)
+	resp.Body.Close()
+	if got := int(stBody["online_stations"].(float64)); got != 1 {
+		t.Fatalf("expected 1 online station after heartbeat, got %d", got)
+	}
+
+	// 4. Wi-Fi Join QR and Station Pair QR return valid offline SVG documents.
+	for _, qrPath := range []string{
+		"/api/v1/network/wifi-qr.svg",
+		"/api/v1/network/station-qr.svg?role=pickup&station=Pickup+Lane+1&lane=Lane+1",
+	} {
+		resp, err = http.Get(ts.URL + qrPath)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s failed: status=%v err=%v", qrPath, resp, err)
+		}
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(resp.Body)
+		resp.Body.Close()
+		if !strings.Contains(buf.String(), "<svg") {
+			t.Fatalf("GET %s expected SVG payload, got %q", qrPath, buf.String())
+		}
+	}
+}

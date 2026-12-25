@@ -271,6 +271,39 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       "Cloud Pre-Order Sync Bridge runs on the local Windows agry.exe POS server and pulls pre-orders from this Cloudflare Worker URL."
     );
   }
+  if (pathname === "/api/v1/network/status" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    return jsonResponse({
+      deployment_mode: "cloudflare",
+      listen_addr: url.origin,
+      lan_exposed: false,
+      lan_pin_required: Boolean((env.AGRY_STAFF_PIN || "").trim()),
+      hub_ip: url.hostname,
+      hub_port: 443,
+      hub_url: url.origin,
+      packing_url: `${url.origin}/packing`,
+      pickup_url: `${url.origin}/pickup`,
+      customer_url: `${url.origin}/customer`,
+      preorder_url: `${url.origin}/preorder`,
+      adapters: [],
+      stations: [],
+      online_stations: 0,
+      total_stations: 0,
+      notice: "Booth Wi-Fi Modem LAN & 5-tablet local hub configuration runs on your local Windows Cashier PC (agry.exe).",
+      checked_at_utc: nowUTC(),
+    });
+  }
+  if (pathname === "/api/v1/network/heartbeat" && method === "POST") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    return jsonResponse({ ok: true, server_time: nowUTC() });
+  }
+  if (pathname.startsWith("/api/v1/network/")) {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    return errorResponse(
+      501,
+      "Booth Wi-Fi Modem LAN configuration, QR codes, and Windows Firewall helpers run on the local Windows agry.exe Cashier PC."
+    );
+  }
 
   // Least-privilege public customer queue display (zero PII / financials)
   if (pathname === "/api/v1/display/queue" && method === "GET") {
