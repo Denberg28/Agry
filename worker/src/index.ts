@@ -244,6 +244,26 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       "Direct ESC/POS printing, RJ11 cash drawer kick, and COM/TCP serial scales require the local Windows agry.exe POS server (Cloudflare Workers runs in browser-only peripheral mode)."
     );
   }
+  if (pathname === "/api/v1/cloud-sync/status" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    return jsonResponse({
+      enabled: false,
+      cloud_url: url.origin,
+      pin_set: Boolean((env.AGRY_STAFF_PIN || "").trim()),
+      interval_sec: 10,
+      state: "disabled",
+      last_error: "This server IS the Cloudflare 4G Pre-Order host. Configure this URL inside your local Windows agry.exe POS.",
+      pulled_count: 0,
+      pushed_count: 0,
+    });
+  }
+  if (pathname.startsWith("/api/v1/cloud-sync/")) {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
+    return errorResponse(
+      501,
+      "Cloud Pre-Order Sync Bridge runs on the local Windows agry.exe POS server and pulls pre-orders from this Cloudflare Worker URL."
+    );
+  }
 
   // Least-privilege public customer queue display (zero PII / financials)
   if (pathname === "/api/v1/display/queue" && method === "GET") {

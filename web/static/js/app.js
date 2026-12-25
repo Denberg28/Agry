@@ -6151,6 +6151,119 @@ function bindEvents() {
     });
   }
   if ($("btn-refresh-preorders")) $("btn-refresh-preorders").addEventListener("click", syncAll);
+  if ($("btn-cloud-sync-setup")) {
+    $("btn-cloud-sync-setup").addEventListener("click", () => openCloudSyncModal());
+  }
+
+  async function openCloudSyncModal() {
+    let status = { enabled: false, cloud_url: "", pin_set: false, interval_sec: 10, state: "disabled", pulled_count: 0, pushed_count: 0 };
+    try {
+      status = await api.cloudSyncStatus();
+    } catch (err) {
+      toast(err.message || "Cloud bridge unavailable", true);
+      return;
+    }
+
+    const enabledCb = el("input", { type: "checkbox" });
+    enabledCb.checked = Boolean(status.enabled);
+    const urlInput = el("input", {
+      class: "input",
+      type: "url",
+      placeholder: "https://agry-pos.your-subdomain.workers.dev",
+      value: status.cloud_url || "",
+    });
+    const pinInput = el("input", {
+      class: "input",
+      type: "password",
+      placeholder: status.pin_set ? "PIN saved (leave blank to keep)" : "Cloudflare AGRY_STAFF_PIN (optional)",
+      value: "",
+    });
+    const intervalInput = el("input", {
+      class: "input",
+      type: "number",
+      min: "5",
+      max: "120",
+      step: "1",
+      value: String(status.interval_sec || 10),
+    });
+
+    const stateLabel =
+      status.state === "online"
+        ? "ONLINE — Pulling 4G pre-orders & updating customer trackers"
+        : status.state === "offline_retrying"
+        ? "OFFLINE RETRYING — Local LAN booth continues normally"
+        : status.state === "auth_error"
+        ? "AUTH ERROR — Check Cloudflare Staff PIN"
+        : "DISABLED — On-site LAN Wi-Fi pre-orders only";
+
+    const lanIPs = (state.health && state.health.lan_ips) || [];
+    const baseLan = lanIPs.length ? `http://${lanIPs[0]}:8787` : "http://192.168.1.10:8787";
+
+    openModal(
+      "Online 4G Pre-Order Bridge & Booth LAN (Option 1)",
+      [
+        el("div", {
+          style: "padding: 8px 10px; border-radius: 8px; background: var(--ui-surface-2); border: 1px solid var(--ui-border); font-size: 12.5px;",
+          text: `Status: ${stateLabel} (Pulled: ${status.pulled_count || 0}, Pushed: ${status.pushed_count || 0})${status.last_error ? " • " + status.last_error : ""}`,
+        }),
+        el("div", { style: "font-size: 12px; color: var(--ui-ink-secondary); margin-top: 8px;" }, [
+          `Local Booth Router LAN URLs for your 5 tablets: `,
+          el("code", { text: `${baseLan}/packing` }),
+          " (Packing 1 & 2) · ",
+          el("code", { text: `${baseLan}/pickup` }),
+          " (Pickup Lane 1, Lane 2, Walk-up)",
+        ]),
+        el("label", { style: "display: flex; align-items: center; gap: 8px; margin-top: 10px; font-weight: 700;" }, [
+          enabledCb,
+          "Enable automatic 4G/5G Pre-Order Sync from Cloudflare Worker",
+        ]),
+        el("div", { style: "display: grid; gap: 8px; margin-top: 8px;" }, [
+          el("label", { style: "font-size: 12px; font-weight: 700;" }, ["Cloudflare Worker URL", urlInput]),
+          el("label", { style: "font-size: 12px; font-weight: 700;" }, ["Cloudflare Staff PIN (X-Agry-Pin)", pinInput]),
+          el("label", { style: "font-size: 12px; font-weight: 700;" }, ["Poll Interval (seconds, 5–120)", intervalInput]),
+        ]),
+      ],
+      [
+        el("button", {
+          type: "button",
+          class: "btn btn-sm",
+          text: "Sync Now",
+          onClick: async () => {
+            try {
+              const snap = await api.triggerCloudSync();
+              toast(`Cloud sync: ${snap.state} (pulled ${snap.pulled_count || 0}, pushed ${snap.pushed_count || 0})`);
+              await syncAll();
+              closeModal();
+            } catch (err) {
+              toast(err.message, true);
+            }
+          },
+        }),
+        el("button", {
+          type: "button",
+          class: "btn btn-sm btn-primary",
+          text: "Save Bridge Config",
+          onClick: async () => {
+            requireAdminAction(async () => {
+              try {
+                const snap = await api.updateCloudSyncConfig({
+                  enabled: enabledCb.checked,
+                  cloud_url: urlInput.value.trim(),
+                  cloud_pin: pinInput.value.trim(),
+                  interval_sec: Math.max(5, Math.min(120, Number(intervalInput.value) || 10)),
+                });
+                toast(`Cloud Pre-Order Bridge saved (${snap.state})`);
+                await syncAll();
+                closeModal();
+              } catch (err) {
+                toast(err.message, true);
+              }
+            }, ["ADMIN", "MANAGER"]);
+          },
+        }),
+      ]
+    );
+  }
   if ($("btn-copy-preorder-url")) {
     $("btn-copy-preorder-url").addEventListener("click", async () => {
       const url = $("preorder-url-text").textContent.trim();

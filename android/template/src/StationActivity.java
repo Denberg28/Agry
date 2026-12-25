@@ -63,6 +63,8 @@ public class StationActivity extends Activity {
     private static final String PREFS_NAME = "agri_tablet_station_prefs";
     private static final String KEY_HUB_URL = "hub_url";
     private static final String KEY_LAN_PIN = "lan_pin";
+    private static final String KEY_STATION_NAME = "station_name";
+    private static final String KEY_DEFAULT_LANE = "default_lane";
     private static final String DEFAULT_HUB_URL = "http://192.168.1.10:8787";
 
     // Soft Sage & Eucalyptus palette matching tokens.css
@@ -86,6 +88,8 @@ public class StationActivity extends Activity {
     private TextView offlineDetailText;
 
     private EditText hubUrlInput;
+    private EditText stationNameInput;
+    private EditText defaultLaneInput;
     private EditText pinInput;
     private TextView setupStatusText;
     private Button scanBtn;
@@ -101,6 +105,14 @@ public class StationActivity extends Activity {
             }
         }
     };
+
+    private String defaultStationName() {
+        return "pickup".equals(STATION_KEY) ? "Pickup Lane 1" : "Packing 1";
+    }
+
+    private String defaultLaneForStation() {
+        return "pickup".equals(STATION_KEY) ? "Lane 1" : "All";
+    }
 
     // Android — Activity lifecycle & WebView kiosk setup
     @Override
@@ -128,7 +140,7 @@ public class StationActivity extends Activity {
         setContentView(rootContainer);
 
         if (activeHubUrl.isEmpty()) {
-            showSetupPanel("Enter the Windows Cashier Hub IP or tap Auto-Scan Wi-Fi Hub.");
+            showSetupPanel("Pick this tablet's station role, then tap Auto-Scan Wi-Fi Hub or enter the Windows PC IP.");
         } else {
             hideSetupPanel();
             loadStationUrl(activeHubUrl);
@@ -183,14 +195,14 @@ public class StationActivity extends Activity {
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
         outer.setGravity(Gravity.CENTER);
-        outer.setPadding(dp(24), dp(28), dp(24), dp(28));
+        outer.setPadding(dp(24), dp(24), dp(24), dp(24));
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(24), dp(24), dp(24), dp(24));
+        card.setPadding(dp(24), dp(22), dp(24), dp(22));
         card.setBackground(roundedRect(COLOR_SURFACE, COLOR_MINT_BORDER, dp(1), dp(14)));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                dp(520), ViewGroup.LayoutParams.WRAP_CONTENT);
+                dp(540), ViewGroup.LayoutParams.WRAP_CONTENT);
         cardLp.gravity = Gravity.CENTER_HORIZONTAL;
 
         TextView badge = new TextView(this);
@@ -209,13 +221,47 @@ public class StationActivity extends Activity {
         card.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Connect this touchscreen tablet to your Windows Cashier PC (run launch-agry-lan.bat on the Cashier PC).");
+        subtitle.setText("Connect this tablet to your Windows Cashier PC over your Booth Wi-Fi Router (run launch-agry-lan.bat on Windows).");
         subtitle.setTextColor(COLOR_MUTED);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        subtitle.setPadding(0, 0, 0, dp(16));
+        subtitle.setPadding(0, 0, 0, dp(14));
         card.addView(subtitle);
 
-        TextView urlLabel = makeFieldLabel("Cashier Hub Address (HTTP URL)");
+        TextView presetLabel = makeFieldLabel("Station Role Preset");
+        card.addView(presetLabel);
+
+        LinearLayout presetRow = new LinearLayout(this);
+        presetRow.setOrientation(LinearLayout.HORIZONTAL);
+        if ("pickup".equals(STATION_KEY)) {
+            addPresetChip(presetRow, "Pickup Lane 1", "Lane 1", false);
+            addPresetChip(presetRow, "Pickup Lane 2", "Lane 2", false);
+            addPresetChip(presetRow, "Pickup Walkup", "Walk-up", true);
+        } else {
+            addPresetChip(presetRow, "Packing 1", "All", false);
+            addPresetChip(presetRow, "Packing 2", "All", true);
+        }
+        card.addView(presetRow);
+
+        TextView stationLabel = makeFieldLabel("Station Name (prevents double-packing)");
+        stationLabel.setPadding(0, dp(12), 0, dp(6));
+        card.addView(stationLabel);
+
+        stationNameInput = makeInput(prefs.getString(KEY_STATION_NAME, defaultStationName()),
+                defaultStationName(), InputType.TYPE_CLASS_TEXT);
+        card.addView(stationNameInput);
+
+        if ("pickup".equals(STATION_KEY)) {
+            TextView laneLabel = makeFieldLabel("Sticky Lane Lock (Lane 1 / Lane 2 / Walk-up / All)");
+            laneLabel.setPadding(0, dp(12), 0, dp(6));
+            card.addView(laneLabel);
+
+            defaultLaneInput = makeInput(prefs.getString(KEY_DEFAULT_LANE, defaultLaneForStation()),
+                    "Lane 1", InputType.TYPE_CLASS_TEXT);
+            card.addView(defaultLaneInput);
+        }
+
+        TextView urlLabel = makeFieldLabel("Cashier Hub Address (Static LAN IP)");
+        urlLabel.setPadding(0, dp(12), 0, dp(6));
         card.addView(urlLabel);
 
         hubUrlInput = makeInput(prefs.getString(KEY_HUB_URL, DEFAULT_HUB_URL),
@@ -223,7 +269,7 @@ public class StationActivity extends Activity {
         card.addView(hubUrlInput);
 
         TextView pinLabel = makeFieldLabel("LAN Write PIN (Optional — leave blank if not enabled)");
-        pinLabel.setPadding(0, dp(14), 0, dp(6));
+        pinLabel.setPadding(0, dp(12), 0, dp(6));
         card.addView(pinLabel);
 
         pinInput = makeInput(prefs.getString(KEY_LAN_PIN, ""),
@@ -233,7 +279,7 @@ public class StationActivity extends Activity {
         setupStatusText = new TextView(this);
         setupStatusText.setTextColor(COLOR_MUTED);
         setupStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        setupStatusText.setPadding(0, dp(14), 0, dp(14));
+        setupStatusText.setPadding(0, dp(12), 0, dp(12));
         card.addView(setupStatusText);
 
         LinearLayout btnRow = new LinearLayout(this);
@@ -255,6 +301,19 @@ public class StationActivity extends Activity {
         outer.addView(card, cardLp);
         scroll.addView(outer);
         return scroll;
+    }
+
+    private void addPresetChip(LinearLayout row, String name, String lane, boolean isLast) {
+        Button chip = makeButton(name, COLOR_BG, COLOR_FOREST, COLOR_MINT_BORDER);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        if (!isLast) lp.rightMargin = dp(8);
+        chip.setOnClickListener(v -> {
+            if (stationNameInput != null) stationNameInput.setText(name);
+            if (defaultLaneInput != null) defaultLaneInput.setText(lane);
+            setSetupStatus("Preset selected: " + name + ("pickup".equals(STATION_KEY) ? " (" + lane + ")" : ""), false);
+        });
+        row.addView(chip, lp);
     }
 
     // Android — Offline retry banner
@@ -307,6 +366,12 @@ public class StationActivity extends Activity {
         if (!activeHubUrl.isEmpty()) {
             hubUrlInput.setText(activeHubUrl);
         }
+        if (stationNameInput != null) {
+            stationNameInput.setText(prefs.getString(KEY_STATION_NAME, defaultStationName()));
+        }
+        if (defaultLaneInput != null) {
+            defaultLaneInput.setText(prefs.getString(KEY_DEFAULT_LANE, defaultLaneForStation()));
+        }
         pinInput.setText(prefs.getString(KEY_LAN_PIN, ""));
         setSetupStatus(statusMsg, false);
     }
@@ -335,6 +400,10 @@ public class StationActivity extends Activity {
     private void verifyAndConnect() {
         final String normalized = normalizeHubUrl(hubUrlInput.getText().toString());
         final String pin = pinInput.getText().toString().trim();
+        final String rawStation = stationNameInput != null ? stationNameInput.getText().toString().trim() : "";
+        final String stationName = rawStation.isEmpty() ? defaultStationName() : rawStation;
+        final String rawLane = defaultLaneInput != null ? defaultLaneInput.getText().toString().trim() : defaultLaneForStation();
+        final String defaultLane = rawLane.isEmpty() ? defaultLaneForStation() : rawLane;
         if (normalized.isEmpty()) {
             setSetupStatus("Please enter a valid Cashier Hub URL (e.g. http://192.168.1.10:8787).", true);
             return;
@@ -356,6 +425,8 @@ public class StationActivity extends Activity {
                 prefs.edit()
                         .putString(KEY_HUB_URL, normalized)
                         .putString(KEY_LAN_PIN, pin)
+                        .putString(KEY_STATION_NAME, stationName)
+                        .putString(KEY_DEFAULT_LANE, defaultLane)
                         .apply();
                 activeHubUrl = normalized;
                 hideSetupPanel();
@@ -496,13 +567,23 @@ public class StationActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String getStationName() {
+            return prefs.getString(KEY_STATION_NAME, defaultStationName());
+        }
+
+        @JavascriptInterface
+        public String getDefaultLane() {
+            return prefs.getString(KEY_DEFAULT_LANE, defaultLaneForStation());
+        }
+
+        @JavascriptInterface
         public String getHubUrl() {
             return activeHubUrl;
         }
 
         @JavascriptInterface
         public void openHubConfig() {
-            mainHandler.post(() -> showSetupPanel("Update Cashier Hub IP or LAN PIN."));
+            mainHandler.post(() -> showSetupPanel("Update Station Role, Cashier Hub IP, or LAN PIN."));
         }
     }
 

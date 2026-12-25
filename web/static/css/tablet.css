@@ -564,9 +564,35 @@ body {
   border-color: #f87171;
 }
 
+.t-pill-station {
+  background: rgba(74, 139, 110, 0.35);
+  border-color: #8cc4a9;
+  color: #ffffff;
+  font-weight: 800;
+}
+
+.t-badge.mine {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+
+.t-badge.claimed-other {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
+.t-card.is-claimed-other {
+  opacity: 0.82;
+  border-style: dashed;
+  border-color: #d97706;
+}
+
 @media (max-width: 960px) {
   .packing-board {
     grid-template-columns: 1fr;
     height: auto;
   }
 }
+

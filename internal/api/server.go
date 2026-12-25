@@ -19,6 +19,7 @@ import (
 	"github.com/Denberg28/Agry/internal/hardware"
 	"github.com/Denberg28/Agry/internal/payments"
 	"github.com/Denberg28/Agry/internal/store"
+	"github.com/Denberg28/Agry/internal/syncbridge"
 )
 
 // Server wires HTTP routes, security headers, SSE streaming, payment gateways, hardware peripherals, and embedded UI assets.
@@ -28,6 +29,7 @@ type Server struct {
 	broker            *events.Broker
 	payments          *payments.Registry
 	hw                *hardware.Manager
+	cloudBridge       *syncbridge.Bridge
 	uiFS              fs.FS
 	mux               *http.ServeMux
 	preorderLimiter   *ipRateLimiter
@@ -62,6 +64,11 @@ func NewServer(cfg config.Config, st *store.Store, broker *events.Broker, uiFS f
 // HardwareManager exposes the peripheral manager for runtime diagnostics and tests.
 func (s *Server) HardwareManager() *hardware.Manager {
 	return s.hw
+}
+
+// SetCloudBridge attaches the background Cloud Pre-Order Sync Bridge to the API server.
+func (s *Server) SetCloudBridge(bridge *syncbridge.Bridge) {
+	s.cloudBridge = bridge
 }
 
 // SetPaymentRegistry replaces the payment provider registry (used for custom config or tests).
@@ -291,6 +298,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/preorder/catalog", s.handlePreorderCatalog)
 	s.mux.HandleFunc("POST /api/v1/preorder/orders", s.handleCreatePreorder)
 	s.mux.HandleFunc("GET /api/v1/preorder/orders/{id}", s.handleTrackPreorder)
+
+	// API — Optional Cloud Pre-Order Sync Bridge (Option 1 Router: Local LAN + Online 4G Preorders)
+	s.mux.HandleFunc("GET /api/v1/cloud-sync/status", s.handleGetCloudSyncStatus)
+	s.mux.HandleFunc("PUT /api/v1/cloud-sync/config", s.handleUpdateCloudSyncConfig)
+	s.mux.HandleFunc("POST /api/v1/cloud-sync/trigger", s.handleTriggerCloudSync)
 
 	// API — Inter-system CSV/backup/QR endpoints
 	s.mux.HandleFunc("GET /api/v1/interop/catalog.csv", s.handleExportCatalogCSV)

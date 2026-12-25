@@ -164,6 +164,13 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
   - `VERSION=1.0.0-rc.8 ./scripts/build-windows.sh` — **PASS** (`dist/agry-v1.0.0-rc.8-windows-amd64.zip`, `CGO_ENABLED=0`, ZIP SHA256 `695d72e9616b4bfd157203c62e625eafa6d26b955a95d47e2c8f79f4714ea04c`, `agry.exe` SHA256 `5a28c282b88e83ed974353184de235d6bb46c31e12854e201b41a7cd6564a944`).
   - `VERSION=1.0.0-rc.8 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `aapt2 dump badging` & `apksigner verify` for Android API 24–35; `agri-packing-tablet-v1.0.0-rc.8.apk` `com.agridrivethru.packing` & `agri-pickup-tablet-v1.0.0-rc.8.apk` `com.agridrivethru.pickup`).
   - Physical Android tablet Wi-Fi LAN sideload validation and physical Windows RP21 58mm booth HIL remain **PENDING FIELD VALIDATION** (`-rc.8` prerelease tier retained until physical tablet + RP21 sign-off).
+- **2026-12-25 (`v1.0.0-rc.9`, Option 1 Booth Sync: 5-Tablet Claim/Lane Locks & Cloud 4G Pre-Order Sync Bridge):**
+  - `gofmt -l .` (clean), `go vet ./...`, `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...`, and `go test -race -count=1 ./...` — **PASS** across all 8 tested Go packages (`internal/api`, `internal/domain`, `internal/events`, `internal/hardware`, `internal/interop`, `internal/payments`, `internal/store`, `internal/syncbridge`), including `TestCloudPreorderBridgePullIdempotencyPushAndOfflineRecovery` (proving SKU-mapped 4G preorder pull, local stock reserve, SSE broadcast, idempotent retry, live status pushback `PREORDER -> QUEUED -> PACKING -> READY`, and `offline_retrying` backoff during ISP outage).
+  - `node --check web/static/js/{app,api,customer,preorder,tablet-station}.js scripts/contract-parity.mjs`, `npm run typecheck`, `npm test` (14/14 Vitest PASS), `npm run db:migrate:local`, `npm run build` (`301.92 KiB` / `61.85 KiB` gzipped, 23 static assets), and live dual-runtime `npm run test:contract` — **PASS**.
+  - `VERSION=1.0.0-rc.9 ./scripts/build-windows.sh` — **PASS** (`dist/agry-v1.0.0-rc.9-windows-amd64.zip`, `CGO_ENABLED=0`, ZIP SHA256 `b9310a0a68913382e19fc8992b1f83deb813711dc31385cebc0a59994e09faa5`, `agry.exe` SHA256 `5bb390af8846a6f01c23073901e4586fd68b28c8802a0ac1cb8137195c3cc337`).
+  - `VERSION=1.0.0-rc.9 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for `agri-packing-tablet-v1.0.0-rc.9.apk` & `agri-pickup-tablet-v1.0.0-rc.9.apk` with 5-tablet Station Role & Sticky Lane Lock presets).
+  - Physical Option 1 booth router + 5 Android tablets + RP21 58mm HIL remain **PENDING FIELD VALIDATION** (`-rc.9` prerelease tier retained until physical booth sign-off).
+
 
 
 

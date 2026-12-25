@@ -2,6 +2,17 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.9] — 2026-12-25 (Commercial Release Candidate — Option 1 Booth Sync: 5-Tablet Claim/Lane Locks & Online 4G Pre-Order Bridge)
+
+### Added
+- **5-Tablet Station Identity, Packing 1/2 Claim Lock & Sticky Pickup Lane Lock (`android/template/src/StationActivity.java`, `web/static/js/tablet-station.js`, `packing.html`, `pickup.html`, `tablet.css`)**:
+  - Added 1-tap booth presets inside both the Android APK setup screen and tablet Station Role modal (`Packing 1`, `Packing 2`, `Pickup Lane 1`, `Pickup Lane 2`, `Pickup Walkup`) exposed via `window.AgriTablet.getStationName()` / `getDefaultLane()`.
+  - Added atomic **Claim & Start** optimistic-concurrency lock (`AssignOrder` + `expected_version` → `PACKING`) with green `Mine:` vs amber `Claimed:` badges, `Take Over` reassignment, and a `Mine Only` filter so `Packing 1` and `Packing 2` tablets never double-pack the same order.
+  - Added sticky default lane locking (`Lane 1`, `Lane 2`, `Walk-up`) on Pickup tablets so each pickup window boots directly into its lane and chimes only for ready orders in its active lane.
+- **Offline-Resilient Cloud 4G Pre-Order Sync Bridge (`internal/store/cloud_bridge.go`, `internal/syncbridge/bridge.go`, `internal/api/cloud_bridge.go`, `internal/config/config.go`, `cmd/agry/main.go`, `web/static/index.html`, `web/static/js/app.js`, `api.js`)**:
+  - Added background pull/push bridge inside `agry.exe` (`--cloud-url`/`AGRY_CLOUD_URL`, `--cloud-pin`/`AGRY_CLOUD_PIN`, or configurable in `Preorders → Online 4G Sync`) that pulls remote 4G/5G customer pre-orders from Cloudflare Workers/D1 into local SQLite idempotently (`client_request_id = cloud-preorder:<id>`, SKU-mapped stock reservation, live SSE broadcast) and pushes local booth status transitions (`QUEUED -> PACKING -> READY -> COMPLETED / CANCELLED`) back so customer phone trackers stay live.
+  - Automatically backs off (`offline_retrying`) during ISP outages so Option 1's local LAN Cashier PC + 5 tablets + RP21 thermal printer keep running 100% uninterrupted.
+
 ## [1.0.0-rc.8] — 2026-12-25 (Commercial Release Candidate — Synced Packing & Pickup Tablet APKs + Catalog Admin Button)
 
 ### Added

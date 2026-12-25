@@ -17,6 +17,7 @@ import (
 	"github.com/Denberg28/Agry/internal/config"
 	"github.com/Denberg28/Agry/internal/events"
 	"github.com/Denberg28/Agry/internal/store"
+	"github.com/Denberg28/Agry/internal/syncbridge"
 	"github.com/Denberg28/Agry/web"
 )
 
@@ -66,6 +67,18 @@ func run(args []string) error {
 		}
 	}()
 
+	// Optional env/CLI cloud bridge seed (preserves existing saved config if flags are omitted).
+	if cfg.CloudURL != "" {
+		if _, err := st.SaveCloudBridgeConfig(context.Background(), store.CloudBridgeConfig{
+			Enabled:     true,
+			CloudURL:    cfg.CloudURL,
+			CloudPIN:    cfg.CloudPIN,
+			IntervalSec: cfg.CloudSyncSec,
+		}, cfg.CloudPIN == ""); err != nil {
+			logger.Warn("ignored invalid cloud preorder bridge flag", "err", err)
+		}
+	}
+
 	var uiFS fs.FS
 	if cfg.DevUIDir != "" {
 		uiFS = os.DirFS(cfg.DevUIDir)
@@ -78,7 +91,14 @@ func run(args []string) error {
 	}
 
 	broker := events.NewBroker()
+	bridge := syncbridge.New(st, broker, logger)
 	handler := api.NewServer(cfg, st, broker, uiFS)
+	handler.SetCloudBridge(bridge)
+
+	bridgeCtx, cancelBridge := context.WithCancel(context.Background())
+	defer cancelBridge()
+	bridge.Start(bridgeCtx)
+	defer bridge.Stop()
 
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
@@ -102,9 +122,12 @@ func run(args []string) error {
 		"db", cfg.DBPath,
 	)
 	if cfg.IsLANExposed() {
+		p := portSuffix(ln.Addr().String())
 		logger.Info("LAN multi-station URLs",
-			"pos", "http://<this-pc-ip>"+portSuffix(ln.Addr().String())+"/",
-			"customer_display", "http://<this-pc-ip>"+portSuffix(ln.Addr().String())+"/customer",
+			"pos", "http://<this-pc-ip>"+p+"/",
+			"packing_tablet", "http://<this-pc-ip>"+p+"/packing",
+			"pickup_tablet", "http://<this-pc-ip>"+p+"/pickup",
+			"customer_display", "http://<this-pc-ip>"+p+"/customer",
 			"lan_pin_enabled", cfg.LANPin != "",
 		)
 	}
@@ -134,6 +157,8 @@ func run(args []string) error {
 		return err
 	case <-sigCtx.Done():
 		logger.Info("shutting down Agry POS cleanly...")
+		cancelBridge()
+		bridge.Stop()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		return httpSrv.Shutdown(shutdownCtx)

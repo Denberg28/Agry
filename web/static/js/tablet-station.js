@@ -5,6 +5,9 @@
   const station = document.body.dataset.station === "pickup" ? "pickup" : "packing";
   const $ = (id) => document.getElementById(id);
 
+  const STATION_NAME_KEY = `agry_station_name_${station}`;
+  const DEFAULT_LANE_KEY = `agry_default_lane_${station}`;
+
   const state = {
     settings: { store_name: "Agri Drive Thru", currency_symbol: "₱", lanes: ["Lane 1", "Lane 2", "Walk-up"], sla_warn_sec: 180, sla_crit_sec: 360 },
     health: null,
@@ -12,7 +15,10 @@
     shift: null,
     orders: [],
     todayOrders: [],
+    stationName: station === "pickup" ? "Pickup Lane 1" : "Packing 1",
+    defaultLane: station === "pickup" ? "Lane 1" : "All",
     selectedLane: "All",
+    mineOnly: false,
     searchQuery: "",
     soundOn: true,
     knownQueueIds: new Set(),
@@ -133,7 +139,15 @@
 
   function renderTopBar() {
     const storeName = (state.settings && state.settings.store_name) || "Agri Drive Thru";
-    $("station-title").textContent = station === "packing" ? `${storeName} — Packing` : `${storeName} — Pickup`;
+    $("station-title").textContent = station === "packing" ? `${storeName} — ${state.stationName}` : `${storeName} — ${state.stationName}`;
+
+    const stBtn = $("btn-tablet-station");
+    if (stBtn) {
+      stBtn.textContent =
+        station === "pickup" && state.defaultLane && state.defaultLane !== "All"
+          ? `${state.stationName} (${state.defaultLane})`
+          : state.stationName;
+    }
 
     const authBtn = $("btn-tablet-auth");
     if (authBtn) {
@@ -167,10 +181,11 @@
           lane === "All"
             ? state.orders.length
             : state.orders.filter((o) => o.lane === lane).length;
+        const lockedMark = station === "pickup" && state.defaultLane === lane && lane !== "All" ? " ★" : "";
         return el("button", {
           type: "button",
           class: `lane-chip${state.selectedLane === lane ? " active" : ""}`,
-          text: `${lane} (${count})`,
+          text: `${lane}${lockedMark} (${count})`,
           onClick: () => {
             state.selectedLane = lane;
             renderLaneChips();
@@ -183,7 +198,7 @@
 
   function actorName() {
     if (state.admin && state.admin.authenticated && state.admin.username) return state.admin.username;
-    return station === "packing" ? "packing-tablet" : "pickup-tablet";
+    return state.stationName || (station === "packing" ? "Packing 1" : "Pickup Lane 1");
   }
 
   async function doTransition(ord, nextStatus, reason = "") {
@@ -198,6 +213,49 @@
       await syncAll();
     } catch (err) {
       toast(err.message, true);
+      await syncAll();
+    }
+  }
+
+  // Atomic Packing 1 vs Packing 2 Claim Lock: assigns station with expected_version first,
+  // preventing two packing tablets from accidentally double-packing the same order.
+  async function startPackingWithClaim(ord) {
+    try {
+      const assigned = await api.assignOrder(ord.id, {
+        assigned_packer: state.stationName,
+        expected_version: ord.version,
+        actor: actorName(),
+      });
+      await api.transitionOrder(ord.id, {
+        status: "PACKING",
+        expected_version: assigned.version,
+        actor: actorName(),
+      });
+      toast(`${ord.queue_number} claimed by ${state.stationName}`);
+      await syncAll();
+    } catch (err) {
+      const msg = String(err.message || "");
+      if (msg.toLowerCase().includes("conflict") || msg.toLowerCase().includes("modified")) {
+        toast("Already claimed by another packing station — refreshing...", true);
+      } else {
+        toast(msg, true);
+      }
+      await syncAll();
+    }
+  }
+
+  async function takeOverPackingOrder(ord) {
+    try {
+      await api.assignOrder(ord.id, {
+        assigned_packer: state.stationName,
+        expected_version: ord.version,
+        actor: actorName(),
+      });
+      toast(`${ord.queue_number} reassigned to ${state.stationName}`);
+      await syncAll();
+    } catch (err) {
+      toast(err.message, true);
+      await syncAll();
     }
   }
 
@@ -289,8 +347,15 @@
 
   function renderPackingStation() {
     const sym = state.settings.currency_symbol || "₱";
-    const filtered = state.orders.filter((o) => state.selectedLane === "All" || o.lane === state.selectedLane);
+    const laneFiltered = state.orders.filter((o) => state.selectedLane === "All" || o.lane === state.selectedLane);
+    const filtered = state.mineOnly
+      ? laneFiltered.filter((o) => o.status === "QUEUED" || !o.assigned_packer || o.assigned_packer === state.stationName)
+      : laneFiltered;
     $("packing-summary").textContent = `${filtered.length} active order${filtered.length === 1 ? "" : "s"}`;
+    if ($("btn-my-orders")) {
+      $("btn-my-orders").classList.toggle("active", state.mineOnly);
+      $("btn-my-orders").textContent = state.mineOnly ? `Mine (${state.stationName})` : "Mine Only";
+    }
 
     const groups = {
       QUEUED: filtered.filter((o) => o.status === "QUEUED"),
@@ -312,6 +377,9 @@
           const secs = elapsedSec(ord.created_at);
           const slaClass = secs >= (state.settings.sla_crit_sec || 360) ? "sla-crit" : secs >= (state.settings.sla_warn_sec || 180) ? "sla-warn" : "";
           const unweighed = (ord.items || []).filter((it) => it.weighted && !it.weight_verified).length;
+          const assigned = String(ord.assigned_packer || "").trim();
+          const isMine = assigned !== "" && assigned === state.stationName;
+          const isOther = assigned !== "" && assigned !== state.stationName;
 
           const itemNodes = (ord.items || []).map((it) =>
             el("li", { class: "t-item-row" }, [
@@ -339,25 +407,36 @@
               el("button", {
                 type: "button",
                 class: "t-btn t-btn-primary t-btn-grow",
-                text: "Start Packing",
-                onClick: () => doTransition(ord, "PACKING"),
+                text: `Claim & Start (${state.stationName})`,
+                onClick: () => startPackingWithClaim(ord),
               })
             );
           } else if (stage === "PACKING") {
-            actions.push(
-              el("button", {
-                type: "button",
-                class: "t-btn t-btn-primary t-btn-grow",
-                text: unweighed > 0 ? `Mark Ready (${unweighed} scale)` : "Mark Ready",
-                onClick: () => doTransition(ord, "READY"),
-              }),
-              el("button", {
-                type: "button",
-                class: "t-btn t-btn-sm",
-                text: "Recall",
-                onClick: () => doTransition(ord, "QUEUED", "Recalled from packing tablet"),
-              })
-            );
+            if (isOther) {
+              actions.push(
+                el("button", {
+                  type: "button",
+                  class: "t-btn t-btn-warn t-btn-grow",
+                  text: `Take Over from ${assigned}`,
+                  onClick: () => takeOverPackingOrder(ord),
+                })
+              );
+            } else {
+              actions.push(
+                el("button", {
+                  type: "button",
+                  class: "t-btn t-btn-primary t-btn-grow",
+                  text: unweighed > 0 ? `Mark Ready (${unweighed} scale)` : "Mark Ready",
+                  onClick: () => doTransition(ord, "READY"),
+                }),
+                el("button", {
+                  type: "button",
+                  class: "t-btn t-btn-sm",
+                  text: "Recall",
+                  onClick: () => doTransition(ord, "QUEUED", "Recalled from packing tablet"),
+                })
+              );
+            }
           } else {
             actions.push(
               el("button", {
@@ -369,13 +448,15 @@
             );
           }
 
-          return el("article", { class: `t-card${stage === "READY" ? " is-ready" : ""}` }, [
+          return el("article", { class: `t-card${stage === "READY" ? " is-ready" : ""}${isOther && stage === "PACKING" ? " is-claimed-other" : ""}` }, [
             el("div", { class: "t-card-head" }, [
               el("div", {}, [
                 el("div", { class: "t-queue", text: ord.queue_number }),
                 el("div", { class: "t-badges" }, [
                   el("span", { class: "t-badge", text: ord.lane }),
                   el("span", { class: `t-badge ${ord.payment_status === "PAID" ? "paid" : "unpaid"}`, text: ord.payment_status }),
+                  isMine ? el("span", { class: "t-badge mine", text: `Mine: ${assigned}` }) : null,
+                  isOther ? el("span", { class: "t-badge claimed-other", text: `Claimed: ${assigned}` }) : null,
                   ord.claim_code ? el("span", { class: "t-badge", text: `CLAIM ${ord.claim_code}` }) : null,
                 ]),
               ]),
@@ -779,6 +860,111 @@
     );
   }
 
+  function initStationIdentity() {
+    const params = new URLSearchParams(window.location.search || "");
+    let name = params.get("station") || "";
+    let lane = params.get("lane") || "";
+
+    if (!name && window.AgriTablet && typeof window.AgriTablet.getStationName === "function") {
+      try {
+        name = String(window.AgriTablet.getStationName() || "").trim();
+      } catch (_) {}
+    }
+    if (!lane && window.AgriTablet && typeof window.AgriTablet.getDefaultLane === "function") {
+      try {
+        lane = String(window.AgriTablet.getDefaultLane() || "").trim();
+      } catch (_) {}
+    }
+    if (!name) name = localStorage.getItem(STATION_NAME_KEY) || (station === "pickup" ? "Pickup Lane 1" : "Packing 1");
+    if (!lane) lane = localStorage.getItem(DEFAULT_LANE_KEY) || (station === "pickup" ? "Lane 1" : "All");
+
+    state.stationName = name;
+    state.defaultLane = lane;
+    if (station === "pickup" && lane && lane !== "All") {
+      state.selectedLane = lane;
+    }
+  }
+
+  function openStationConfigModal() {
+    const nameIn = el("input", {
+      class: "t-input",
+      type: "text",
+      placeholder: station === "pickup" ? "Pickup Lane 1" : "Packing 1",
+      value: state.stationName,
+    });
+    const laneSel = el(
+      "select",
+      { class: "t-input" },
+      ["All", ...(state.settings.lanes || ["Lane 1", "Lane 2", "Walk-up"])].map((l) => {
+        const opt = el("option", { value: l, text: l === "All" ? "All Lanes (Unlocked)" : `Sticky Lock: ${l}` });
+        if (l === state.defaultLane) opt.selected = true;
+        return opt;
+      })
+    );
+
+    const presets =
+      station === "pickup"
+        ? [
+            { label: "Pickup Lane 1", lane: "Lane 1" },
+            { label: "Pickup Lane 2", lane: "Lane 2" },
+            { label: "Pickup Walkup", lane: "Walk-up" },
+          ]
+        : [
+            { label: "Packing 1", lane: "All" },
+            { label: "Packing 2", lane: "All" },
+          ];
+
+    const presetRow = el(
+      "div",
+      { class: "t-chip-grid" },
+      presets.map((p) =>
+        el("button", {
+          type: "button",
+          class: "t-btn t-btn-sm",
+          text: p.label,
+          onClick: () => {
+            nameIn.value = p.label;
+            laneSel.value = p.lane;
+          },
+        })
+      )
+    );
+
+    const body = [
+      el("div", { style: "font-size: 13px; color: var(--ui-ink-muted);", text: "Quick 5-Tablet Booth Preset:" }),
+      presetRow,
+      el("div", { style: "font-size: 13px; font-weight: 700;", text: "Station Name" }),
+      nameIn,
+    ];
+    if (station === "pickup") {
+      body.push(el("div", { style: "font-size: 13px; font-weight: 700;", text: "Sticky Default Lane" }), laneSel);
+    }
+
+    openModal("Tablet Station Role", body, [
+      el("button", {
+        type: "button",
+        class: "t-btn t-btn-primary t-btn-grow",
+        text: "Save Station Role",
+        onClick: () => {
+          const nextName = nameIn.value.trim() || (station === "pickup" ? "Pickup Lane 1" : "Packing 1");
+          const nextLane = station === "pickup" ? laneSel.value || "All" : "All";
+          state.stationName = nextName;
+          state.defaultLane = nextLane;
+          localStorage.setItem(STATION_NAME_KEY, nextName);
+          localStorage.setItem(DEFAULT_LANE_KEY, nextLane);
+          if (station === "pickup") {
+            state.selectedLane = nextLane;
+          }
+          renderTopBar();
+          renderLaneChips();
+          renderStation();
+          closeModal();
+          toast(`Station set: ${nextName}${station === "pickup" && nextLane !== "All" ? ` (${nextLane})` : ""}`);
+        },
+      }),
+    ]);
+  }
+
   async function syncAll() {
     try {
       const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
@@ -802,9 +988,11 @@
         state.shift = res[5] ? res[5].shift : null;
       }
 
-      // Chime when a new order enters QUEUED (packing) or READY (pickup)
+      // Chime when a new order enters QUEUED (packing) or READY in this tablet's active lane (pickup)
       const watchStatus = station === "packing" ? "QUEUED" : "READY";
-      const watched = state.orders.filter((o) => o.status === watchStatus);
+      const watched = state.orders.filter(
+        (o) => o.status === watchStatus && (state.selectedLane === "All" || o.lane === state.selectedLane)
+      );
       if (state.initialLoaded) {
         const hasNew = watched.some((o) => !state.knownQueueIds.has(o.id));
         if (hasNew) playAlertTone();
@@ -833,6 +1021,18 @@
         const nativePin = window.AgriTablet.getPin();
         if (nativePin) localStorage.setItem("agry_lan_pin", nativePin);
       } catch (_) {}
+    }
+
+    initStationIdentity();
+
+    if ($("btn-tablet-station")) {
+      $("btn-tablet-station").addEventListener("click", openStationConfigModal);
+    }
+    if ($("btn-my-orders")) {
+      $("btn-my-orders").addEventListener("click", () => {
+        state.mineOnly = !state.mineOnly;
+        renderPackingStation();
+      });
     }
 
     $("btn-sound").addEventListener("click", () => {

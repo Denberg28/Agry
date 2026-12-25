@@ -16,7 +16,7 @@ import (
 // and server timeouts. Keep DefaultListenAddr loopback-only for offline safety.
 const (
 	AppName            = "Agri Drive Thru"
-	AppVersion         = "1.0.0-rc.8"
+	AppVersion         = "1.0.0-rc.9"
 	APIContractVersion = "1.0.0"
 	DefaultListenAddr  = "127.0.0.1:8787"
 	DefaultDBFileName  = "agry.db"
@@ -27,15 +27,18 @@ const (
 
 // Config holds the resolved runtime configuration for an Agry POS process.
 type Config struct {
-	ListenAddr  string `json:"listen_addr"`
-	DataDir     string `json:"data_dir"`
-	DBPath      string `json:"db_path"`
-	LANPin      string `json:"lan_pin,omitempty"`
-	OpenBrowser bool   `json:"open_browser"`
-	DevUIDir    string `json:"dev_ui_dir,omitempty"`
-	ConfigFile  string `json:"-"`
-	ShowVersion bool   `json:"-"`
-	RestoreFrom string `json:"-"`
+	ListenAddr   string `json:"listen_addr"`
+	DataDir      string `json:"data_dir"`
+	DBPath       string `json:"db_path"`
+	LANPin       string `json:"lan_pin,omitempty"`
+	CloudURL     string `json:"cloud_url,omitempty"`
+	CloudPIN     string `json:"cloud_pin,omitempty"`
+	CloudSyncSec int    `json:"cloud_sync_sec,omitempty"`
+	OpenBrowser  bool   `json:"open_browser"`
+	DevUIDir     string `json:"dev_ui_dir,omitempty"`
+	ConfigFile   string `json:"-"`
+	ShowVersion  bool   `json:"-"`
+	RestoreFrom  string `json:"-"`
 }
 
 // Config — Default data directory resolution
@@ -95,6 +98,12 @@ func Load(args []string) (Config, error) {
 	if v := strings.TrimSpace(os.Getenv("AGRY_LAN_PIN")); v != "" {
 		cfg.LANPin = v
 	}
+	if v := strings.TrimSpace(os.Getenv("AGRY_CLOUD_URL")); v != "" {
+		cfg.CloudURL = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AGRY_CLOUD_PIN")); v != "" {
+		cfg.CloudPIN = v
+	}
 	if v := strings.TrimSpace(os.Getenv("AGRY_NO_BROWSER")); v == "1" || strings.EqualFold(v, "true") {
 		cfg.OpenBrowser = false
 	}
@@ -106,6 +115,9 @@ func Load(args []string) (Config, error) {
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "Directory for local offline database and backups")
 	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "Explicit SQLite database file path (overrides --data-dir)")
 	fs.StringVar(&cfg.LANPin, "lan-pin", cfg.LANPin, "Optional shared PIN required on mutating requests (X-Agry-Pin)")
+	fs.StringVar(&cfg.CloudURL, "cloud-url", cfg.CloudURL, "Optional Cloudflare Worker URL to pull online 4G customer preorders")
+	fs.StringVar(&cfg.CloudPIN, "cloud-pin", cfg.CloudPIN, "Optional X-Agry-Pin for the Cloudflare Worker preorder bridge")
+	fs.IntVar(&cfg.CloudSyncSec, "cloud-sync-sec", cfg.CloudSyncSec, "Cloud preorder poll interval in seconds (5..120)")
 	fs.StringVar(&cfg.DevUIDir, "dev-ui", cfg.DevUIDir, "Serve web UI from local directory instead of embedded assets")
 	fs.BoolVar(&noBrowser, "no-browser", !cfg.OpenBrowser, "Do not auto-open the Windows app window on startup")
 	fs.BoolVar(&cfg.ShowVersion, "version", false, "Print version and exit")

@@ -257,6 +257,11 @@ export const api = {
       headers: { "Content-Type": "text/csv" },
       body: csvText,
     }),
+
+  // Cloud Pre-Order Sync Bridge (Option 1 Router: Local LAN + Online 4G Preorders)
+  cloudSyncStatus: () => request("/api/v1/cloud-sync/status"),
+  updateCloudSyncConfig: (payload) => request("/api/v1/cloud-sync/config", { method: "PUT", body: payload }),
+  triggerCloudSync: () => request("/api/v1/cloud-sync/trigger", { method: "POST" }),
 };
 
 // Connection — Live SSE on local Windows hub, smart visibility-aware polling on Cloudflare Workers
