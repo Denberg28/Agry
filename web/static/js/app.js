@@ -66,6 +66,8 @@ const state = {
     items: [], // { product_id, sku, name, unit, weighted, price_cents, qty_milli, notes }
   },
   submitting: false,
+  cashRegister: null,
+  modalLocked: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -102,12 +104,15 @@ function applyTheme(theme) {
 
 function openModal(title, bodyNodes, actionNodes = [], options = {}) {
   const panel = $("modal-panel");
+  const locked = Boolean(options && options.locked);
+  state.modalLocked = locked;
   panel.classList.toggle("modal-wide", Boolean(options && options.wide));
+  const headChildren = [el("h3", { text: title })];
+  if (!locked) {
+    headChildren.push(el("button", { class: "btn btn-sm btn-ghost", type: "button", text: "Close", onClick: () => closeModal() }));
+  }
   const children = [
-    el("div", { class: "modal-head" }, [
-      el("h3", { text: title }),
-      el("button", { class: "btn btn-sm btn-ghost", type: "button", text: "Close", onClick: closeModal }),
-    ]),
+    el("div", { class: "modal-head" }, headChildren),
     ...bodyNodes.filter(Boolean),
   ];
   if (actionNodes.length) {
@@ -117,10 +122,143 @@ function openModal(title, bodyNodes, actionNodes = [], options = {}) {
   $("modal-backdrop").classList.remove("hidden");
 }
 
-function closeModal() {
+function closeModal(force = false) {
+  if (state.modalLocked && !force) return;
+  state.modalLocked = false;
   $("modal-backdrop").classList.add("hidden");
   $("modal-panel").classList.remove("modal-wide");
   $("modal-panel").replaceChildren();
+}
+
+// ==========================================================================
+// POS — Cash Register Open & Next-Transaction Confirmation Gate
+// Automatically triggers the RJ11 cash drawer pulse (best-effort) + opens the
+// Print Receipt popup on cash payment, and holds next transactions until the
+// cashier closes the cash register to confirm readiness for the next customer.
+// ==========================================================================
+const CASH_REGISTER_STORAGE_KEY = "agry_cash_register_open_v1";
+
+function saveCashRegisterState() {
+  try {
+    if (state.cashRegister && state.cashRegister.open) {
+      sessionStorage.setItem(CASH_REGISTER_STORAGE_KEY, JSON.stringify(state.cashRegister));
+    } else {
+      sessionStorage.removeItem(CASH_REGISTER_STORAGE_KEY);
+    }
+  } catch (_) {}
+}
+
+function restoreCashRegisterState() {
+  try {
+    const raw = sessionStorage.getItem(CASH_REGISTER_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.open && parsed.orderId) {
+      state.cashRegister = parsed;
+      renderCashRegisterBanner();
+    }
+  } catch (_) {}
+}
+
+function isCashRegisterOpen() {
+  return Boolean(state.cashRegister && state.cashRegister.open);
+}
+
+function playCashRegisterTone() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC();
+    const now = ctx.currentTime;
+    const notes = [880, 1318.5];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, now + idx * 0.09);
+      gain.gain.setValueAtTime(0.12, now + idx * 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.09);
+      osc.stop(now + idx * 0.09 + 0.25);
+    });
+    setTimeout(() => ctx.close().catch(() => {}), 600);
+  } catch (_) {}
+}
+
+function renderCashRegisterBanner() {
+  const banner = $("cash-register-banner");
+  const label = $("cash-register-banner-label");
+  if (!banner) return;
+  const cr = state.cashRegister;
+  if (!cr || !cr.open) {
+    banner.classList.add("hidden");
+    return;
+  }
+  const sym = (state.settings && state.settings.currency_symbol) || "₱";
+  if (label) {
+    label.textContent = `Cash Register OPEN — ${cr.queueNumber || `Order #${cr.orderId}`} · Change Due: ${formatMoney(cr.changeCents || 0, sym)} — Close cash register to confirm next transaction.`;
+  }
+  banner.classList.remove("hidden");
+}
+
+function requireClosedCashRegister(actionLabel = "start the next transaction") {
+  if (!isCashRegisterOpen()) return true;
+  toast(`Cash register is open — close cash register first to ${actionLabel}.`, true);
+  if (state.cashRegister && state.cashRegister.orderId) {
+    openReceiptModal(state.cashRegister.orderId, null, { cashRegisterFlow: true });
+  }
+  return false;
+}
+
+async function openCashRegisterAfterCashPayment(order) {
+  if (!order || !order.id) return;
+  state.cashRegister = {
+    open: true,
+    orderId: order.id,
+    queueNumber: order.queue_number || `#${order.id}`,
+    totalCents: Number(order.total_cents) || 0,
+    tenderedCents: Number(order.amount_tendered_cents) || Number(order.total_cents) || 0,
+    changeCents: Number(order.change_cents) || 0,
+    drawerKickStatus: "software_register",
+    drawerKickNote: "Cash register open — count change & close drawer to confirm next transaction.",
+    openedAt: new Date().toISOString(),
+  };
+  saveCashRegisterState();
+  renderCashRegisterBanner();
+  playCashRegisterTone();
+
+  // Best-effort hardware RJ11 cash drawer open pulse via configured ESC/POS printer
+  try {
+    await api.kickCashDrawer(`Cash payment ${state.cashRegister.queueNumber}`);
+    if (state.cashRegister && state.cashRegister.orderId === order.id) {
+      state.cashRegister.drawerKickStatus = "hardware_kicked";
+      state.cashRegister.drawerKickNote = "RJ11 Cash Drawer opened automatically — close drawer to confirm next transaction.";
+      saveCashRegisterState();
+    }
+  } catch (_) {
+    // Browser-only mode or drawer kick disabled: keep on-screen Cash Register Open gate active
+  }
+
+  await openReceiptModal(order.id, null, { cashRegisterFlow: true });
+}
+
+function closeCashRegisterAndConfirmNext() {
+  state.cashRegister = null;
+  saveCashRegisterState();
+  renderCashRegisterBanner();
+  closeModal(true);
+  if (state.draft.items.length > 0) {
+    resetDraft();
+  }
+  toast("Cash register closed — ready for next transaction");
+  if (state.view === "pos" && $("pos-search")) {
+    setTimeout(() => {
+      $("pos-search").focus();
+      $("pos-search").select();
+    }, 30);
+  }
 }
 
 // ==========================================================================
@@ -1000,6 +1138,7 @@ function resetDraft() {
 
 async function submitDraftOrder(paymentOptions = null) {
   if (!requireOpenShift("submit orders")) return;
+  if (!requireClosedCashRegister("submit orders")) return;
   if (!state.draft.items.length || state.submitting) return;
   state.submitting = true;
   renderTicket();
@@ -1032,7 +1171,9 @@ async function submitDraftOrder(paymentOptions = null) {
     resetDraft();
     toast(`Order ${created.queue_number} sent (${created.status} • ${created.payment_status})`);
     await syncAll();
-    if (paymentOptions && paymentOptions.showReceipt) {
+    if (paymentOptions && paymentOptions.method === "CASH") {
+      await openCashRegisterAfterCashPayment(created);
+    } else if (paymentOptions && paymentOptions.showReceipt) {
       openReceiptModal(created.id);
     }
   } catch (err) {
@@ -2103,9 +2244,10 @@ function activeOnlineProviderForMethod(method) {
 
 function openPaymentModal({ mode, order = null }) {
   if (!requireOpenShift("process payments")) return;
+  if (!requireClosedCashRegister("process payments")) return;
   const sym = state.settings.currency_symbol;
   const totalCents =
-    mode === "existing"
+    mode !== "draft" && order
       ? order.total_cents
       : computeTicketTotals(state.draft.items, state.draft.discountType, state.draft.discountValue, state.settings.tax_rate_bps).total;
 
@@ -2296,7 +2438,7 @@ function openPaymentModal({ mode, order = null }) {
         ref: refInput.value.trim(),
         tenderedCents,
         completeImmediately: completeCheck.checked,
-        showReceipt: completeCheck.checked,
+        showReceipt: selectedMethod === "CASH" || completeCheck.checked,
       });
     } else {
       try {
@@ -2311,7 +2453,11 @@ function openPaymentModal({ mode, order = null }) {
         closeModal();
         toast(`${updated.queue_number} paid (${formatMoney(updated.change_cents, sym)} change)`);
         await syncAll();
-        openReceiptModal(updated.id);
+        if (selectedMethod === "CASH") {
+          await openCashRegisterAfterCashPayment(updated);
+        } else {
+          openReceiptModal(updated.id);
+        }
       } catch (err) {
         if (!handleAdminAuthError(err)) {
           toast(err.message, true);
@@ -3086,7 +3232,7 @@ function printReceiptViaIframe(text, opts = {}) {
   setTimeout(cleanup, 60000);
 }
 
-async function openReceiptModal(orderId, requestedWidth) {
+async function openReceiptModal(orderId, requestedWidth, options = {}) {
   try {
     let hwCfg = state.hardwareConfig;
     let autoPrinter = state.hardwareAutoPrinter || "";
@@ -3117,6 +3263,69 @@ async function openReceiptModal(orderId, requestedWidth) {
       : originalText;
     let editedText = originalText;
     let editMode = false;
+
+    const isCashRegisterFlow = Boolean(
+      (options && options.cashRegisterFlow) ||
+      (state.cashRegister && state.cashRegister.open && Number(state.cashRegister.orderId) === Number(orderId))
+    );
+    const sym = (state.settings && state.settings.currency_symbol) || "₱";
+    let cashRegisterCard = null;
+    if (isCashRegisterFlow) {
+      const cr = state.cashRegister || {};
+      const ord = data.order || {};
+      const dueCents = typeof ord.total_cents === "number" ? ord.total_cents : cr.totalCents || 0;
+      const tenderedCents =
+        typeof ord.amount_tendered_cents === "number" && ord.amount_tendered_cents > 0
+          ? ord.amount_tendered_cents
+          : cr.tenderedCents || dueCents;
+      const changeCents =
+        typeof ord.change_cents === "number"
+          ? ord.change_cents
+          : cr.changeCents || Math.max(0, tenderedCents - dueCents);
+
+      const kickAgainBtn = el("button", {
+        class: "btn btn-sm",
+        type: "button",
+        text: "Kick Drawer",
+        title: "Send RJ11 cash drawer open pulse again",
+        onClick: async () => {
+          try {
+            await api.kickCashDrawer(`Re-open cash drawer ${ord.queue_number || orderId}`);
+            toast("Cash drawer open pulse sent");
+          } catch (err) {
+            toast(err.message, true);
+          }
+        },
+      });
+
+      cashRegisterCard = el("div", { class: "cash-register-card no-print" }, [
+        el("div", { class: "cash-register-card-head" }, [
+          el("div", { class: "cash-register-badge" }, [
+            el("span", { class: "tb-dot", "aria-hidden": "true" }),
+            el("span", { text: "Cash Register Open" }),
+          ]),
+          hwCfg && hwCfg.drawer_enabled ? kickAgainBtn : null,
+        ]),
+        el("div", {
+          style: "font-size: 12px; color: var(--ui-ink-secondary);",
+          text: cr.drawerKickNote || "Cash register open — hand receipt & change, then close cash register to confirm next transaction.",
+        }),
+        el("div", { class: "cash-register-kpis" }, [
+          el("div", { class: "cash-register-kpi" }, [
+            el("div", { class: "cash-register-kpi-label", text: "Amount Due" }),
+            el("div", { class: "cash-register-kpi-value money", text: formatMoney(dueCents, sym) }),
+          ]),
+          el("div", { class: "cash-register-kpi" }, [
+            el("div", { class: "cash-register-kpi-label", text: "Tendered" }),
+            el("div", { class: "cash-register-kpi-value money", text: formatMoney(tenderedCents, sym) }),
+          ]),
+          el("div", { class: "cash-register-kpi cash-register-kpi-change" }, [
+            el("div", { class: "cash-register-kpi-label", text: "Change Due" }),
+            el("div", { class: "cash-register-kpi-value money", text: formatMoney(changeCents, sym) }),
+          ]),
+        ]),
+      ]);
+    }
 
     const pre = el("pre", {
       id: "receipt-print-area",
@@ -3198,13 +3407,13 @@ async function openReceiptModal(orderId, requestedWidth) {
           class: `btn btn-sm${is58 ? " btn-primary" : ""}`,
           type: "button",
           text: "58mm",
-          onClick: () => openReceiptModal(orderId, 32),
+          onClick: () => openReceiptModal(orderId, 32, { cashRegisterFlow: isCashRegisterFlow }),
         }),
         el("button", {
           class: `btn btn-sm${!is58 ? " btn-primary" : ""}`,
           type: "button",
           text: "80mm",
-          onClick: () => openReceiptModal(orderId, 42),
+          onClick: () => openReceiptModal(orderId, 42, { cashRegisterFlow: isCashRegisterFlow }),
         }),
         editToggleBtn,
         resetCopyBtn,
@@ -3212,10 +3421,20 @@ async function openReceiptModal(orderId, requestedWidth) {
           class: "btn btn-sm",
           type: "button",
           text: "Template",
-          onClick: () => openReceiptEditorModal(() => openReceiptModal(orderId)),
+          onClick: () => openReceiptEditorModal(() => openReceiptModal(orderId, width, { cashRegisterFlow: isCashRegisterFlow })),
         }),
       ]),
     ]);
+
+    const closeRegisterBtn = isCashRegisterFlow
+      ? el("button", {
+          id: "btn-close-cash-register",
+          class: "btn btn-primary",
+          type: "button",
+          text: "Close Cash Register — Confirm Next Transaction",
+          onClick: () => closeCashRegisterAndConfirmNext(),
+        })
+      : null;
 
     const actions = [
       el("a", {
@@ -3231,7 +3450,7 @@ async function openReceiptModal(orderId, requestedWidth) {
         text: ".ESCPOS",
       }),
       el("button", {
-        class: hasDirectPrinter ? "btn btn-primary" : "btn btn-info",
+        class: !isCashRegisterFlow && hasDirectPrinter ? "btn btn-primary" : "btn btn-info",
         type: "button",
         text: "Thermal Print",
         onClick: async () => {
@@ -3249,7 +3468,7 @@ async function openReceiptModal(orderId, requestedWidth) {
         },
       }),
       el("button", {
-        class: hasDirectPrinter ? "btn" : "btn btn-primary",
+        class: !isCashRegisterFlow && !hasDirectPrinter ? "btn btn-primary" : "btn",
         type: "button",
         text: "Browser Print",
         onClick: () =>
@@ -3260,8 +3479,18 @@ async function openReceiptModal(orderId, requestedWidth) {
             barcodeCode: controlCode,
           }),
       }),
-    ];
-    openModal(`Receipt — ${data.order.queue_number}`, [widthSwitch, previewStage, editArea], actions);
+      closeRegisterBtn,
+    ].filter(Boolean);
+
+    const modalTitle = isCashRegisterFlow
+      ? `Cash Register Open & Receipt — ${data.order.queue_number}`
+      : `Receipt — ${data.order.queue_number}`;
+    openModal(modalTitle, [cashRegisterCard, widthSwitch, previewStage, editArea], actions, {
+      locked: isCashRegisterFlow,
+    });
+    if (closeRegisterBtn) {
+      setTimeout(() => closeRegisterBtn.focus(), 40);
+    }
   } catch (err) {
     toast(`Receipt failed: ${err.message}`, true);
   }
@@ -7295,6 +7524,16 @@ function bindEvents() {
   if ($("btn-banner-open-shift")) {
     $("btn-banner-open-shift").addEventListener("click", () => openCashierShiftModal());
   }
+  if ($("btn-banner-reopen-receipt")) {
+    $("btn-banner-reopen-receipt").addEventListener("click", () => {
+      if (state.cashRegister && state.cashRegister.orderId) {
+        openReceiptModal(state.cashRegister.orderId, null, { cashRegisterFlow: true });
+      }
+    });
+  }
+  if ($("btn-banner-close-register")) {
+    $("btn-banner-close-register").addEventListener("click", () => closeCashRegisterAndConfirmNext());
+  }
 
   // Prevent accidental popup dismissal when holding mouse down to select text inside a modal
   // and releasing the pointer outside on the backdrop.
@@ -7305,13 +7544,23 @@ function bindEvents() {
   $("modal-backdrop").addEventListener("click", (e) => {
     const shouldClose = modalBackdropMouseDown && e.target === $("modal-backdrop");
     modalBackdropMouseDown = false;
-    if (shouldClose) closeModal();
+    if (shouldClose) {
+      if (state.modalLocked) {
+        toast("Close cash register first to confirm next transaction");
+      } else {
+        closeModal();
+      }
+    }
   });
 
   // POS — Keyboard shortcuts for rapid drive-thru booth operation
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !$("modal-backdrop").classList.contains("hidden")) {
-      closeModal();
+      if (state.modalLocked) {
+        toast("Close cash register first to confirm next transaction");
+      } else {
+        closeModal();
+      }
       return;
     }
     if (!$("modal-backdrop").classList.contains("hidden")) return;
@@ -7327,10 +7576,10 @@ function bindEvents() {
       $("pos-search").select();
     } else if (e.key === "F9" && state.draft.items.length > 0) {
       e.preventDefault();
-      if (requireOpenShift("submit orders")) submitDraftOrder(null);
+      if (requireOpenShift("submit orders") && requireClosedCashRegister("submit orders")) submitDraftOrder(null);
     } else if (e.key === "F10" && state.draft.items.length > 0) {
       e.preventDefault();
-      if (requireOpenShift("process payments")) openPaymentModal({ mode: "draft" });
+      if (requireOpenShift("process payments") && requireClosedCashRegister("process payments")) openPaymentModal({ mode: "draft" });
     }
   });
 }
@@ -7349,6 +7598,7 @@ setInterval(() => {
 initTheme();
 restoreCachedCatalog();
 restoreDraftFromStorage();
+restoreCashRegisterState();
 bindEvents();
 
 window.addEventListener("online", async () => {

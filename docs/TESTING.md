@@ -182,6 +182,13 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
   - `VERSION=1.0.0-rc.11 ./scripts/build-windows.sh` — **PASS** (`dist/agry-v1.0.0-rc.11-windows-amd64.zip` including `setup-booth-network.bat`, `CGO_ENABLED=0`, ZIP SHA256 `5e83da56feeca0d19a5f3cbc1db306832588b9bf90c7bdfee878587c4bc6b780`, `agry.exe` SHA256 `54600b312a8c420f092d026f39a20f0afee179bca1d6b1fb62cc2018340857d7`).
   - `VERSION=1.0.0-rc.11 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for `agri-packing-tablet-v1.0.0-rc.11.apk` & `agri-pickup-tablet-v1.0.0-rc.11.apk`).
   - Physical Windows PC + Wi-Fi Modem LAN + 5 Android tablets + RP21 58mm HIL remain **PENDING FIELD VALIDATION** (`-rc.11` prerelease tier retained until physical booth sign-off).
+- **2026-12-25 (`v1.0.0-rc.12`, Auto Cash Register Open, Receipt Popup & Close-to-Confirm Next Transaction):**
+  - `gofmt -l .` (clean), `go vet ./...`, `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...`, and `go test -race -count=1 ./...` — **PASS** across all 9 tested Go packages.
+  - `node --check web/static/js/{app,api,customer,preorder,tablet-station}.js scripts/contract-parity.mjs`, `npm run typecheck`, `npm test` (14/14 Vitest PASS), `npm run db:migrate:local`, `npm run build` (`315.32 KiB` / `65.16 KiB` gzipped, 23 static assets), and live dual-runtime `npm run test:contract` — **PASS**.
+  - `VERSION=1.0.0-rc.12 ./scripts/build-windows.sh` — **PASS** (`dist/agry-v1.0.0-rc.12-windows-amd64.zip`, `CGO_ENABLED=0`, ZIP SHA256 `0a8afda9d7f946e48d9a9b1aa7bffb9c39b0d52b2cfa260b3e2f382a80681f43`, `agry.exe` SHA256 `2172b25de44abc160d893f450d4844caee112ff7d9812955e1b88793530b4179`).
+  - `VERSION=1.0.0-rc.12 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for `agri-packing-tablet-v1.0.0-rc.12.apk` & `agri-pickup-tablet-v1.0.0-rc.12.apk`).
+  - Physical Windows PC + RJ11 cash drawer kick + RP21 58mm print + 5-tablet booth HIL remain **PENDING FIELD VALIDATION** (`-rc.12` prerelease tier retained until physical booth sign-off).
+
 
 
 

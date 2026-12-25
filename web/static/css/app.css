@@ -236,6 +236,112 @@ kbd {
   border-bottom-color: rgba(248, 113, 113, 0.35);
 }
 
+/* UI — Cash Register Open Lock & Change Due Banner */
+.cash-register-banner {
+  background: #fffbeb;
+  color: #92400e;
+  border-bottom: 1px solid #fcd34d;
+  padding: 6px var(--space-4);
+  font-size: 12.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-shrink: 0;
+}
+
+.cash-register-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cash-register-banner .tb-dot {
+  background: #d97706;
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.22);
+}
+
+[data-theme="dark"] .cash-register-banner {
+  background: rgba(120, 53, 15, 0.48);
+  color: #fde68a;
+  border-bottom-color: rgba(251, 191, 36, 0.35);
+}
+
+.cash-register-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 2px solid #d97706;
+  background: #fffbeb;
+  margin-bottom: 10px;
+}
+
+[data-theme="dark"] .cash-register-card {
+  background: rgba(120, 53, 15, 0.34);
+  border-color: #f59e0b;
+}
+
+.cash-register-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cash-register-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #92400e;
+}
+
+[data-theme="dark"] .cash-register-badge {
+  color: #fde68a;
+}
+
+.cash-register-badge .tb-dot {
+  background: #d97706;
+}
+
+.cash-register-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cash-register-kpi {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+}
+
+.cash-register-kpi-label {
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.cash-register-kpi-value {
+  font-size: 15px;
+  font-weight: 800;
+  margin-top: 2px;
+  color: var(--ui-ink);
+}
+
+.cash-register-kpi-change .cash-register-kpi-value {
+  font-size: 18px;
+  color: var(--ui-primary);
+}
+
 /* Grey out all active POS transactions when Shift is Closed */
 .shift-closed-lock .pos-catalog,
 .shift-closed-lock .ticket-rail,

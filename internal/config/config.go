@@ -16,7 +16,7 @@ import (
 // and server timeouts. Keep DefaultListenAddr loopback-only for offline safety.
 const (
 	AppName            = "Agri Drive Thru"
-	AppVersion         = "1.0.0-rc.11"
+	AppVersion         = "1.0.0-rc.12"
 	APIContractVersion = "1.0.0"
 	DefaultListenAddr  = "127.0.0.1:8787"
 	DefaultDBFileName  = "agry.db"

@@ -568,7 +568,7 @@ import { api, connectEvents, getStoredPin, setStoredPin, setAdminToken } from ".
               return;
             }
             try {
-              await api.payOrder(ord.id, {
+              const paid = await api.payOrder(ord.id, {
                 payment_method: methodSel.value,
                 payment_ref: refInput.value.trim(),
                 amount_tendered_cents: methodSel.value === "CASH" ? tendered : total,
@@ -577,8 +577,42 @@ import { api, connectEvents, getStoredPin, setStoredPin, setAdminToken } from ".
                 actor: actorName(),
               });
               closeModal();
-              toast(`Paid ${ord.queue_number}`);
               await syncAll();
+              if (methodSel.value === "CASH") {
+                api.kickCashDrawer(`Tablet cash payment ${ord.queue_number}`).catch(() => {});
+                const change = Math.max(0, (paid && typeof paid.change_cents === "number" ? paid.change_cents : tendered - total));
+                openModal(
+                  `Cash Register Open — ${ord.queue_number}`,
+                  [
+                    el("div", {
+                      style: "padding:12px; border-radius:10px; border:2px solid #d97706; background:#fffbeb; color:#92400e; text-align:center;",
+                    }, [
+                      el("div", { style: "font-size:12px; font-weight:800; text-transform:uppercase;", text: "Cash Register Open" }),
+                      el("div", { style: "font-size:1.6rem; font-weight:900; margin-top:4px; color:#1b5e3a;", text: `Change Due: ${formatMoney(change, sym)}` }),
+                      el("div", { style: "font-size:13px; margin-top:4px;", text: `Due: ${formatMoney(total, sym)} · Tendered: ${formatMoney(tendered, sym)}` }),
+                    ]),
+                  ],
+                  [
+                    el("button", {
+                      type: "button",
+                      class: "t-btn",
+                      text: "Print Receipt",
+                      onClick: () => printOnWindowsHub(paid || ord),
+                    }),
+                    el("button", {
+                      type: "button",
+                      class: "t-btn t-btn-primary t-btn-grow",
+                      text: "Close Cash Register — Next Transaction",
+                      onClick: () => {
+                        closeModal();
+                        toast("Cash register closed — ready for next transaction");
+                      },
+                    }),
+                  ]
+                );
+              } else {
+                toast(`Paid ${ord.queue_number}`);
+              }
             } catch (err) {
               toast(err.message, true);
             }

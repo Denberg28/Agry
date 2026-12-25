@@ -2,6 +2,17 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.12] — 2026-12-25 (Commercial Release Candidate — Auto Cash Register Open, Receipt Popup & Close-to-Confirm Next Transaction)
+
+### Added
+- **Automatic Cash Register Open & Print Receipt Popup on Cash Payment (`web/static/index.html`, `web/static/css/app.css`, `web/static/js/app.js`, `web/static/js/tablet-station.js`)**:
+  - Clicking **Confirm Cash Payment** (for both **Pay & Send** draft orders and collecting payment on existing orders) now automatically triggers the hardware RJ11 cash drawer pulse (`POST /api/v1/hardware/drawer/kick`, best-effort so browser-only mode stays uninterrupted), plays a cash-register bell chime, and immediately pops up the **Cash Register Open & Receipt** modal showing **Amount Due**, **Tendered**, and large highlighted **Change Due** above the centered 58mm/80mm receipt preview with **Thermal Print** and **Browser Print**.
+  - Added a locked **Cash Register Close Confirmation Gate** (`#btn-close-cash-register`, `#cash-register-banner`, persisted in `sessionStorage`): next transactions (`Send to Packing`, `Pay & Send`, `Pay`, `F9`/`F10`) are held until the cashier clicks **`Close Cash Register — Confirm Next Transaction`** (or presses `Enter`), closing the register state and focusing the POS search bar for the next customer.
+  - Added matching **Cash Register Open & Receipt** confirmation popup after cash payments collected on **Pickup** tablets (`web/static/js/tablet-station.js`).
+
+### Fixed
+- **Existing-Order Payment Total Lookup (`web/static/js/app.js`)**: Fixed `openPaymentModal` total resolution when invoked with `{ mode: "order", order }` so non-draft payment modals always read `order.total_cents`.
+
 ## [1.0.0-rc.11] — 2026-12-25 (Commercial Release Candidate — Booth Wi-Fi Modem LAN & 5-Tablet Setup Mechanism + Tablet Sync Module Fix)
 
 ### Added
