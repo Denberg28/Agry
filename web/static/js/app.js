@@ -2926,6 +2926,7 @@ async function openReceiptModal(orderId, requestedWidth) {
       class: `receipt-pre${is58 ? " receipt-58mm" : ""}`,
       text: originalText,
     });
+    const previewStage = el("div", { class: "receipt-preview-stage" }, [pre]);
     const editArea = el("textarea", {
       class: "receipt-edit-area hidden",
       spellcheck: "false",
@@ -2954,7 +2955,7 @@ async function openReceiptModal(orderId, requestedWidth) {
     });
     editToggleBtn.addEventListener("click", () => {
       editMode = !editMode;
-      pre.classList.toggle("hidden", editMode);
+      previewStage.classList.toggle("hidden", editMode);
       editArea.classList.toggle("hidden", !editMode);
       resetCopyBtn.classList.toggle("hidden", !editMode);
       editToggleBtn.textContent = editMode ? "Preview" : "Edit Copy";
@@ -3041,7 +3042,7 @@ async function openReceiptModal(orderId, requestedWidth) {
           }),
       }),
     ];
-    openModal(`Receipt — ${data.order.queue_number}`, [widthSwitch, pre, editArea], actions);
+    openModal(`Receipt — ${data.order.queue_number}`, [widthSwitch, previewStage, editArea], actions);
   } catch (err) {
     toast(`Receipt failed: ${err.message}`, true);
   }

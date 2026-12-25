@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${VERSION:-1.0.0-rc.6}"
+VERSION="${VERSION:-1.0.0-rc.7}"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
 STAGE_DIR="dist/agry-v${VERSION}-windows-amd64"
 ZIP_PATH="dist/agry-v${VERSION}-windows-amd64.zip"

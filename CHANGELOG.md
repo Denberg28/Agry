@@ -2,6 +2,11 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.7] — 2026-12-25 (Commercial Release Candidate — Centered Receipt Preview)
+
+### Changed
+- **Centered Thermal Receipt Preview (`web/static/css/app.css`, `web/static/js/app.js`)**: Centered the 58mm/80mm receipt slip horizontally inside `.receipt-preview-stage` as a crisp white paper card (`width: fit-content; margin: 0 auto;`) while preserving left-aligned monospace columns inside `<pre>`.
+
 ## [1.0.0-rc.6] — 2026-12-25 (Commercial Release Candidate — Booth Ergonomics, Meat Catalog, Stock Hold & 1cm Receipt Tail)
 
 ### Added
