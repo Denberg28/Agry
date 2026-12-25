@@ -158,6 +158,13 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
   - `node --check web/static/js/{app,api,customer,preorder}.js scripts/contract-parity.mjs`, `npm run typecheck`, `npm test` (14/14 Vitest PASS), `npm run db:migrate:local` (`0006_stock_hold_and_meat.sql` applied), `npm run build` (`301.10 KiB` / `61.67 KiB` gzipped), and live dual-runtime `npm run test:contract` (schema v8 parity) — **PASS**.
   - `VERSION=1.0.0-rc.6 ./scripts/build-windows.sh` — **PASS** (`dist/agry-v1.0.0-rc.6-windows-amd64.zip`, `CGO_ENABLED=0`, ZIP SHA256 `3df29751061c06460ba650f2d64a01441719b49746c93a40e9fd6d1f16da2e1f`, `agry.exe` SHA256 `3aebf382a533f4dbf0e16169524a4e49ef91ea85284849b32018d17de6805fb2`).
   - Physical Windows 10/11 booth HIL with RP21 58mm printer (`HIL-01`..`HIL-09`) remains **PENDING USER RE-TEST** (`-rc.6` prerelease tier retained until physical booth sign-off).
+- **2026-12-25 (`v1.0.0-rc.8`, Synced Packing & Pickup Android Tablet APKs + Catalog Admin Button):**
+  - `gofmt -l .` (clean), `go vet ./...`, `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...`, and `go test -race -count=1 ./...` — **PASS** across all 7 tested Go packages (`internal/api`, `internal/domain`, `internal/events`, `internal/hardware`, `internal/interop`, `internal/payments`, `internal/store`), including `TestTabletStationRoutesServed` (verifying embedded `/packing`, `/pickup`, `/css/tablet.css`, `/js/tablet-station.js`).
+  - `node --check web/static/js/{app,api,customer,preorder,tablet-station}.js scripts/contract-parity.mjs`, `npm run typecheck`, `npm test` (14/14 Vitest PASS), `npm run db:migrate:local`, `npm run build` (`301.10 KiB` / `61.67 KiB` gzipped, 23 static assets), and live dual-runtime `npm run test:contract` — **PASS**.
+  - `VERSION=1.0.0-rc.8 ./scripts/build-windows.sh` — **PASS** (`dist/agry-v1.0.0-rc.8-windows-amd64.zip`, `CGO_ENABLED=0`, ZIP SHA256 `695d72e9616b4bfd157203c62e625eafa6d26b955a95d47e2c8f79f4714ea04c`, `agry.exe` SHA256 `5a28c282b88e83ed974353184de235d6bb46c31e12854e201b41a7cd6564a944`).
+  - `VERSION=1.0.0-rc.8 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `aapt2 dump badging` & `apksigner verify` for Android API 24–35; `agri-packing-tablet-v1.0.0-rc.8.apk` `com.agridrivethru.packing` & `agri-pickup-tablet-v1.0.0-rc.8.apk` `com.agridrivethru.pickup`).
+  - Physical Android tablet Wi-Fi LAN sideload validation and physical Windows RP21 58mm booth HIL remain **PENDING FIELD VALIDATION** (`-rc.8` prerelease tier retained until physical tablet + RP21 sign-off).
+
 
 
 

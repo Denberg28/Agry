@@ -13,6 +13,7 @@ import (
 	"github.com/Denberg28/Agry/internal/domain"
 	"github.com/Denberg28/Agry/internal/events"
 	"github.com/Denberg28/Agry/internal/store"
+	"github.com/Denberg28/Agry/web"
 )
 
 func newTestAPIServer(t *testing.T, lanPin string) (*httptest.Server, *store.Store) {
@@ -308,5 +309,43 @@ func TestSecurityGuards(t *testing.T) {
 			t.Fatalf("expected 400 for malformed date query %q, got %d err=%v", bad, resp.StatusCode, err)
 		}
 		resp.Body.Close()
+	}
+}
+
+func TestTabletStationRoutesServed(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "tablet_routes.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	uiFS, err := web.StaticFS()
+	if err != nil {
+		t.Fatalf("load embedded static fs: %v", err)
+	}
+	srv := NewServer(config.Config{ListenAddr: "127.0.0.1:0", DBPath: dbPath}, st, events.NewBroker(), uiFS)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+
+	for _, tc := range []struct {
+		path   string
+		marker string
+	}{
+		{"/packing", `data-station="packing"`},
+		{"/pickup", `data-station="pickup"`},
+		{"/css/tablet.css", `.tablet-bar`},
+		{"/js/tablet-station.js", `AgriTablet`},
+	} {
+		resp, err := http.Get(ts.URL + tc.path)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s failed: status=%v err=%v", tc.path, resp, err)
+		}
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(resp.Body)
+		resp.Body.Close()
+		if !strings.Contains(buf.String(), tc.marker) {
+			t.Fatalf("GET %s response missing marker %s", tc.path, tc.marker)
+		}
 	}
 }

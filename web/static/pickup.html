@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#264638" />
+  <title>Agri Drive Thru — Pickup Tablet</title>
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/tablet.css" />
+</head>
+<body data-station="pickup">
+  <div class="tablet-shell">
+    <header class="tablet-bar">
+      <div class="tablet-brand">
+        <div class="tablet-mark" aria-hidden="true">AD</div>
+        <div>
+          <div class="tablet-title" id="station-title">Agri Pickup</div>
+          <div class="tablet-sub" id="station-sub">Touchscreen Pickup Window · Live LAN Sync</div>
+        </div>
+      </div>
+      <div class="tablet-tools">
+        <span id="shift-pill" class="t-pill t-pill-closed"><span class="t-dot"></span><span id="shift-pill-text">Shift: Closed</span></span>
+        <span id="sync-pill" class="t-pill t-pill-live"><span class="t-dot"></span><span id="sync-pill-text">Live</span></span>
+        <button id="btn-sound" class="t-pill" type="button">Sound: ON</button>
+        <button id="btn-tablet-auth" class="t-pill" type="button">Staff</button>
+        <button id="btn-tablet-pin" class="t-pill" type="button" style="display:none;">PIN</button>
+        <button id="btn-tablet-hub" class="t-pill" type="button" style="display:none;">Hub</button>
+        <button id="btn-tablet-refresh" class="t-pill" type="button">Refresh</button>
+        <button id="btn-tablet-theme" class="t-pill" type="button">Night</button>
+      </div>
+    </header>
+
+    <div class="tablet-filter-bar">
+      <div id="tablet-lane-chips" class="lane-chips"></div>
+      <input id="pickup-search" class="tablet-search" type="search" placeholder="Search Queue #, Plate, Claim..." autocomplete="off" />
+    </div>
+
+    <main class="tablet-main">
+      <div id="pickup-grid" class="pickup-grid"></div>
+      <details class="completed-drawer">
+        <summary id="completed-summary">Completed Today (0)</summary>
+        <div id="completed-list" class="completed-list"></div>
+      </details>
+    </main>
+  </div>
+
+  <div id="t-modal-backdrop" class="t-modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="t-modal-panel" class="t-modal"></div>
+  </div>
+  <div id="t-toast-stack" class="t-toast-stack" aria-live="polite"></div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/tablet-station.js"></script>
+</body>
+</html>

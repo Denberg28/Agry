@@ -320,6 +320,12 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("GET /preorder", func(w http.ResponseWriter, r *http.Request) {
 			s.serveStaticFile(w, r, "preorder.html", "text/html; charset=utf-8")
 		})
+		s.mux.HandleFunc("GET /packing", func(w http.ResponseWriter, r *http.Request) {
+			s.serveStaticFile(w, r, "packing.html", "text/html; charset=utf-8")
+		})
+		s.mux.HandleFunc("GET /pickup", func(w http.ResponseWriter, r *http.Request) {
+			s.serveStaticFile(w, r, "pickup.html", "text/html; charset=utf-8")
+		})
 		s.mux.HandleFunc("GET /manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
 			s.serveStaticFile(w, r, "manifest.webmanifest", "application/manifest+json; charset=utf-8")
 		})

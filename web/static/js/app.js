@@ -4427,7 +4427,7 @@ function renderCatalogTable() {
             id: "btn-admin-unlock",
             class: "btn btn-sm btn-primary",
             type: "button",
-            text: state.admin.authenticated ? "Switch Account" : "Staff Sign-In",
+            text: state.admin.authenticated ? "Switch Admin" : "Admin",
             onClick: () => openAdminLoginModal(),
           }),
         ])

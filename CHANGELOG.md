@@ -2,6 +2,21 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.8] — 2026-12-25 (Commercial Release Candidate — Synced Packing & Pickup Tablet APKs + Catalog Admin Button)
+
+### Added
+- **Synced Android Tablet APKs (`android/template/`, `scripts/build-android-apks.sh`, `.github/workflows/ci.yml`)**:
+  - Built two standalone, zipaligned, signed Android 7+ (`minSdk 24`, `targetSdk 35`) tablet APKs with zero external runtime dependencies:
+    - `agri-packing-tablet-v1.0.0-rc.8.apk` (`com.agridrivethru.packing`, launcher **Agri Packing**, opens `/packing`).
+    - `agri-pickup-tablet-v1.0.0-rc.8.apk` (`com.agridrivethru.pickup`, launcher **Agri Pickup**, opens `/pickup`).
+  - Features full-screen keep-awake kiosk shell, native **Auto-Scan Wi-Fi Hub** (`:8787/api/v1/health` local subnet discovery), persisted LAN PIN bridge (`window.AgriTablet`), automatic offline reconnect banner, and double-tap Back guard.
+- **Dedicated Touchscreen Station UIs (`web/static/packing.html`, `web/static/pickup.html`, `web/static/css/tablet.css`, `web/static/js/tablet-station.js`, `internal/api/server.go`)**:
+  - Added `GET /packing` and `GET /pickup` routes on `agry.exe` (and Cloudflare Worker assets) synced live via SSE (`/api/v1/events`) + 4s polling fallback, with 48px+ touch targets, Soft Sage & Eucalyptus + Night mode, audio chime alerts on new `QUEUED`/`READY` orders, touch weight-verification modal (with hub scale read), touch payment modal (`Exact`/`₱100`/`₱500`/`₱1000`/`₱2000`/`₱5000`), pickup release verification, and 1-tap hub thermal receipt printing.
+
+### Changed
+- **Catalog & Inventory Unlock Button (`web/static/js/app.js`)**: Renamed `Staff Sign-In` → **`Admin`** (`Switch Account` → **`Switch Admin`**) inside the Catalog & Inventory bar to match the topbar `Admin` control.
+- **CI Release Pipeline (`.github/workflows/ci.yml`)**: Added `build-android-apks` job so tagged GitHub Releases automatically publish both verified Android Tablet APKs and merged `SHA256SUMS.txt` alongside `agry-v*-windows-amd64.zip`.
+
 ## [1.0.0-rc.7] — 2026-12-25 (Commercial Release Candidate — Centered Receipt Preview)
 
 ### Changed

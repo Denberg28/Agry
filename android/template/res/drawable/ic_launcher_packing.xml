@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Agri Packing Tablet Launcher Icon — Soft Sage & Eucalyptus Crate Badge -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#264638"
+        android:pathData="M20,8 L88,8 C94.6,8 100,13.4 100,20 L100,88 C100,94.6 94.6,100 88,100 L20,100 C13.4,100 8,94.6 8,88 L8,20 C8,13.4 13.4,8 20,8 Z" />
+    <path
+        android:fillColor="#4A8B6E"
+        android:pathData="M54,22 L82,36 L54,50 L26,36 Z" />
+    <path
+        android:fillColor="#EBF4EF"
+        android:pathData="M26,42 L51,54 L51,84 L26,72 Z" />
+    <path
+        android:fillColor="#B8D8C6"
+        android:pathData="M82,42 L57,54 L57,84 L82,72 Z" />
+</vector>

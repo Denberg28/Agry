@@ -8,6 +8,10 @@
 *.bak
 *.zip
 *.tar.gz
+*.apk
+*.keystore
+*.jks
+android/.signing/
 
 # Local runtime data and logs
 /data/

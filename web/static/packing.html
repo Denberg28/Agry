@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#264638" />
+  <title>Agri Drive Thru — Packing Tablet</title>
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/tablet.css" />
+</head>
+<body data-station="packing">
+  <div class="tablet-shell">
+    <header class="tablet-bar">
+      <div class="tablet-brand">
+        <div class="tablet-mark" aria-hidden="true">AD</div>
+        <div>
+          <div class="tablet-title" id="station-title">Agri Packing</div>
+          <div class="tablet-sub" id="station-sub">Touchscreen Packing Bay · Live LAN Sync</div>
+        </div>
+      </div>
+      <div class="tablet-tools">
+        <span id="sync-pill" class="t-pill t-pill-live"><span class="t-dot"></span><span id="sync-pill-text">Live</span></span>
+        <button id="btn-sound" class="t-pill" type="button">Sound: ON</button>
+        <button id="btn-tablet-auth" class="t-pill" type="button">Staff</button>
+        <button id="btn-tablet-pin" class="t-pill" type="button" style="display:none;">PIN</button>
+        <button id="btn-tablet-hub" class="t-pill" type="button" style="display:none;">Hub</button>
+        <button id="btn-tablet-refresh" class="t-pill" type="button">Refresh</button>
+        <button id="btn-tablet-theme" class="t-pill" type="button">Night</button>
+      </div>
+    </header>
+
+    <div class="tablet-filter-bar">
+      <div id="tablet-lane-chips" class="lane-chips"></div>
+      <div style="font-size: 13px; font-weight: 700; color: var(--ui-ink-muted);" id="packing-summary">0 active orders</div>
+    </div>
+
+    <main class="tablet-main">
+      <div class="packing-board">
+        <section class="packing-col">
+          <div class="packing-col-head">
+            <span>Queued</span>
+            <span id="count-queued" class="col-count">0</span>
+          </div>
+          <div id="col-queued" class="packing-col-body"></div>
+        </section>
+
+        <section class="packing-col">
+          <div class="packing-col-head">
+            <span>Packing</span>
+            <span id="count-packing" class="col-count">0</span>
+          </div>
+          <div id="col-packing" class="packing-col-body"></div>
+        </section>
+
+        <section class="packing-col">
+          <div class="packing-col-head">
+            <span>Ready for Pickup</span>
+            <span id="count-ready" class="col-count">0</span>
+          </div>
+          <div id="col-ready" class="packing-col-body"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div id="t-modal-backdrop" class="t-modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="t-modal-panel" class="t-modal"></div>
+  </div>
+  <div id="t-toast-stack" class="t-toast-stack" aria-live="polite"></div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/tablet-station.js"></script>
+</body>
+</html>
