@@ -8,10 +8,40 @@ import (
 	"github.com/Denberg28/Agry/internal/domain"
 )
 
+// ReceiptMeta carries per-receipt runtime metadata captured from the active cashier shift
+// and packing assignment (not stored inside static store settings).
+type ReceiptMeta struct {
+	CashierName string
+	BaggerName  string
+	// SuppressTextBarcodeCode omits the ASCII *CODE* line when the thermal printer
+	// is about to emit a native hardware ESC/POS 1D barcode with HRI text below it.
+	SuppressTextBarcodeCode bool
+}
+
+// ExtractBaggerFromShiftNotes parses an optional "[Bagger: Name]" tag saved during shift opening.
+func ExtractBaggerFromShiftNotes(notes string) string {
+	idx := strings.Index(notes, "[Bagger:")
+	if idx < 0 {
+		return ""
+	}
+	rest := notes[idx+len("[Bagger:"):]
+	end := strings.Index(rest, "]")
+	if end < 0 {
+		return strings.TrimSpace(rest)
+	}
+	return strings.TrimSpace(rest[:end])
+}
+
 // Interop — Plain-text thermal receipt layout (58mm RP21 & 80mm compatible)
-// Default width 32 columns maximizes 58mm thermal rolls (48mm print head); pass width=42
-// for 80mm thermal printers. Honors all ReceiptTemplate toggles & custom entries.
+// Follows Philippine retail Sales Invoice hierarchy (Header, SN/MIN/PTU/SI, Tabular Items,
+// Totals & Payment, Customer Fill-In, VAT Breakdown, Cashier/Bagger, Trx/SI, Provider,
+// Statement, and SALE + 1D Control Barcode).
 func FormatReceiptText(order domain.Order, cfg domain.Settings, width int) string {
+	return FormatReceiptTextWithMeta(order, cfg, width, ReceiptMeta{})
+}
+
+// FormatReceiptTextWithMeta renders a thermal receipt incorporating active shift Cashier/Bagger metadata.
+func FormatReceiptTextWithMeta(order domain.Order, cfg domain.Settings, width int, meta ReceiptMeta) string {
 	tpl := domain.DefaultReceiptTemplate()
 	if cfg.ReceiptTemplate != nil {
 		tpl = cfg.ReceiptTemplate.Normalize()
@@ -25,6 +55,8 @@ func FormatReceiptText(order domain.Order, cfg domain.Settings, width int) strin
 
 	sep := strings.Repeat("-", width)
 	eq := strings.Repeat("=", width)
+	siNumber := domain.FormatSINumber(order.ID, tpl)
+	controlCode := domain.ComputeOrderControlCode(order, tpl)
 
 	headerTitle := tpl.HeaderTitle
 	if headerTitle == "" {
@@ -36,13 +68,29 @@ func FormatReceiptText(order domain.Order, cfg domain.Settings, width int) strin
 	}
 
 	var b strings.Builder
+
+	// 1. Centered Store / Business Header
 	if headerTitle != "" {
 		for _, line := range wrapWords(headerTitle, width) {
 			writeCenter(&b, line, width)
 		}
 	}
+	if tpl.OperatedBy != "" {
+		opLine := tpl.OperatedBy
+		if !strings.HasPrefix(strings.ToLower(opLine), "oprtd") && !strings.HasPrefix(strings.ToLower(opLine), "operated") {
+			opLine = "Oprtd by: " + opLine
+		}
+		for _, line := range wrapWords(opLine, width) {
+			writeCenter(&b, line, width)
+		}
+	}
 	if headerSub != "" {
 		for _, line := range wrapWords(headerSub, width) {
+			writeCenter(&b, line, width)
+		}
+	}
+	if tpl.TINLine != "" {
+		for _, line := range wrapWords(tpl.TINLine, width) {
 			writeCenter(&b, line, width)
 		}
 	}
@@ -58,40 +106,101 @@ func FormatReceiptText(order domain.Order, cfg domain.Settings, width int) strin
 		}
 	}
 
+	// 2. Terminal & Document Control Block (SN, MIN, PTU #, SI)
+	hasTermBlock := tpl.SerialNumber != "" || tpl.MINNumber != "" || tpl.PTUNumber != ""
+	if hasTermBlock {
+		b.WriteString("\n")
+		if tpl.SerialNumber != "" {
+			sn := tpl.SerialNumber
+			if !strings.HasPrefix(strings.ToUpper(sn), "SN:") {
+				sn = "SN:" + sn
+			}
+			for _, line := range wrapWords(sn, width) {
+				writeCenter(&b, line, width)
+			}
+		}
+		if tpl.MINNumber != "" {
+			mn := tpl.MINNumber
+			if !strings.HasPrefix(strings.ToUpper(mn), "MIN:") {
+				mn = "MIN:" + mn
+			}
+			for _, line := range wrapWords(mn, width) {
+				writeCenter(&b, line, width)
+			}
+		}
+		if tpl.PTUNumber != "" {
+			ptu := tpl.PTUNumber
+			if !strings.HasPrefix(strings.ToUpper(ptu), "PTU") {
+				ptu = "PTU #: " + ptu
+			}
+			for _, line := range wrapWords(ptu, width) {
+				writeCenter(&b, line, width)
+			}
+		}
+	}
+	if tpl.ShowTrxDetails {
+		writeKV(&b, "SI:", siNumber, width)
+	}
+
 	b.WriteString(eq + "\n")
+
+	// 3. Optional Drive-Thru Operational Header Lines
+	hasDriveThruMeta := false
 	if tpl.ShowQueueLane {
 		val := order.QueueNumber
 		if order.Lane != "" {
 			val += " (" + order.Lane + ")"
 		}
 		writeKV(&b, "Queue:", val, width)
+		hasDriveThruMeta = true
 	}
 	if order.ClaimCode != "" {
 		writeKV(&b, "Claim:", order.ClaimCode, width)
+		hasDriveThruMeta = true
 	}
 	if tpl.ShowCustomer && order.CustomerName != "" {
 		writeKV(&b, "Customer:", truncate(order.CustomerName, maxInt(8, width-10)), width)
+		hasDriveThruMeta = true
 	}
 	if tpl.ShowCustomer && order.PickupSlot != "" && order.Source == domain.SourcePreorder {
 		writeKV(&b, "Pickup:", order.PickupSlot, width)
+		hasDriveThruMeta = true
 	}
 	if tpl.ShowVehicle && order.VehicleTag != "" {
 		writeKV(&b, "Vehicle:", truncate(order.VehicleTag, maxInt(8, width-9)), width)
+		hasDriveThruMeta = true
 	}
 	if tpl.ShowOrderID {
 		writeKV(&b, "Order #:", fmt.Sprintf("%d", order.ID), width)
+		hasDriveThruMeta = true
 	}
 	if tpl.ShowStatus {
 		writeKV(&b, "Status:", string(order.Status)+"/"+string(order.PaymentStatus), width)
+		hasDriveThruMeta = true
 	}
 	if tpl.ShowTime && order.CreatedAt != "" {
 		writeKV(&b, "Time:", formatCompactReceiptTime(order.CreatedAt), width)
+		hasDriveThruMeta = true
 	}
-	b.WriteString(sep + "\n")
+	if hasDriveThruMeta {
+		b.WriteString(sep + "\n")
+	}
 
+	// 4. Item Lines (Reference supermarket columns + total Items Purchased count)
+	vatFlag := ""
+	if order.TaxRateBps > 0 {
+		vatFlag = "V"
+	}
+	var itemCount int64
 	for _, it := range order.Items {
-		right := cfg.CurrencySymbol + FormatCentsPlain(it.LineTotalCents)
+		if !it.Weighted && it.QtyMilli%1000 == 0 && it.QtyMilli > 0 {
+			itemCount += it.QtyMilli / 1000
+		} else {
+			itemCount++
+		}
+		right := cfg.CurrencySymbol + FormatCentsPlain(it.LineTotalCents) + vatFlag
 		if tpl.ShowUnitPrice {
+			// Crisp 2-line detail guarantees zero truncation on 32-col 58mm RP21 rolls
 			b.WriteString(truncate(it.ProductName, width) + "\n")
 			left := fmt.Sprintf(" %s %s x %s%s", FormatMilliTrim(it.QtyMilli), it.Unit, cfg.CurrencySymbol, FormatCentsPlain(it.UnitPriceCents))
 			writeKV(&b, left, right, width)
@@ -107,19 +216,24 @@ func FormatReceiptText(order domain.Order, cfg domain.Settings, width int) strin
 	}
 
 	b.WriteString(sep + "\n")
-	writeKV(&b, "Subtotal", cfg.CurrencySymbol+FormatCentsPlain(order.SubtotalCents), width)
+	writeKV(&b, "Items Purchased:", fmt.Sprintf("%d", itemCount), width)
+	writeKV(&b, "Sub Total:", cfg.CurrencySymbol+FormatCentsPlain(order.SubtotalCents), width)
 	if order.DiscountCents > 0 {
-		writeKV(&b, "Discount", "-"+cfg.CurrencySymbol+FormatCentsPlain(order.DiscountCents), width)
+		writeKV(&b, "Discount:", "-"+cfg.CurrencySymbol+FormatCentsPlain(order.DiscountCents), width)
 	}
 	if order.TaxCents > 0 {
-		writeKV(&b, fmt.Sprintf("Tax (%.2f%%)", float64(order.TaxRateBps)/100.0), cfg.CurrencySymbol+FormatCentsPlain(order.TaxCents), width)
+		writeKV(&b, fmt.Sprintf("Tax (%.2f%%):", float64(order.TaxRateBps)/100.0), cfg.CurrencySymbol+FormatCentsPlain(order.TaxCents), width)
 	}
 	b.WriteString(eq + "\n")
-	writeKV(&b, "TOTAL", cfg.CurrencySymbol+FormatCentsPlain(order.TotalCents), width)
+	writeKV(&b, "TOTAL:", cfg.CurrencySymbol+FormatCentsPlain(order.TotalCents), width)
 	if tpl.ShowPayment && order.PaymentStatus == domain.PaymentPaid {
-		writeKV(&b, "Paid ("+order.PaymentMethod+")", cfg.CurrencySymbol+FormatCentsPlain(order.AmountTenderedCents), width)
+		payLabel := "Cash:"
+		if order.PaymentMethod != "" && !strings.EqualFold(order.PaymentMethod, domain.MethodCash) {
+			payLabel = "Paid (" + order.PaymentMethod + "):"
+		}
+		writeKV(&b, payLabel, cfg.CurrencySymbol+FormatCentsPlain(order.AmountTenderedCents), width)
 		if order.ChangeCents > 0 {
-			writeKV(&b, "Change", cfg.CurrencySymbol+FormatCentsPlain(order.ChangeCents), width)
+			writeKV(&b, "Change:", cfg.CurrencySymbol+FormatCentsPlain(order.ChangeCents), width)
 		}
 		if order.PaymentRef != "" {
 			writeKV(&b, "Ref:", truncate(order.PaymentRef, maxInt(8, width-5)), width)
@@ -130,12 +244,85 @@ func FormatReceiptText(order domain.Order, cfg domain.Settings, width int) strin
 		b.WriteString("VOID: " + truncate(order.VoidReason, maxInt(8, width-6)) + "\n")
 	}
 
+	// 5. Customer Info Fill-In Lines (NAME / TIN / ADDRESS)
+	if tpl.ShowCustomerBlank {
+		lineLen := maxInt(8, width-9)
+		blankRule := strings.Repeat("_", lineLen)
+		b.WriteString("\n")
+		writeKV(&b, "NAME:", blankRule, width)
+		writeKV(&b, "TIN:", blankRule, width)
+		writeKV(&b, "ADDRESS:", blankRule, width)
+	}
+
+	// 6. VAT Breakdown Block (Exact integer centavos — zero floating-point drift)
+	if tpl.ShowVATBreakdown {
+		var vatableCents, vatAmtCents, vatExemptCents int64
+		if order.TaxRateBps > 0 {
+			vatableCents = order.SubtotalCents - order.DiscountCents
+			if vatableCents < 0 {
+				vatableCents = 0
+			}
+			vatAmtCents = order.TaxCents
+		} else {
+			vatExemptCents = order.TotalCents
+		}
+		b.WriteString("\n")
+		writeKV(&b, "VATABLE SALES", FormatCentsPlain(vatableCents), width)
+		writeKV(&b, "VAT AMOUNT", FormatCentsPlain(vatAmtCents), width)
+		writeKV(&b, "VAT EXEMPT SALE", FormatCentsPlain(vatExemptCents), width)
+		writeKV(&b, "ZERO RATED", FormatCentsPlain(0), width)
+	}
+
+	// 7. Cashier (from Shift Opening) & Bagger/Checker Block
+	if tpl.ShowCashier {
+		cashierName := strings.TrimSpace(meta.CashierName)
+		if cashierName == "" {
+			cashierName = "Cashier"
+		}
+		baggerName := strings.TrimSpace(meta.BaggerName)
+		if baggerName == "" {
+			baggerName = strings.TrimSpace(order.AssignedPacker)
+		}
+		b.WriteString("\n")
+		writeKV(&b, "Cashier:", truncate(cashierName, maxInt(8, width-9)), width)
+		if baggerName != "" {
+			writeKV(&b, "Bagger/Checker:", truncate(baggerName, maxInt(6, width-16)), width)
+		} else {
+			writeKV(&b, "Bagger/Checker:", strings.Repeat("_", maxInt(6, width-16)), width)
+		}
+	}
+
+	// 8. Transaction Reference, PHT Date/Time & Repeated SI Line
+	if tpl.ShowTrxDetails {
+		b.WriteString("\n")
+		writeKV(&b, "Trx:", controlCode, width)
+		if order.CreatedAt != "" {
+			b.WriteString(truncate(formatReferenceReceiptTime(order.CreatedAt), width) + "\n")
+		}
+		writeKV(&b, "SI:", siNumber, width)
+	}
+
+	// 9. Optional Provider / System Accreditation Info Block
+	if tpl.ProviderBlock != "" {
+		b.WriteString(eq + "\n")
+		for _, rawLine := range strings.Split(tpl.ProviderBlock, "\n") {
+			rawLine = strings.TrimSpace(rawLine)
+			if rawLine == "" {
+				continue
+			}
+			for _, line := range wrapWords(rawLine, width) {
+				writeCenter(&b, line, width)
+			}
+		}
+	}
+
+	// 10. Footer Statement
 	footerMain := tpl.FooterText
 	if footerMain == "" {
 		footerMain = cfg.ReceiptFooter
 	}
 	if footerMain != "" || tpl.FooterExtra != "" {
-		b.WriteString(sep + "\n")
+		b.WriteString(eq + "\n")
 		if footerMain != "" {
 			for _, rawLine := range strings.Split(footerMain, "\n") {
 				rawLine = strings.TrimSpace(rawLine)
@@ -158,6 +345,19 @@ func FormatReceiptText(order domain.Order, cfg domain.Settings, width int) strin
 				}
 			}
 		}
+		b.WriteString(eq + "\n")
+	}
+
+	// 11. Control Barcode Header (SALE / VOID) + fallback human-readable control code
+	if tpl.ShowBarcode {
+		docKind := "SALE"
+		if order.Status == domain.StatusVoided || order.Status == domain.StatusCancelled {
+			docKind = string(order.Status)
+		}
+		b.WriteString(docKind + "\n")
+		if !meta.SuppressTextBarcodeCode {
+			writeCenter(&b, "*"+controlCode+"*", width)
+		}
 	}
 	return b.String()
 }
@@ -173,6 +373,19 @@ func formatCompactReceiptTime(raw string) string {
 	// Format in Philippine Standard Time (UTC+8) compactly: "12/25/26 12:21PM" (16 chars — fits 58mm!)
 	pht := time.FixedZone("PHT", 8*3600)
 	return t.In(pht).Format("01/02/06 03:04PM")
+}
+
+func formatReferenceReceiptTime(raw string) string {
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		t, err = time.Parse(time.RFC3339, raw)
+	}
+	if err != nil {
+		return truncate(raw, 22)
+	}
+	// Reference receipt date/time format in PHT: "25/12/2026, 04:05 PM"
+	pht := time.FixedZone("PHT", 8*3600)
+	return t.In(pht).Format("02/01/2006, 03:04 PM")
 }
 
 func maxInt(a, b int) int {

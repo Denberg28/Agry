@@ -239,9 +239,13 @@ describe("Worker CSV Interop, Receipt & Offline QR", () => {
     // 58mm RP21 (32-col) ReceiptTemplate customization & width guarantee
     const cfg58 = defaultSettings();
     cfg58.receipt_template = {
+      ...cfg58.receipt_template!,
       header_title: "Agri Hub Batangas",
       header_sub: "Highway Drive-Thru",
       header_extra: "Tel: 0917-555-0199",
+      serial_number: "B180IC52450103",
+      si_prefix: "00-",
+      si_start_number: 1,
       paper_width: 32,
       font_size_pt: 8,
       feed_lines: 1,

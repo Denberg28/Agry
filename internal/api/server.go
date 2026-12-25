@@ -255,6 +255,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/inventory/valuation", s.handleInventoryValuation)
 
 	s.mux.HandleFunc("GET /api/v1/orders", s.handleListOrders)
+	s.mux.HandleFunc("GET /api/v1/orders/lookup", s.handleLookupOrderByControlCode)
 	s.mux.HandleFunc("POST /api/v1/orders", s.handleCreateOrder)
 	s.mux.HandleFunc("GET /api/v1/orders/{id}", s.handleGetOrder)
 	s.mux.HandleFunc("POST /api/v1/orders/{id}/status", s.handleTransitionStatus)

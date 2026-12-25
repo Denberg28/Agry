@@ -61,8 +61,15 @@ export function validateStrongPassword(username: string, password: string): void
 export function defaultReceiptTemplate(): ReceiptTemplate {
   return {
     header_title: "",
+    operated_by: "",
     header_sub: "",
+    tin_line: "",
     header_extra: "",
+    serial_number: "",
+    min_number: "",
+    ptu_number: "",
+    si_prefix: "00-",
+    si_start_number: 1,
     paper_width: 32,
     font_size_pt: 8,
     feed_lines: 2,
@@ -74,8 +81,14 @@ export function defaultReceiptTemplate(): ReceiptTemplate {
     show_time: true,
     show_unit_price: true,
     show_payment: true,
-    footer_text: "",
+    show_customer_blank: true,
+    show_vat_breakdown: true,
+    show_cashier: true,
+    show_trx_details: true,
+    provider_block: "",
+    footer_text: "This serves as your SALES INVOICE. Thank you, Come again",
     footer_extra: "",
+    show_barcode: true,
   };
 }
 
@@ -89,10 +102,20 @@ export function normalizeReceiptTemplate(raw?: Partial<ReceiptTemplate> | null):
   if (!Number.isFinite(fontSizePt) || fontSizePt < 6 || fontSizePt > 12) fontSizePt = def.font_size_pt;
   let feedLines = Math.trunc(Number(raw.feed_lines));
   if (!Number.isFinite(feedLines) || feedLines < 0 || feedLines > 6) feedLines = def.feed_lines;
+  let siStart = Math.trunc(Number(raw.si_start_number));
+  if (!Number.isFinite(siStart) || siStart < 1) siStart = def.si_start_number;
+  const siPrefix = trim(raw.si_prefix, 16) || def.si_prefix;
   return {
     header_title: trim(raw.header_title, 100),
+    operated_by: trim(raw.operated_by, 140),
     header_sub: trim(raw.header_sub, 160),
+    tin_line: trim(raw.tin_line, 80),
     header_extra: trim(raw.header_extra, 240),
+    serial_number: trim(raw.serial_number, 64),
+    min_number: trim(raw.min_number, 64),
+    ptu_number: trim(raw.ptu_number, 80),
+    si_prefix: siPrefix,
+    si_start_number: siStart,
     paper_width: paperWidth,
     font_size_pt: fontSizePt,
     feed_lines: feedLines,
@@ -104,9 +127,51 @@ export function normalizeReceiptTemplate(raw?: Partial<ReceiptTemplate> | null):
     show_time: raw.show_time !== undefined ? Boolean(raw.show_time) : def.show_time,
     show_unit_price: raw.show_unit_price !== undefined ? Boolean(raw.show_unit_price) : def.show_unit_price,
     show_payment: raw.show_payment !== undefined ? Boolean(raw.show_payment) : def.show_payment,
+    show_customer_blank: raw.show_customer_blank !== undefined ? Boolean(raw.show_customer_blank) : def.show_customer_blank,
+    show_vat_breakdown: raw.show_vat_breakdown !== undefined ? Boolean(raw.show_vat_breakdown) : def.show_vat_breakdown,
+    show_cashier: raw.show_cashier !== undefined ? Boolean(raw.show_cashier) : def.show_cashier,
+    show_trx_details: raw.show_trx_details !== undefined ? Boolean(raw.show_trx_details) : def.show_trx_details,
+    provider_block: trim(raw.provider_block, 420),
     footer_text: trim(raw.footer_text, 240),
     footer_extra: trim(raw.footer_extra, 240),
+    show_barcode: raw.show_barcode !== undefined ? Boolean(raw.show_barcode) : def.show_barcode,
   };
+}
+
+export function formatSINumber(orderId: number, tpl: ReceiptTemplate): string {
+  const norm = normalizeReceiptTemplate(tpl);
+  const seq = Math.max(1, norm.si_start_number + Math.trunc(orderId) - 1);
+  return `${norm.si_prefix}${String(seq).padStart(6, "0")}`;
+}
+
+export function computeOrderControlCode(
+  ord: { id: number; total_cents: number; business_date?: string; created_at?: string },
+  tpl: ReceiptTemplate
+): string {
+  const norm = normalizeReceiptTemplate(tpl);
+  const seq = Math.max(1, norm.si_start_number + Math.trunc(ord.id) - 1);
+  let dateDigits = "000000";
+  const cleanDate = String(ord.business_date || "").trim().replaceAll("-", "");
+  if (cleanDate.length === 8) {
+    dateDigits = cleanDate.slice(2, 8);
+  } else if (String(ord.created_at || "").length >= 10) {
+    const cd = String(ord.created_at).slice(0, 10).replaceAll("-", "");
+    if (cd.length === 8) dateDigits = cd.slice(2, 8);
+  }
+  let sum = Math.abs((Math.trunc(ord.id) * 31 + Math.trunc(ord.total_cents) * 17 + seq * 13) % 97);
+  for (let i = 0; i < dateDigits.length; i++) {
+    sum = (sum * 7 + dateDigits.charCodeAt(i)) % 97;
+  }
+  return `X${dateDigits}${String(seq % 1000000).padStart(6, "0")}${String(sum).padStart(2, "0")}`;
+}
+
+export function parseOrderIdFromControlCode(raw: string, tpl: ReceiptTemplate): number | null {
+  const code = String(raw || "").trim().replace(/^[* ]+|[* ]+$/g, "").toUpperCase();
+  if (code.length !== 15 || !code.startsWith("X") || !/^\d{14}$/.test(code.slice(1))) return null;
+  const seq = parseInt(code.slice(7, 13), 10);
+  const norm = normalizeReceiptTemplate(tpl);
+  const id = seq - norm.si_start_number + 1;
+  return id > 0 ? id : null;
 }
 
 export function defaultSettings(): Settings {

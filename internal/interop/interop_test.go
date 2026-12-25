@@ -165,3 +165,90 @@ func TestReceiptTemplateAnd58mmBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestReferenceRetailReceiptFormatAndControlBarcode(t *testing.T) {
+	tpl := domain.DefaultReceiptTemplate()
+	tpl.HeaderTitle = "AGRI DRIVE THRU"
+	tpl.OperatedBy = "LIBERTAD AGRI CORP"
+	tpl.HeaderSub = "TIBGAO CANAMAN CAMARINES SUR"
+	tpl.TINLine = "VAT REG TIN: 005-716-620-00039"
+	tpl.SerialNumber = "B180IC52450103"
+	tpl.MINNumber = "25091614311429632"
+	tpl.PTUNumber = "FP092025-065-0548344-00039"
+	tpl.SIPrefix = "00-"
+	tpl.SIStartNumber = 91914
+	tpl.ProviderBlock = "AGRI POS SYSTEMS\nDate of Issuance: 10/09/2026"
+
+	cfg := domain.DefaultSettings()
+	cfg.TaxRateBps = 1200
+	cfg.ReceiptTemplate = &tpl
+
+	ord := domain.Order{
+		ID:                  42,
+		QueueNumber:         "A-042",
+		BusinessDate:        "2026-12-25",
+		Lane:                "Lane 1",
+		Status:              domain.StatusCompleted,
+		PaymentStatus:       domain.PaymentPaid,
+		PaymentMethod:       domain.MethodCash,
+		SubtotalCents:       13125,
+		TaxRateBps:          1200,
+		TaxCents:            1575,
+		TotalCents:          14700,
+		AmountTenderedCents: 50000,
+		ChangeCents:         35300,
+		CreatedAt:           "2026-12-25T08:05:00Z",
+		Items: []domain.OrderItem{
+			{ProductName: "Fresh Tomatoes", Unit: "pc", UnitPriceCents: 6250, QtyMilli: 1000, LineTotalCents: 6250},
+			{ProductName: "Red Onion", Unit: "pc", UnitPriceCents: 8450, QtyMilli: 1000, LineTotalCents: 8450},
+		},
+	}
+
+	txt := FormatReceiptTextWithMeta(ord, cfg, 32, ReceiptMeta{
+		CashierName: "Arlene Morante",
+		BaggerName:  "Packing 1",
+	})
+	si := domain.FormatSINumber(ord.ID, tpl)
+	ctrl := domain.ComputeOrderControlCode(ord, tpl)
+	if si != "00-091955" {
+		t.Fatalf("expected SI 00-091955, got %q", si)
+	}
+	parsedID, ok := domain.ParseOrderIDFromControlCode("*"+ctrl+"*", tpl)
+	if !ok || parsedID != ord.ID {
+		t.Fatalf("expected control barcode %q to resolve to order ID %d, got %d (ok=%v)", ctrl, ord.ID, parsedID, ok)
+	}
+
+	for _, want := range []string{
+		"Oprtd by: LIBERTAD AGRI CORP",
+		"VAT REG TIN: 005-716-620-00039",
+		"SN:B180IC52450103",
+		"MIN:25091614311429632",
+		"PTU #:",
+		"FP092025-065-0548344-00039",
+		"SI:",
+		"00-091955",
+		"Items Purchased:",
+		"VATABLE SALES",
+		"131.25",
+		"VAT AMOUNT",
+		"15.75",
+		"Cashier:",
+		"Arlene Morante",
+		"Bagger/Checker:",
+		"Packing 1",
+		"Trx:",
+		"25/12/2026, 04:05 PM",
+		"AGRI POS SYSTEMS",
+		"SALE",
+		"*" + ctrl + "*",
+	} {
+		if !strings.Contains(txt, want) {
+			t.Fatalf("expected %q in reference receipt:\n%s", want, txt)
+		}
+	}
+	for i, line := range strings.Split(strings.TrimRight(txt, "\n"), "\n") {
+		if n := len([]rune(line)); n > 32 {
+			t.Fatalf("reference receipt line %d exceeds 32 cols (%d runes): %q", i+1, n, line)
+		}
+	}
+}

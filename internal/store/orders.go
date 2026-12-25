@@ -277,6 +277,49 @@ func (s *Store) GetOrder(ctx context.Context, id int64) (domain.Order, error) {
 	return ord, nil
 }
 
+// FindOrderByControlCode resolves a scanned receipt barcode (*X...*), SI number (00-000042),
+// Queue Number (A-042), or Claim Code (AG-1234) and validates the deterministic control checksum.
+func (s *Store) FindOrderByControlCode(ctx context.Context, rawCode string, tpl domain.ReceiptTemplate) (domain.Order, string, bool, error) {
+	clean := strings.TrimSpace(rawCode)
+	if clean == "" {
+		return domain.Order{}, "", false, fmt.Errorf("%w: lookup code is required", domain.ErrInvalidInput)
+	}
+	stripped := strings.ToUpper(strings.Trim(clean, "* "))
+
+	// 1. Control barcode (*XYYMMDDSSSSSSCC*) — extract ID and verify tamper checksum
+	if id, ok := domain.ParseOrderIDFromControlCode(stripped, tpl); ok {
+		ord, err := s.GetOrder(ctx, id)
+		if err != nil {
+			return domain.Order{}, "barcode", false, err
+		}
+		expected := domain.ComputeOrderControlCode(ord, tpl)
+		return ord, "barcode", strings.EqualFold(expected, stripped), nil
+	}
+
+	// 2. Sales Invoice number (e.g. "00-000042" or "SI: 00-000042")
+	if id, ok := domain.ParseOrderIDFromSI(clean, tpl); ok {
+		if ord, err := s.GetOrder(ctx, id); err == nil {
+			return ord, "si", true, nil
+		}
+	}
+
+	// 3. Claim code (AG-XXXX) or Queue number (A-001) — most recent match
+	var matchedID int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id FROM orders
+		WHERE UPPER(claim_code) = UPPER(?) OR UPPER(queue_number) = UPPER(?)
+		ORDER BY id DESC LIMIT 1;
+	`, stripped, stripped).Scan(&matchedID)
+	if err == nil {
+		ord, getErr := s.GetOrder(ctx, matchedID)
+		return ord, "queue_or_claim", true, getErr
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return domain.Order{}, "", false, err
+	}
+	return domain.Order{}, "", false, domain.ErrNotFound
+}
+
 func (s *Store) getOrderByClientRequestID(ctx context.Context, reqID string) (domain.Order, error) {
 	var id int64
 	err := s.db.QueryRowContext(ctx, "SELECT id FROM orders WHERE client_request_id = ?;", reqID).Scan(&id)

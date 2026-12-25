@@ -20,10 +20,17 @@ import {
   requireOperationalRole,
   requireRoles,
 } from "./auth";
-import { parseOptionalDate } from "./domain";
+import {
+  computeOrderControlCode,
+  formatSINumber,
+  normalizeReceiptTemplate,
+  parseOptionalDate,
+  parseOrderIdFromControlCode,
+} from "./domain";
 import {
   exportCatalogCSV,
   exportOrdersCSV,
+  extractBaggerFromShiftNotes,
   formatReceiptText,
   generateQRSVG,
   parseCatalogCSV,
@@ -878,20 +885,106 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     return jsonResponse(voided);
   }
 
+  if (pathname === "/api/v1/orders/lookup" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER", "PACKING");
+    const rawCode = (url.searchParams.get("code") || "").trim();
+    if (!rawCode) return errorResponse(400, "query parameter 'code' is required");
+    const cfg = await getSettings(env.DB);
+    const tpl = normalizeReceiptTemplate(cfg.receipt_template);
+    const stripped = rawCode.replace(/^[* ]+|[* ]+$/g, "").toUpperCase();
+    let matchedOrd = null;
+    let matchedBy = "";
+    let tamperOK = true;
+    const barcodeId = parseOrderIdFromControlCode(stripped, tpl);
+    if (barcodeId !== null) {
+      matchedBy = "barcode";
+      matchedOrd = await getOrder(env.DB, barcodeId);
+      tamperOK = computeOrderControlCode(matchedOrd, tpl).toUpperCase() === stripped;
+    } else {
+      const siClean = rawCode.replace(/^SI:/i, "").trim();
+      const siDigits = tpl.si_prefix && siClean.startsWith(tpl.si_prefix) ? siClean.slice(tpl.si_prefix.length) : siClean;
+      if (/^\d{1,10}$/.test(siDigits)) {
+        const siId = parseInt(siDigits, 10) - tpl.si_start_number + 1;
+        if (siId > 0) {
+          try {
+            matchedOrd = await getOrder(env.DB, siId);
+            matchedBy = "si";
+          } catch (_) {}
+        }
+      }
+      if (!matchedOrd) {
+        const row = await env.DB.prepare(
+          "SELECT id FROM orders WHERE UPPER(claim_code) = UPPER(?) OR UPPER(queue_number) = UPPER(?) ORDER BY id DESC LIMIT 1;"
+        )
+          .bind(stripped, stripped)
+          .first<{ id: number }>();
+        if (!row) return errorResponse(404, "order not found");
+        matchedOrd = await getOrder(env.DB, Number(row.id));
+        matchedBy = "queue_or_claim";
+      }
+    }
+    const openShift = await getOpenShiftForCashier(env.DB, "").catch(() => null);
+    const cashierName = (openShift && openShift.cashier_username) || "Cashier";
+    const baggerName = matchedOrd.assigned_packer || (openShift ? extractBaggerFromShiftNotes(openShift.opening_notes) : "");
+    const siNumber = formatSINumber(matchedOrd.id, tpl);
+    const controlCode = computeOrderControlCode(matchedOrd, tpl);
+    let verdict = "OK_TO_RELEASE";
+    let msg = "Receipt verified & PAID — OK to release items.";
+    if (!tamperOK) {
+      verdict = "CHECKSUM_MISMATCH";
+      msg = "WARNING: Barcode checksum mismatch! Verify items & total manually before releasing.";
+    } else if (["VOIDED", "CANCELLED", "ABANDONED"].includes(matchedOrd.status)) {
+      verdict = "VOIDED_OR_CANCELLED";
+      msg = `DO NOT RELEASE: Order is ${matchedOrd.status}.`;
+    } else if (matchedOrd.status === "COMPLETED") {
+      verdict = "ALREADY_COMPLETED";
+      msg = "DUPLICATE RECEIPT WARNING: Order was already released/completed!";
+    } else if (matchedOrd.payment_status !== "PAID") {
+      verdict = "UNPAID";
+      msg = `UNPAID ORDER (${matchedOrd.payment_status}): Collect payment before releasing.`;
+    }
+    return jsonResponse({
+      found: true,
+      matched_by: matchedBy,
+      tamper_ok: tamperOK,
+      release_verdict: verdict,
+      verdict_message: msg,
+      si_number: siNumber,
+      control_code: controlCode,
+      cashier_name: cashierName,
+      bagger_name: baggerName,
+      order: matchedOrd,
+    });
+  }
+
   const receiptMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/receipt$/);
   if (receiptMatch && method === "GET") {
     const ord = await getOrder(env.DB, parsePathId(receiptMatch[1]));
     const cfg = await getSettings(env.DB);
+    const tpl = normalizeReceiptTemplate(cfg.receipt_template);
     const rawW = url.searchParams.get("width");
-    const width = rawW ? parseInt(rawW, 10) || cfg.receipt_template?.paper_width || 32 : cfg.receipt_template?.paper_width || 32;
-    const text = formatReceiptText(ord, cfg, width);
+    const width = rawW ? parseInt(rawW, 10) || tpl.paper_width || 32 : tpl.paper_width || 32;
+    const openShift = await getOpenShiftForCashier(env.DB, "").catch(() => null);
+    const cashierName = (openShift && openShift.cashier_username) || "";
+    const baggerName = ord.assigned_packer || (openShift ? extractBaggerFromShiftNotes(openShift.opening_notes) : "");
+    const text = formatReceiptText(ord, cfg, width, { cashier_name: cashierName, bagger_name: baggerName });
     if (url.searchParams.get("format") === "text") {
       return new Response(text, {
         status: 200,
         headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...securityHeaders() },
       });
     }
-    return jsonResponse({ order: ord, settings: cfg, width, text });
+    return jsonResponse({
+      order: ord,
+      settings: cfg,
+      width,
+      text,
+      si_number: formatSINumber(ord.id, tpl),
+      control_code: computeOrderControlCode(ord, tpl),
+      cashier_name: cashierName,
+      bagger_name: baggerName,
+      show_barcode: tpl.show_barcode,
+    });
   }
 
   const printMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/print$/);

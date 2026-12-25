@@ -146,13 +146,19 @@ func resolveDirectPrinter(hwCfg Config) (Config, bool, error) {
 
 // EncodeOrderESCPOS encodes a drive-thru order receipt as raw ESC/POS bytes.
 func EncodeOrderESCPOS(order domain.Order, cfg domain.Settings, width int, kickDrawer bool) []byte {
-	feedLines := 2
+	return EncodeOrderESCPOSWithMeta(order, cfg, width, kickDrawer, interop.ReceiptMeta{})
+}
+
+// EncodeOrderESCPOSWithMeta encodes a receipt with active shift Cashier/Bagger metadata
+// and native hardware ESC/POS Code128 1D control barcode at the bottom.
+func EncodeOrderESCPOSWithMeta(order domain.Order, cfg domain.Settings, width int, kickDrawer bool, meta interop.ReceiptMeta) []byte {
+	tpl := domain.DefaultReceiptTemplate()
 	if cfg.ReceiptTemplate != nil {
-		tpl := cfg.ReceiptTemplate.Normalize()
-		feedLines = tpl.FeedLines
-		if width <= 0 {
-			width = tpl.PaperWidth
-		}
+		tpl = cfg.ReceiptTemplate.Normalize()
+	}
+	feedLines := tpl.FeedLines
+	if width <= 0 {
+		width = tpl.PaperWidth
 	}
 	if width < 24 || width > 64 {
 		width = DefaultPrinterWidthCols
@@ -167,14 +173,25 @@ func EncodeOrderESCPOS(order domain.Order, cfg domain.Settings, width int, kickD
 			asciiCfg.CurrencySymbol = "PHP "
 		}
 	}
-	body := interop.FormatReceiptText(order, asciiCfg, width)
-	return EncodeCustomTextESCPOS(order.QueueNumber, body, width, kickDrawer, feedLines)
+	barcodeCode := ""
+	if tpl.ShowBarcode {
+		barcodeCode = domain.ComputeOrderControlCode(order, tpl)
+		meta.SuppressTextBarcodeCode = true
+	}
+	body := interop.FormatReceiptTextWithMeta(order, asciiCfg, width, meta)
+	return EncodeCustomTextESCPOSWithBarcode(order.QueueNumber, body, barcodeCode, width, kickDrawer, feedLines)
 }
 
 // EncodeCustomTextESCPOS encodes operator-customized receipt text as raw ESC/POS bytes
 // with zero left margin, full 48mm (384-dot) / 72mm (576-dot) head width, compact vertical
 // line pitch, and configurable trailing feed lines (0..6) to maximize paper efficiency.
 func EncodeCustomTextESCPOS(queueNumber, text string, width int, kickDrawer bool, feedLines int) []byte {
+	return EncodeCustomTextESCPOSWithBarcode(queueNumber, text, "", width, kickDrawer, feedLines)
+}
+
+// EncodeCustomTextESCPOSWithBarcode appends an optional native ESC/POS Code128 1D control barcode
+// (GS h / GS w / GS H / GS f / GS k 73) centered at the bottom above the 1cm tear-off feed.
+func EncodeCustomTextESCPOSWithBarcode(queueNumber, text, barcodeCode string, width int, kickDrawer bool, feedLines int) []byte {
 	if width < 24 || width > 64 {
 		width = DefaultPrinterWidthCols
 	}
@@ -210,6 +227,22 @@ func EncodeCustomTextESCPOS(queueNumber, text string, width int, kickDrawer bool
 	if cleanBody != "" {
 		buf.WriteString(sanitizeESCPOSWidth(cleanBody, width) + "\n")
 	}
+
+	// Native hardware 1D Code128 control barcode (scannable on 58mm RP21 & 80mm thermal heads)
+	cleanCode := strings.TrimSpace(barcodeCode)
+	if cleanCode != "" && len(cleanCode) <= 32 {
+		buf.Write(escAlignCenter)
+		buf.Write([]byte{0x1D, 0x68, 0x38}) // GS h 56 — Bar height 56 dots (~7mm)
+		buf.Write([]byte{0x1D, 0x77, 0x02}) // GS w 2  — Narrow module width 2 dots (fits 48mm head cleanly)
+		buf.Write([]byte{0x1D, 0x48, 0x02}) // GS H 2  — Print HRI human-readable text below bars
+		buf.Write([]byte{0x1D, 0x66, 0x01}) // GS f 1  — Compact Font B for HRI
+		payload := "{B" + cleanCode
+		buf.Write([]byte{0x1D, 0x6B, 0x49, byte(len(payload))}) // GS k 73 (Code128)
+		buf.WriteString(payload)
+		buf.WriteByte('\n')
+		buf.Write(escAlignLeft)
+	}
+
 	// Guaranteed 1cm (10mm = 80 dots at 203 dpi) space below the receipt's last entry
 	// for clean manual tear-off on RP21 58mm rolls, plus any extra configured feed lines.
 	buf.Write(escFeed1cm)
@@ -303,6 +336,11 @@ func (m *Manager) PrintReceiptWithWidth(ctx context.Context, order domain.Order,
 
 // PrintReceiptDetailed dispatches an ESC/POS receipt and reports the resolved target printer.
 func (m *Manager) PrintReceiptDetailed(ctx context.Context, order domain.Order, cfg domain.Settings, widthOverride int, kickDrawer bool) (int, string, bool, error) {
+	return m.PrintReceiptDetailedWithMeta(ctx, order, cfg, widthOverride, kickDrawer, interop.ReceiptMeta{})
+}
+
+// PrintReceiptDetailedWithMeta dispatches an ESC/POS receipt with Cashier/Bagger shift metadata and 1D barcode.
+func (m *Manager) PrintReceiptDetailedWithMeta(ctx context.Context, order domain.Order, cfg domain.Settings, widthOverride int, kickDrawer bool, meta interop.ReceiptMeta) (int, string, bool, error) {
 	resolved, autoDetected, err := resolveDirectPrinter(m.GetConfig())
 	if err != nil {
 		return 0, "", false, err
@@ -315,7 +353,7 @@ func (m *Manager) PrintReceiptDetailed(ctx context.Context, order domain.Order, 
 			width = resolved.PrinterWidth
 		}
 	}
-	raw := EncodeOrderESCPOS(order, cfg, width, kickDrawer && resolved.DrawerEnabled)
+	raw := EncodeOrderESCPOSWithMeta(order, cfg, width, kickDrawer && resolved.DrawerEnabled, meta)
 	n, err := m.writeRawPrinter(ctx, resolved, "Agri Drive Thru "+order.QueueNumber, raw)
 	m.mu.Lock()
 	if err != nil {

@@ -148,8 +148,15 @@ export interface AuditEvent {
 
 export interface ReceiptTemplate {
   header_title: string;
+  operated_by: string;
   header_sub: string;
+  tin_line: string;
   header_extra: string;
+  serial_number: string;
+  min_number: string;
+  ptu_number: string;
+  si_prefix: string;
+  si_start_number: number;
   paper_width: number;
   font_size_pt: number;
   feed_lines: number;
@@ -161,8 +168,14 @@ export interface ReceiptTemplate {
   show_time: boolean;
   show_unit_price: boolean;
   show_payment: boolean;
+  show_customer_blank: boolean;
+  show_vat_breakdown: boolean;
+  show_cashier: boolean;
+  show_trx_details: boolean;
+  provider_block: string;
   footer_text: string;
   footer_extra: string;
+  show_barcode: boolean;
 }
 
 export interface Settings {
@@ -428,7 +441,7 @@ export class HttpError extends Error {
   }
 }
 
-export const APP_VERSION = "1.0.0-rc.9";
+export const APP_VERSION = "1.0.0-rc.10";
 export const API_CONTRACT_VERSION = "1.0.0";
 export const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 

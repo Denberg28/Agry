@@ -236,7 +236,8 @@ func (s *Server) handlePrintOrder(w http.ResponseWriter, r *http.Request) {
 		}
 		bytesSent, printerUsed, autoDetected, err = s.hw.PrintCustomTextDetailed(r.Context(), ord.QueueNumber, body.CustomText, body.Width, body.KickDrawer, feedLines)
 	} else {
-		bytesSent, printerUsed, autoDetected, err = s.hw.PrintReceiptDetailed(r.Context(), ord, cfg, body.Width, body.KickDrawer)
+		meta := s.resolveReceiptMeta(r.Context(), ord)
+		bytesSent, printerUsed, autoDetected, err = s.hw.PrintReceiptDetailedWithMeta(r.Context(), ord, cfg, body.Width, body.KickDrawer, meta)
 	}
 	if err != nil {
 		status := http.StatusBadGateway

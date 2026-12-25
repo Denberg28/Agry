@@ -1,6 +1,9 @@
 package domain
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Domain — Order lifecycle statuses
 // Keep these string values stable; they are persisted in SQLite, exported in CSV,
@@ -148,48 +151,84 @@ type Order struct {
 }
 
 // Settings stores operator-editable store details, branch code, tax rate, preorder slots, and SLA targets.
-// ReceiptTemplate controls customizable receipt entries and 58mm/80mm paper optimization.
+// ReceiptTemplate controls customizable receipt entries, reference retail layout
+// (SN, MIN, PTU, SI, VAT breakdown, Cashier/Bagger, Trx, 1D control barcode), and 58mm/80mm paper fit.
 type ReceiptTemplate struct {
-	HeaderTitle   string `json:"header_title"`
-	HeaderSub     string `json:"header_sub"`
-	HeaderExtra   string `json:"header_extra"`
-	PaperWidth    int    `json:"paper_width"`     // 32 (58mm RP21) or 42 (80mm), range 24..48
-	FontSizePt    int    `json:"font_size_pt"`    // Browser print font size in pt (7..12, default 9)
-	FeedLines     int    `json:"feed_lines"`      // Trailing blank lines after footer (0..6, default 2)
-	ShowQueueLane bool   `json:"show_queue_lane"` // Queue & Lane line
-	ShowOrderID   bool   `json:"show_order_id"`   // Order # line
-	ShowVehicle   bool   `json:"show_vehicle"`    // Vehicle tag/plate line
-	ShowCustomer  bool   `json:"show_customer"`   // Customer name / pickup slot
-	ShowStatus    bool   `json:"show_status"`     // Order & Payment status line
-	ShowTime      bool   `json:"show_time"`       // Compact timestamp line
-	ShowUnitPrice bool   `json:"show_unit_price"` // Detailed qty x unit price breakdown
-	ShowPayment   bool   `json:"show_payment"`    // Paid / Change / Ref lines
-	FooterText    string `json:"footer_text"`     // Optional override for Store Settings receipt_footer
-	FooterExtra   string `json:"footer_extra"`    // Optional 2nd footer / disclaimer line
+	HeaderTitle       string `json:"header_title"`
+	OperatedBy        string `json:"operated_by"`
+	HeaderSub         string `json:"header_sub"`
+	TINLine           string `json:"tin_line"`
+	HeaderExtra       string `json:"header_extra"`
+	SerialNumber      string `json:"serial_number"`       // SN: terminal serial number
+	MINNumber         string `json:"min_number"`          // MIN: optional machine identification #
+	PTUNumber         string `json:"ptu_number"`          // PTU #: optional permit to use #
+	SIPrefix          string `json:"si_prefix"`           // SI prefix (e.g. "00-")
+	SIStartNumber     int64  `json:"si_start_number"`     // Starting SI sequence offset (default 1)
+	PaperWidth        int    `json:"paper_width"`         // 32 (58mm RP21) or 42 (80mm), range 24..48
+	FontSizePt        int    `json:"font_size_pt"`        // Browser print font size in pt (6..12, default 8)
+	FeedLines         int    `json:"feed_lines"`          // Trailing blank lines after footer (0..6, default 2)
+	ShowQueueLane     bool   `json:"show_queue_lane"`     // Queue & Lane line
+	ShowOrderID       bool   `json:"show_order_id"`       // Order # line
+	ShowVehicle       bool   `json:"show_vehicle"`        // Vehicle tag/plate line
+	ShowCustomer      bool   `json:"show_customer"`       // Customer name / pickup slot
+	ShowStatus        bool   `json:"show_status"`         // Order & Payment status line
+	ShowTime          bool   `json:"show_time"`           // Compact timestamp line
+	ShowUnitPrice     bool   `json:"show_unit_price"`     // Qty x Price / tabular unit price breakdown
+	ShowPayment       bool   `json:"show_payment"`        // Paid / Change / Ref lines
+	ShowCustomerBlank bool   `json:"show_customer_blank"` // Blank NAME / TIN / ADDRESS customer lines
+	ShowVATBreakdown  bool   `json:"show_vat_breakdown"`  // VATABLE / VAT / EXEMPT / ZERO RATED lines
+	ShowCashier       bool   `json:"show_cashier"`        // Cashier (from shift opening) & Bagger/Checker
+	ShowTrxDetails    bool   `json:"show_trx_details"`    // Trx code, PHT timestamp & repeated SI line
+	ProviderBlock     string `json:"provider_block"`      // Optional editable provider/accreditation footer block
+	FooterText        string `json:"footer_text"`         // Optional override for Store Settings receipt_footer
+	FooterExtra       string `json:"footer_extra"`        // Optional 2nd footer / disclaimer line
+	ShowBarcode       bool   `json:"show_barcode"`        // Bottom SALE + 1D scannable control barcode
 }
 
-// DefaultReceiptTemplate returns compact, paper-saving defaults tuned for 58mm RP21 printers.
+// DefaultReceiptTemplate returns compact defaults following the Philippine retail reference layout
+// tuned for 58mm RP21 printers. Optional BIR/provider fields remain blank until configured by the merchant.
 func DefaultReceiptTemplate() ReceiptTemplate {
 	return ReceiptTemplate{
-		PaperWidth:    32,
-		FontSizePt:    8,
-		FeedLines:     2,
-		ShowQueueLane: true,
-		ShowOrderID:   true,
-		ShowVehicle:   true,
-		ShowCustomer:  true,
-		ShowStatus:    false,
-		ShowTime:      true,
-		ShowUnitPrice: true,
-		ShowPayment:   true,
+		SIPrefix:          "00-",
+		SIStartNumber:     1,
+		PaperWidth:        32,
+		FontSizePt:        8,
+		FeedLines:         2,
+		ShowQueueLane:     true,
+		ShowOrderID:       true,
+		ShowVehicle:       true,
+		ShowCustomer:      true,
+		ShowStatus:        false,
+		ShowTime:          true,
+		ShowUnitPrice:     true,
+		ShowPayment:       true,
+		ShowCustomerBlank: true,
+		ShowVATBreakdown:  true,
+		ShowCashier:       true,
+		ShowTrxDetails:    true,
+		FooterText:        "This serves as your SALES INVOICE. Thank you, Come again",
+		ShowBarcode:       true,
 	}
 }
 
-// Normalize clamps paper width, font size, and feed lines to safe physical thermal bounds.
+// Normalize clamps paper width, font size, SI sequence, and feed lines to safe physical thermal bounds.
 func (t ReceiptTemplate) Normalize() ReceiptTemplate {
 	t.HeaderTitle = strings.TrimSpace(t.HeaderTitle)
+	t.OperatedBy = strings.TrimSpace(t.OperatedBy)
 	t.HeaderSub = strings.TrimSpace(t.HeaderSub)
+	t.TINLine = strings.TrimSpace(t.TINLine)
 	t.HeaderExtra = strings.TrimSpace(t.HeaderExtra)
+	t.SerialNumber = strings.TrimSpace(t.SerialNumber)
+	t.MINNumber = strings.TrimSpace(t.MINNumber)
+	t.PTUNumber = strings.TrimSpace(t.PTUNumber)
+	t.SIPrefix = strings.TrimSpace(t.SIPrefix)
+	if t.SIPrefix == "" {
+		t.SIPrefix = "00-"
+	}
+	if t.SIStartNumber < 1 {
+		t.SIStartNumber = 1
+	}
+	t.ProviderBlock = strings.TrimSpace(t.ProviderBlock)
 	t.FooterText = strings.TrimSpace(t.FooterText)
 	t.FooterExtra = strings.TrimSpace(t.FooterExtra)
 	if t.PaperWidth < 24 || t.PaperWidth > 48 {
@@ -202,6 +241,96 @@ func (t ReceiptTemplate) Normalize() ReceiptTemplate {
 		t.FeedLines = 2
 	}
 	return t
+}
+
+// FormatSINumber formats the sequential Sales Invoice number (e.g. "00-000042") for an order.
+func FormatSINumber(orderID int64, tpl ReceiptTemplate) string {
+	norm := tpl.Normalize()
+	seq := norm.SIStartNumber + orderID - 1
+	if seq < 1 {
+		seq = 1
+	}
+	return fmt.Sprintf("%s%06d", norm.SIPrefix, seq)
+}
+
+// ComputeOrderControlCode generates a deterministic, tamper-evident 15-character control barcode
+// ("X" + YYMMDD + 6-digit SI sequence + 2-digit weighted checksum over orderID, totalCents, date).
+func ComputeOrderControlCode(order Order, tpl ReceiptTemplate) string {
+	norm := tpl.Normalize()
+	seq := norm.SIStartNumber + order.ID - 1
+	if seq < 1 {
+		seq = 1
+	}
+	dateDigits := "000000"
+	cleanDate := strings.ReplaceAll(strings.TrimSpace(order.BusinessDate), "-", "")
+	if len(cleanDate) == 8 {
+		dateDigits = cleanDate[2:8]
+	} else if len(order.CreatedAt) >= 10 {
+		cd := strings.ReplaceAll(order.CreatedAt[:10], "-", "")
+		if len(cd) == 8 {
+			dateDigits = cd[2:8]
+		}
+	}
+	// Deterministic integer checksum binds order ID, total_cents, and business date (no float).
+	sum := (order.ID*31 + order.TotalCents*17 + seq*13) % 97
+	if sum < 0 {
+		sum = -sum
+	}
+	for i := 0; i < len(dateDigits); i++ {
+		sum = (sum*7 + int64(dateDigits[i])) % 97
+	}
+	return fmt.Sprintf("X%s%06d%02d", dateDigits, seq%1000000, sum)
+}
+
+// ParseOrderIDFromControlCode extracts the order ID encoded in a scanned control barcode
+// (accepts optional surrounding asterisks such as "*X26122500004219*").
+func ParseOrderIDFromControlCode(raw string, tpl ReceiptTemplate) (int64, bool) {
+	code := strings.ToUpper(strings.Trim(strings.TrimSpace(raw), "* "))
+	if len(code) != 15 || code[0] != 'X' {
+		return 0, false
+	}
+	for i := 1; i < len(code); i++ {
+		if code[i] < '0' || code[i] > '9' {
+			return 0, false
+		}
+	}
+	var seq int64
+	for i := 7; i < 13; i++ {
+		seq = seq*10 + int64(code[i]-'0')
+	}
+	norm := tpl.Normalize()
+	id := seq - norm.SIStartNumber + 1
+	if id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
+// ParseOrderIDFromSI parses a Sales Invoice string (e.g. "00-000042") back into an order ID.
+func ParseOrderIDFromSI(raw string, tpl ReceiptTemplate) (int64, bool) {
+	s := strings.TrimSpace(raw)
+	norm := tpl.Normalize()
+	if strings.HasPrefix(strings.ToUpper(s), "SI:") {
+		s = strings.TrimSpace(s[3:])
+	}
+	if norm.SIPrefix != "" && strings.HasPrefix(s, norm.SIPrefix) {
+		s = strings.TrimPrefix(s, norm.SIPrefix)
+	}
+	if s == "" || len(s) > 10 {
+		return 0, false
+	}
+	var seq int64
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+		seq = seq*10 + int64(s[i]-'0')
+	}
+	id := seq - norm.SIStartNumber + 1
+	if id <= 0 {
+		return 0, false
+	}
+	return id, true
 }
 
 // Settings holds operator-configurable store parameters persisted in SQLite.
@@ -577,6 +706,7 @@ const (
 	VerifyMethodClaimCode  = "CLAIM_CODE"
 	VerifyMethodVehicleTag = "VEHICLE_TAG"
 	VerifyMethodOrderNo    = "ORDER_NO"
+	VerifyMethodBarcode    = "BARCODE"
 
 	ExceptionAbandoned  = "ABANDONED"
 	ExceptionNoShow     = "NO_SHOW"

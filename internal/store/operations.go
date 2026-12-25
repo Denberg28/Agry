@@ -176,7 +176,7 @@ func (s *Store) VerifyOrderPickup(ctx context.Context, orderID int64, in domain.
 		method = domain.VerifyMethodOrderNo
 	}
 	switch method {
-	case domain.VerifyMethodClaimCode, domain.VerifyMethodVehicleTag, domain.VerifyMethodOrderNo:
+	case domain.VerifyMethodClaimCode, domain.VerifyMethodVehicleTag, domain.VerifyMethodOrderNo, domain.VerifyMethodBarcode:
 	default:
 		return domain.Order{}, fmt.Errorf("%w: unsupported verification method %q", domain.ErrInvalidInput, in.Method)
 	}
@@ -221,6 +221,20 @@ func (s *Store) VerifyOrderPickup(ctx context.Context, orderID int64, in domain.
 	case domain.VerifyMethodOrderNo:
 		if code != "" && !strings.EqualFold(code, ord.QueueNumber) {
 			return domain.Order{}, fmt.Errorf("%w: queue number does not match %s", domain.ErrPickupVerifyFailed, ord.QueueNumber)
+		}
+	case domain.VerifyMethodBarcode:
+		if code == "" {
+			return domain.Order{}, fmt.Errorf("%w: scanned receipt barcode is required", domain.ErrInvalidInput)
+		}
+		tpl := domain.DefaultReceiptTemplate()
+		if cfg, cfgErr := s.GetSettings(ctx); cfgErr == nil && cfg.ReceiptTemplate != nil {
+			tpl = cfg.ReceiptTemplate.Normalize()
+		}
+		expectedCtrl := domain.ComputeOrderControlCode(ord, tpl)
+		expectedSI := domain.FormatSINumber(ord.ID, tpl)
+		stripped := strings.ToUpper(strings.Trim(code, "* "))
+		if !strings.EqualFold(stripped, expectedCtrl) && !strings.EqualFold(stripped, expectedSI) && !strings.EqualFold(stripped, ord.QueueNumber) {
+			return domain.Order{}, fmt.Errorf("%w: receipt control barcode does not match order %s", domain.ErrPickupVerifyFailed, ord.QueueNumber)
 		}
 	}
 

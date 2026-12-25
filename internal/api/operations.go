@@ -215,10 +215,10 @@ func (s *Server) handleOpenShift(w http.ResponseWriter, r *http.Request) {
 	}
 	if actor.ID > 0 {
 		in.CashierUserID = actor.ID
-		if in.CashierUsername == "" || (actor.Role == domain.RoleCashier) {
+		if strings.TrimSpace(in.CashierUsername) == "" {
 			in.CashierUsername = actor.Username
 		}
-	} else if in.CashierUsername == "" {
+	} else if strings.TrimSpace(in.CashierUsername) == "" {
 		in.CashierUsername = "cashier"
 	}
 	sh, err := s.store.OpenCashierShift(r.Context(), in)

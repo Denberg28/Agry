@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -556,6 +557,34 @@ func (s *Server) handleVoidOrder(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, updated)
 }
 
+func (s *Server) resolveReceiptMeta(ctx context.Context, ord domain.Order) interop.ReceiptMeta {
+	meta := interop.ReceiptMeta{
+		BaggerName: strings.TrimSpace(ord.AssignedPacker),
+	}
+	if sh, err := s.store.GetOpenShiftForCashier(ctx, ""); err == nil && sh != nil {
+		if strings.TrimSpace(sh.CashierUsername) != "" {
+			meta.CashierName = strings.TrimSpace(sh.CashierUsername)
+		}
+		if meta.BaggerName == "" {
+			if bagger := interop.ExtractBaggerFromShiftNotes(sh.OpeningNotes); bagger != "" {
+				meta.BaggerName = bagger
+			}
+		}
+	}
+	if meta.CashierName == "" {
+		if events, err := s.store.ListAuditEvents(ctx, ord.ID); err == nil {
+			for i := len(events) - 1; i >= 0; i-- {
+				a := strings.TrimSpace(events[i].Actor)
+				if a != "" && a != "android-customer" && a != "cloud-bridge" {
+					meta.CashierName = a
+					break
+				}
+			}
+		}
+	}
+	return meta
+}
+
 func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
 	id, err := parsePathID(r, "id")
 	if err != nil {
@@ -572,10 +601,11 @@ func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	width := 0
-	if cfg.ReceiptTemplate != nil && cfg.ReceiptTemplate.PaperWidth > 0 {
-		width = cfg.ReceiptTemplate.Normalize().PaperWidth
+	tpl := domain.DefaultReceiptTemplate()
+	if cfg.ReceiptTemplate != nil {
+		tpl = cfg.ReceiptTemplate.Normalize()
 	}
+	width := tpl.PaperWidth
 	if width <= 0 {
 		width = s.hw.GetConfig().PrinterWidth
 	}
@@ -587,16 +617,17 @@ func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
 			width = parsed
 		}
 	}
+	meta := s.resolveReceiptMeta(r.Context(), ord)
 	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
 	if format == "escpos" {
-		raw := hardware.EncodeOrderESCPOS(ord, cfg, width, false)
+		raw := hardware.EncodeOrderESCPOSWithMeta(ord, cfg, width, false, meta)
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"receipt-%s.escpos\"", ord.QueueNumber))
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(raw)
 		return
 	}
-	text := interop.FormatReceiptText(ord, cfg, width)
+	text := interop.FormatReceiptTextWithMeta(ord, cfg, width, meta)
 	if format == "text" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=\"receipt-%s.txt\"", ord.QueueNumber))
@@ -604,11 +635,78 @@ func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, text)
 		return
 	}
+	siNumber := domain.FormatSINumber(ord.ID, tpl)
+	controlCode := domain.ComputeOrderControlCode(ord, tpl)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"order":    ord,
-		"settings": cfg,
-		"width":    width,
-		"text":     text,
+		"order":        ord,
+		"settings":     cfg,
+		"width":        width,
+		"text":         text,
+		"si_number":    siNumber,
+		"control_code": controlCode,
+		"cashier_name": meta.CashierName,
+		"bagger_name":  meta.BaggerName,
+		"show_barcode": tpl.ShowBarcode,
+	})
+}
+
+// handleLookupOrderByControlCode verifies a scanned 1D receipt barcode, SI #, Queue #, or Claim Code
+// as a physical release control check at Pickup Window or Cashier.
+func (s *Server) handleLookupOrderByControlCode(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireOperationalRole(w, r, domain.RoleAdmin, domain.RoleManager, domain.RoleCashier, domain.RolePacking); !ok {
+		return
+	}
+	code := strings.TrimSpace(r.URL.Query().Get("code"))
+	if code == "" {
+		writeError(w, http.StatusBadRequest, "query parameter 'code' is required")
+		return
+	}
+	cfg, err := s.store.GetSettings(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	tpl := domain.DefaultReceiptTemplate()
+	if cfg.ReceiptTemplate != nil {
+		tpl = cfg.ReceiptTemplate.Normalize()
+	}
+	ord, matchedBy, tamperOK, err := s.store.FindOrderByControlCode(r.Context(), code, tpl)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	meta := s.resolveReceiptMeta(r.Context(), ord)
+	siNumber := domain.FormatSINumber(ord.ID, tpl)
+	controlCode := domain.ComputeOrderControlCode(ord, tpl)
+
+	verdict := "OK_TO_RELEASE"
+	msg := "Receipt verified & PAID — OK to release items."
+	switch {
+	case !tamperOK:
+		verdict = "CHECKSUM_MISMATCH"
+		msg = "WARNING: Barcode checksum mismatch! Verify items & total manually before releasing."
+	case ord.Status == domain.StatusVoided || ord.Status == domain.StatusCancelled || ord.Status == domain.StatusAbandoned:
+		verdict = "VOIDED_OR_CANCELLED"
+		msg = fmt.Sprintf("DO NOT RELEASE: Order is %s.", ord.Status)
+	case ord.Status == domain.StatusCompleted:
+		verdict = "ALREADY_COMPLETED"
+		msg = "DUPLICATE RECEIPT WARNING: Order was already released/completed!"
+	case ord.PaymentStatus != domain.PaymentPaid:
+		verdict = "UNPAID"
+		msg = fmt.Sprintf("UNPAID ORDER (%s): Collect payment before releasing.", ord.PaymentStatus)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"found":           true,
+		"matched_by":      matchedBy,
+		"tamper_ok":       tamperOK,
+		"release_verdict": verdict,
+		"verdict_message": msg,
+		"si_number":       siNumber,
+		"control_code":    controlCode,
+		"cashier_name":    meta.CashierName,
+		"bagger_name":     meta.BaggerName,
+		"order":           ord,
 	})
 }
 

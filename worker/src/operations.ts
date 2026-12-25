@@ -1,9 +1,18 @@
 // Worker — Phase 3 Drive-Through Operations & Cashier Shift Cash Drawer Reconciliation
 // Full parity with internal/store/operations.go and internal/api/operations.go.
 
-import { canTransition, MAX_PRICE_CENTS, normalizeActor, sanitizePlainText } from "./domain";
+import {
+  canTransition,
+  computeOrderControlCode,
+  formatSINumber,
+  MAX_PRICE_CENTS,
+  normalizeActor,
+  normalizeReceiptTemplate,
+  sanitizePlainText,
+} from "./domain";
 import { csvEscape as csvCell, formatMoneyPlain as formatCentsPlain } from "./interop";
 import { getOrder } from "./orders";
+import { getSettings } from "./products";
 import {
   businessDateUTC,
   CashDrawerMovement,
@@ -219,7 +228,7 @@ export async function verifyOrderPickup(
   }
 ): Promise<Order> {
   const method = String(input.method || "ORDER_NO").trim().toUpperCase();
-  if (!["CLAIM_CODE", "VEHICLE_TAG", "ORDER_NO"].includes(method)) {
+  if (!["CLAIM_CODE", "VEHICLE_TAG", "ORDER_NO", "BARCODE"].includes(method)) {
     throw new HttpError(400, `unsupported verification method "${input.method}"`);
   }
   const code = String(input.code || "").trim();
@@ -248,6 +257,16 @@ export async function verifyOrderPickup(
       !code.toLowerCase().includes(ord.vehicle_tag.toLowerCase())
     ) {
       throw new HttpError(400, `pickup verification failed: vehicle tag does not match "${ord.vehicle_tag}"`);
+    }
+  } else if (method === "BARCODE") {
+    if (!code) throw new HttpError(400, "scanned receipt barcode is required");
+    const cfg = await getSettings(db);
+    const tpl = normalizeReceiptTemplate(cfg.receipt_template);
+    const expectedCtrl = computeOrderControlCode(ord, tpl).toUpperCase();
+    const expectedSI = formatSINumber(ord.id, tpl).toUpperCase();
+    const stripped = code.replace(/^[* ]+|[* ]+$/g, "").toUpperCase();
+    if (stripped !== expectedCtrl && stripped !== expectedSI && stripped !== ord.queue_number.toUpperCase()) {
+      throw new HttpError(400, `pickup verification failed: receipt control barcode does not match ${ord.queue_number}`);
     }
   } else if (code && code.toUpperCase() !== ord.queue_number.toUpperCase()) {
     throw new HttpError(400, `pickup verification failed: queue number does not match ${ord.queue_number}`);

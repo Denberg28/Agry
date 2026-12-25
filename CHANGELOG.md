@@ -2,6 +2,17 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.10] — 2026-12-25 (Commercial Release Candidate — Reference Retail Receipt Layout, Shift Cashier Details, SN/SI & 1D Control Barcode Verification)
+
+### Added
+- **Reference Philippine Retail Receipt Template & Full Receipt Editor (`internal/domain/models.go`, `internal/interop/receipt.go`, `worker/src/domain.ts`, `worker/src/interop.ts`, `web/static/js/app.js`)**:
+  - Extended `ReceiptTemplate` with editable **`Operated By`**, **`VAT / NON-VAT REG TIN`**, **`SN` (Serial #)**, **`MIN #`**, **`PTU #`**, sequential **`SI` Prefix & Starting Sequence #** (`SI: 00-000001`), **`Items Purchased`** count, toggleable **`NAME / TIN / ADDRESS`** customer lines, exact integer-centavo **`VATABLE SALES / VAT AMOUNT / VAT EXEMPT SALE / ZERO RATED`** breakdown, **`Cashier`** & **`Bagger/Checker`** lines, **`Trx:`** control code + PHT timestamp + repeated **`SI:`**, optional **`Provider / Accreditation`** block, Sales Invoice footer statement, and bottom **`SALE` + 1D Control Barcode**.
+- **Cashier & Bagger/Checker Capture on Shift Opening (`web/static/js/app.js`, `internal/api/operations.go`)**:
+  - Added **Cashier Name (printed on receipt)** and optional **Bagger / Checker** fields directly inside **Open Cashier Shift**, automatically populating every printed receipt's `Cashier:` and `Bagger/Checker:` lines.
+- **1D Control Barcode Printing & Physical Release Verification Control (`internal/hardware/escpos.go`, `internal/store/orders.go`, `internal/api/handlers.go`, `internal/store/operations.go`, `worker/src/index.ts`, `worker/src/operations.ts`, `web/static/index.html`, `web/static/js/app.js`)**:
+  - Deterministic tamper-evident 15-char Control Barcode (`*X<YYMMDD><6-digit SI><2-digit checksum>*`) emitted natively via hardware **ESC/POS Code128** (`GS k 73`) on RP21/Xprinter thermal printers AND rendered as a crisp offline **Code39 SVG barcode** in the centered Receipt Preview and zero-margin Browser Print.
+  - Added **`GET /api/v1/orders/lookup?code=...`** + Pickup Window **`Scan Control`** (`#btn-scan-control` / Enter-to-Verify in `#window-search`) + **`BARCODE`** pickup verification method, giving instant **`OK_TO_RELEASE`**, **`UNPAID`**, **`ALREADY_COMPLETED`** (duplicate receipt guard), **`VOIDED_OR_CANCELLED`**, or **`CHECKSUM_MISMATCH`** alerts on USB barcode scan.
+
 ## [1.0.0-rc.9] — 2026-12-25 (Commercial Release Candidate — Option 1 Booth Sync: 5-Tablet Claim/Lane Locks & Online 4G Pre-Order Bridge)
 
 ### Added

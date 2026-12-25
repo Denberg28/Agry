@@ -262,6 +262,9 @@ export const api = {
   cloudSyncStatus: () => request("/api/v1/cloud-sync/status"),
   updateCloudSyncConfig: (payload) => request("/api/v1/cloud-sync/config", { method: "PUT", body: payload }),
   triggerCloudSync: () => request("/api/v1/cloud-sync/trigger", { method: "POST" }),
+
+  // Receipt Control Barcode / SI / Queue Lookup
+  lookupOrderByControlCode: (code) => request(`/api/v1/orders/lookup?code=${encodeURIComponent(String(code || "").trim())}`),
 };
 
 // Connection — Live SSE on local Windows hub, smart visibility-aware polling on Cloudflare Workers
