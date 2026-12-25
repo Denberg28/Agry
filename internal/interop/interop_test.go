@@ -86,3 +86,82 @@ func TestOrdersCSVFormulaInjectionGuard(t *testing.T) {
 		t.Fatalf("expected neutralized formula prefixes in CSV:\n%s", out)
 	}
 }
+
+func TestReceiptTemplateAnd58mmBounds(t *testing.T) {
+	tpl := domain.ReceiptTemplate{
+		HeaderTitle:   "Agri Drive Thru Batangas",
+		HeaderSub:     "National Highway Booth 1",
+		HeaderExtra:   "Tel: 0917-555-0199\nTIN: 000-123-456-000",
+		PaperWidth:    32,
+		FontSizePt:    8,
+		FeedLines:     1,
+		ShowQueueLane: true,
+		ShowOrderID:   false,
+		ShowVehicle:   false,
+		ShowCustomer:  false,
+		ShowStatus:    false,
+		ShowTime:      true,
+		ShowUnitPrice: false, // Single-line compact paper-saving mode
+		ShowPayment:   true,
+		FooterText:    "Salamat sa pagtangkilik!",
+		FooterExtra:   "Not an Official Receipt",
+	}
+	cfg := domain.DefaultSettings()
+	cfg.ReceiptTemplate = &tpl
+
+	ord := domain.Order{
+		ID:                  42,
+		QueueNumber:         "A-042",
+		Lane:                "Lane 1",
+		CustomerName:        "Juan Dela Cruz",
+		VehicleTag:          "White Pick-up Truck",
+		Status:              domain.StatusCompleted,
+		PaymentStatus:       domain.PaymentPaid,
+		PaymentMethod:       domain.MethodCash,
+		SubtotalCents:       57500,
+		TotalCents:          57500,
+		AmountTenderedCents: 60000,
+		ChangeCents:         2500,
+		CreatedAt:           "2026-12-25T04:21:00Z",
+		Items: []domain.OrderItem{
+			{
+				ProductName:    "Carabao Mangoes Extra Sweet Export Quality",
+				Unit:           "kg",
+				UnitPriceCents: 16500,
+				QtyMilli:       2000,
+				LineTotalCents: 33000,
+			},
+			{
+				ProductName:    "Farm Fresh Eggs (30s Tray)",
+				Unit:           "tray",
+				UnitPriceCents: 24500,
+				QtyMilli:       1000,
+				LineTotalCents: 24500,
+			},
+		},
+	}
+
+	txt := FormatReceiptText(ord, cfg, 0)
+	for _, want := range []string{
+		"Agri Drive Thru Batangas",
+		"Tel: 0917-555-0199",
+		"TIN: 000-123-456-000",
+		"12/25/26 12:21PM",
+		"Salamat sa pagtangkilik!",
+		"Not an Official Receipt",
+	} {
+		if !strings.Contains(txt, want) {
+			t.Fatalf("expected %q in 58mm customized receipt:\n%s", want, txt)
+		}
+	}
+	for _, forbid := range []string{"Order #:", "Vehicle:", "Customer:", "Status:"} {
+		if strings.Contains(txt, forbid) {
+			t.Fatalf("did not expect toggled-off %q in receipt:\n%s", forbid, txt)
+		}
+	}
+	for i, line := range strings.Split(strings.TrimRight(txt, "\n"), "\n") {
+		if n := len([]rune(line)); n > 32 {
+			t.Fatalf("line %d exceeds 32 cols (%d runes) for RP21 58mm: %q", i+1, n, line)
+		}
+	}
+}

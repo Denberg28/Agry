@@ -1,5 +1,7 @@
 package domain
 
+import "strings"
+
 // Domain — Order lifecycle statuses
 // Keep these string values stable; they are persisted in SQLite, exported in CSV,
 // and rendered across Order POS, Packing Queue, Pickup Window, and Customer Display.
@@ -136,19 +138,77 @@ type Order struct {
 }
 
 // Settings stores operator-editable store details, branch code, tax rate, preorder slots, and SLA targets.
+// ReceiptTemplate controls customizable receipt entries and 58mm/80mm paper optimization.
+type ReceiptTemplate struct {
+	HeaderTitle   string `json:"header_title"`
+	HeaderSub     string `json:"header_sub"`
+	HeaderExtra   string `json:"header_extra"`
+	PaperWidth    int    `json:"paper_width"`     // 32 (58mm RP21) or 42 (80mm), range 24..48
+	FontSizePt    int    `json:"font_size_pt"`    // Browser print font size in pt (7..12, default 9)
+	FeedLines     int    `json:"feed_lines"`      // Trailing blank lines after footer (0..6, default 2)
+	ShowQueueLane bool   `json:"show_queue_lane"` // Queue & Lane line
+	ShowOrderID   bool   `json:"show_order_id"`   // Order # line
+	ShowVehicle   bool   `json:"show_vehicle"`    // Vehicle tag/plate line
+	ShowCustomer  bool   `json:"show_customer"`   // Customer name / pickup slot
+	ShowStatus    bool   `json:"show_status"`     // Order & Payment status line
+	ShowTime      bool   `json:"show_time"`       // Compact timestamp line
+	ShowUnitPrice bool   `json:"show_unit_price"` // Detailed qty x unit price breakdown
+	ShowPayment   bool   `json:"show_payment"`    // Paid / Change / Ref lines
+	FooterText    string `json:"footer_text"`     // Optional override for Store Settings receipt_footer
+	FooterExtra   string `json:"footer_extra"`    // Optional 2nd footer / disclaimer line
+}
+
+// DefaultReceiptTemplate returns compact, paper-saving defaults tuned for 58mm RP21 printers.
+func DefaultReceiptTemplate() ReceiptTemplate {
+	return ReceiptTemplate{
+		PaperWidth:    32,
+		FontSizePt:    8,
+		FeedLines:     2,
+		ShowQueueLane: true,
+		ShowOrderID:   true,
+		ShowVehicle:   true,
+		ShowCustomer:  true,
+		ShowStatus:    false,
+		ShowTime:      true,
+		ShowUnitPrice: true,
+		ShowPayment:   true,
+	}
+}
+
+// Normalize clamps paper width, font size, and feed lines to safe physical thermal bounds.
+func (t ReceiptTemplate) Normalize() ReceiptTemplate {
+	t.HeaderTitle = strings.TrimSpace(t.HeaderTitle)
+	t.HeaderSub = strings.TrimSpace(t.HeaderSub)
+	t.HeaderExtra = strings.TrimSpace(t.HeaderExtra)
+	t.FooterText = strings.TrimSpace(t.FooterText)
+	t.FooterExtra = strings.TrimSpace(t.FooterExtra)
+	if t.PaperWidth < 24 || t.PaperWidth > 48 {
+		t.PaperWidth = 32
+	}
+	if t.FontSizePt < 6 || t.FontSizePt > 12 {
+		t.FontSizePt = 8
+	}
+	if t.FeedLines < 0 || t.FeedLines > 6 {
+		t.FeedLines = 2
+	}
+	return t
+}
+
+// Settings holds operator-configurable store parameters persisted in SQLite.
 type Settings struct {
-	StoreName        string   `json:"store_name"`
-	BranchCode       string   `json:"branch_code"`
-	StoreAddress     string   `json:"store_address"`
-	CurrencyCode     string   `json:"currency_code"`
-	CurrencySymbol   string   `json:"currency_symbol"`
-	TaxRateBps       int64    `json:"tax_rate_bps"`
-	SLAWarnSec       int64    `json:"sla_warn_sec"`
-	SLACritSec       int64    `json:"sla_crit_sec"`
-	ReceiptFooter    string   `json:"receipt_footer"`
-	Lanes            []string `json:"lanes"`
-	PreordersEnabled bool     `json:"preorders_enabled"`
-	PickupSlots      []string `json:"pickup_slots"`
+	StoreName        string           `json:"store_name"`
+	BranchCode       string           `json:"branch_code"`
+	StoreAddress     string           `json:"store_address"`
+	CurrencyCode     string           `json:"currency_code"`
+	CurrencySymbol   string           `json:"currency_symbol"`
+	TaxRateBps       int64            `json:"tax_rate_bps"`
+	SLAWarnSec       int64            `json:"sla_warn_sec"`
+	SLACritSec       int64            `json:"sla_crit_sec"`
+	ReceiptFooter    string           `json:"receipt_footer"`
+	ReceiptTemplate  *ReceiptTemplate `json:"receipt_template,omitempty"`
+	Lanes            []string         `json:"lanes"`
+	PreordersEnabled bool             `json:"preorders_enabled"`
+	PickupSlots      []string         `json:"pickup_slots"`
 }
 
 // AuditEvent records an immutable trail entry for every order mutation.
@@ -887,6 +947,7 @@ type BusinessReport struct {
 
 // DefaultSettings returns the authoritative initial settings for a new installation.
 func DefaultSettings() Settings {
+	tpl := DefaultReceiptTemplate()
 	return Settings{
 		StoreName:        "Agri Drive Thru",
 		BranchCode:       "MAIN",
@@ -897,6 +958,7 @@ func DefaultSettings() Settings {
 		SLAWarnSec:       180,
 		SLACritSec:       360,
 		ReceiptFooter:    "Fresh harvest, fair price. Thank you for driving through!",
+		ReceiptTemplate:  &tpl,
 		Lanes:            []string{"Lane 1", "Lane 2", "Walk-up"},
 		PreordersEnabled: true,
 		PickupSlots:      []string{"ASAP", "In 15 mins", "In 30 mins", "In 1 hour", "Today Afternoon"},

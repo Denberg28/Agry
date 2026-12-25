@@ -145,6 +145,25 @@ export interface AuditEvent {
   created_at: string;
 }
 
+export interface ReceiptTemplate {
+  header_title: string;
+  header_sub: string;
+  header_extra: string;
+  paper_width: number;
+  font_size_pt: number;
+  feed_lines: number;
+  show_queue_lane: boolean;
+  show_order_id: boolean;
+  show_vehicle: boolean;
+  show_customer: boolean;
+  show_status: boolean;
+  show_time: boolean;
+  show_unit_price: boolean;
+  show_payment: boolean;
+  footer_text: string;
+  footer_extra: string;
+}
+
 export interface Settings {
   branch_code: string;
   store_name: string;
@@ -155,6 +174,7 @@ export interface Settings {
   sla_warn_sec: number;
   sla_crit_sec: number;
   receipt_footer: string;
+  receipt_template?: ReceiptTemplate;
   lanes: string[];
   preorders_enabled: boolean;
   pickup_slots: string[];
@@ -407,7 +427,7 @@ export class HttpError extends Error {
   }
 }
 
-export const APP_VERSION = "1.0.0-rc.3";
+export const APP_VERSION = "1.0.0-rc.4";
 export const API_CONTRACT_VERSION = "1.0.0";
 export const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 

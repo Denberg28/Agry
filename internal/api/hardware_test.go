@@ -248,6 +248,82 @@ func TestPhase6HardwarePeripheralsAPIAndPersistence(t *testing.T) {
 		t.Fatalf("spool file missing expected test ticket and order receipt bytes")
 	}
 
+	// 6b. Verify ReceiptTemplate persistence, preservation on omitted update, and custom_text thermal printing
+	tplResp := authedReq(http.MethodPut, "/api/v1/settings", adminToken, map[string]any{
+		"store_name":      "Agri Drive Thru",
+		"branch_code":     "MAIN",
+		"store_address":   "Drive-Thru Hub",
+		"currency_code":   "PHP",
+		"currency_symbol": "₱",
+		"receipt_footer":  "Thank you!",
+		"lanes":           []string{"Lane 1", "Lane 2"},
+		"receipt_template": map[string]any{
+			"header_title":    "Agri Hub RP21",
+			"header_extra":    "Hotline: 0917-000-1111",
+			"paper_width":     32,
+			"font_size_pt":    8,
+			"feed_lines":      1,
+			"show_queue_lane": true,
+			"show_order_id":   false,
+			"show_vehicle":    true,
+			"show_customer":   true,
+			"show_status":     false,
+			"show_time":       true,
+			"show_unit_price": false,
+			"show_payment":    true,
+			"footer_extra":    "Keep this stub",
+		},
+	})
+	if tplResp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(tplResp.Body)
+		t.Fatalf("save receipt_template failed (%d): %s", tplResp.StatusCode, string(b))
+	}
+	tplResp.Body.Close()
+
+	// Updating settings without receipt_template must preserve the saved template
+	presResp := authedReq(http.MethodPut, "/api/v1/settings", adminToken, map[string]any{
+		"store_name":      "Agri Drive Thru",
+		"branch_code":     "MAIN",
+		"store_address":   "Drive-Thru Hub",
+		"currency_code":   "PHP",
+		"currency_symbol": "₱",
+		"receipt_footer":  "Thank you!",
+		"lanes":           []string{"Lane 1", "Lane 2"},
+	})
+	if presResp.StatusCode != http.StatusOK {
+		t.Fatalf("preserve settings update failed: %d", presResp.StatusCode)
+	}
+	presResp.Body.Close()
+
+	rcpResp := authedReq(http.MethodGet, fmt.Sprintf("/api/v1/orders/%d/receipt", ord.ID), cashierToken, nil)
+	if rcpResp.StatusCode != http.StatusOK {
+		t.Fatalf("get receipt with saved template failed: %d", rcpResp.StatusCode)
+	}
+	var rcpJSON struct {
+		Width int    `json:"width"`
+		Text  string `json:"text"`
+	}
+	_ = json.NewDecoder(rcpResp.Body).Decode(&rcpJSON)
+	rcpResp.Body.Close()
+	if rcpJSON.Width != 32 || !strings.Contains(rcpJSON.Text, "Agri Hub RP21") || !strings.Contains(rcpJSON.Text, "Keep this stub") {
+		t.Fatalf("expected saved 32-col template in receipt, got width=%d text=\n%s", rcpJSON.Width, rcpJSON.Text)
+	}
+
+	customPrintResp := authedReq(http.MethodPost, fmt.Sprintf("/api/v1/orders/%d/print", ord.ID), cashierToken, map[string]any{
+		"kick_drawer": false,
+		"width":       32,
+		"custom_text": "CUSTOM RECEIPT COPY\nVIP PICKUP NOTE\n",
+	})
+	if customPrintResp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(customPrintResp.Body)
+		t.Fatalf("custom_text print failed (%d): %s", customPrintResp.StatusCode, string(b))
+	}
+	customPrintResp.Body.Close()
+	spoolBytesAfter, _ := os.ReadFile(spoolPath)
+	if !bytes.Contains(spoolBytesAfter, []byte("CUSTOM RECEIPT COPY")) {
+		t.Fatalf("expected custom_text bytes in thermal spool file")
+	}
+
 	// 7. Verify hardware config, drawer kick, and print actions recorded in system audit
 	audResp := authedReq(http.MethodGet, "/api/v1/audit/system?limit=30", adminToken, nil)
 	rawAud, _ := io.ReadAll(audResp.Body)

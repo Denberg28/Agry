@@ -233,7 +233,92 @@ describe("Worker CSV Interop, Receipt & Offline QR", () => {
     );
     expect(txt).toContain("A-001");
     expect(txt).toContain("White Pickup");
-    expect(txt).toContain("CHANGE");
+    expect(txt).toContain("Change");
+
+    // 58mm RP21 (32-col) ReceiptTemplate customization & width guarantee
+    const cfg58 = defaultSettings();
+    cfg58.receipt_template = {
+      header_title: "Agri Hub Batangas",
+      header_sub: "Highway Drive-Thru",
+      header_extra: "Tel: 0917-555-0199",
+      paper_width: 32,
+      font_size_pt: 8,
+      feed_lines: 1,
+      show_queue_lane: true,
+      show_order_id: false,
+      show_vehicle: false,
+      show_customer: false,
+      show_status: false,
+      show_time: true,
+      show_unit_price: false,
+      show_payment: true,
+      footer_text: "Salamat po!",
+      footer_extra: "Not an Official Receipt",
+    };
+    const txt58 = formatReceiptText(
+      {
+        id: 7,
+        queue_number: "A-007",
+        business_date: "2026-12-25",
+        client_request_id: "",
+        source: "ONSITE",
+        customer_name: "Maria",
+        customer_phone: "",
+        pickup_slot: "",
+        claim_code: "",
+        lane: "Lane 1",
+        vehicle_tag: "Red SUV",
+        notes: "",
+        status: "COMPLETED",
+        payment_status: "PAID",
+        payment_method: "CASH",
+        payment_ref: "",
+        subtotal_cents: 33000,
+        discount_type: "NONE",
+        discount_value: 0,
+        discount_cents: 0,
+        tax_rate_bps: 0,
+        tax_cents: 0,
+        total_cents: 33000,
+        amount_tendered_cents: 50000,
+        change_cents: 17000,
+        void_reason: "",
+        version: 1,
+        created_at: "2026-12-25T04:21:00Z",
+        updated_at: "2026-12-25T04:21:00Z",
+        packing_at: "",
+        ready_at: "",
+        completed_at: "2026-12-25T04:21:00Z",
+        items: [
+          {
+            id: 1,
+            order_id: 7,
+            product_id: 1,
+            sku: "FRT-MANG",
+            product_name: "Carabao Mangoes Extra Sweet Export",
+            unit: "kg",
+            weighted: true,
+            unit_price_cents: 16500,
+            unit_cost_cents: 10000,
+            ordered_qty_milli: 2000,
+            qty_milli: 2000,
+            weight_verified: true,
+            line_total_cents: 33000,
+            notes: "",
+          },
+        ],
+      },
+      cfg58
+    );
+    expect(txt58).toContain("Agri Hub Batangas");
+    expect(txt58).toContain("Tel: 0917-555-0199");
+    expect(txt58).toContain("Salamat po!");
+    expect(txt58).toContain("Not an Official Receipt");
+    expect(txt58).not.toContain("Order #:");
+    expect(txt58).not.toContain("Vehicle:");
+    for (const line of txt58.trimEnd().split("\n")) {
+      expect(Array.from(line).length).toBeLessThanOrEqual(32);
+    }
   });
 
   it("exports Phase 4 valuation, wastage, profitability, and purchases CSVs with formula neutralization", () => {

@@ -60,6 +60,12 @@ func (s *Store) GetSettings(ctx context.Context) (domain.Settings, error) {
 			}
 		case "receipt_footer":
 			cfg.ReceiptFooter = v
+		case "receipt_template":
+			var tpl domain.ReceiptTemplate
+			if err := json.Unmarshal([]byte(v), &tpl); err == nil {
+				norm := tpl.Normalize()
+				cfg.ReceiptTemplate = &norm
+			}
 		case "lanes":
 			var lanes []string
 			if err := json.Unmarshal([]byte(v), &lanes); err == nil && len(lanes) > 0 {
@@ -75,6 +81,10 @@ func (s *Store) GetSettings(ctx context.Context) (domain.Settings, error) {
 				cfg.PickupSlots = slots
 			}
 		}
+	}
+	if cfg.ReceiptTemplate == nil {
+		defTpl := domain.DefaultReceiptTemplate()
+		cfg.ReceiptTemplate = &defTpl
 	}
 	return cfg, rows.Err()
 }
@@ -135,11 +145,29 @@ func (s *Store) UpdateSettings(ctx context.Context, in domain.Settings) (domain.
 	}
 	in.PickupSlots = cleanedSlots
 
+	// Preserve existing receipt_template when callers update general store settings without it.
+	if in.ReceiptTemplate == nil {
+		if cur, err := s.GetSettings(ctx); err == nil && cur.ReceiptTemplate != nil {
+			cp := cur.ReceiptTemplate.Normalize()
+			in.ReceiptTemplate = &cp
+		} else {
+			defTpl := domain.DefaultReceiptTemplate()
+			in.ReceiptTemplate = &defTpl
+		}
+	} else {
+		norm := in.ReceiptTemplate.Normalize()
+		in.ReceiptTemplate = &norm
+	}
+
 	lanesJSON, err := json.Marshal(in.Lanes)
 	if err != nil {
 		return in, err
 	}
 	slotsJSON, err := json.Marshal(in.PickupSlots)
+	if err != nil {
+		return in, err
+	}
+	tplJSON, err := json.Marshal(in.ReceiptTemplate)
 	if err != nil {
 		return in, err
 	}
@@ -154,6 +182,7 @@ func (s *Store) UpdateSettings(ctx context.Context, in domain.Settings) (domain.
 		"sla_warn_sec":      strconv.FormatInt(in.SLAWarnSec, 10),
 		"sla_crit_sec":      strconv.FormatInt(in.SLACritSec, 10),
 		"receipt_footer":    in.ReceiptFooter,
+		"receipt_template":  string(tplJSON),
 		"lanes":             string(lanesJSON),
 		"preorders_enabled": strconv.FormatBool(in.PreordersEnabled),
 		"pickup_slots":      string(slotsJSON),

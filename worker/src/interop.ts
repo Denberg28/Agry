@@ -1,7 +1,7 @@
 // Worker — CSV Interop (with Formula Injection Defense), Thermal Receipts & SVG QR Code
 
 import qrcode from "qrcode-generator";
-import { parseDecimalToCents, parseDecimalToMilli } from "./domain";
+import { normalizeReceiptTemplate, parseDecimalToCents, parseDecimalToMilli } from "./domain";
 import { HttpError, Order, Product, Settings } from "./types";
 
 function csvSafeCell(val: string): string {
@@ -183,54 +183,161 @@ export function exportOrdersCSV(orders: Order[]): string {
   return rows.join("\r\n") + "\r\n";
 }
 
-export function formatReceiptText(ord: Order, cfg: Settings, width = 42): string {
-  const w = width === 32 ? 32 : 42;
+function formatCompactReceiptTimePHT(raw: string): string {
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) return String(raw || "").slice(0, 20);
+  const ph = new Date(dt.getTime() + 8 * 60 * 60 * 1000);
+  const mm = String(ph.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(ph.getUTCDate()).padStart(2, "0");
+  const yy = String(ph.getUTCFullYear()).slice(-2);
+  let h = ph.getUTCHours();
+  const ampm = h >= 12 ? "PM" : "AM";
+  h = h % 12 || 12;
+  const hh = String(h).padStart(2, "0");
+  const min = String(ph.getUTCMinutes()).padStart(2, "0");
+  return `${mm}/${dd}/${yy} ${hh}:${min}${ampm}`;
+}
+
+function wrapReceiptWords(s: string, width: number): string[] {
+  const words = String(s || "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const out: string[] = [];
+  let cur = "";
+  for (const w of words) {
+    if (!cur) {
+      cur = w;
+    } else if (cur.length + 1 + w.length <= width) {
+      cur += " " + w;
+    } else {
+      out.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function truncateReceipt(s: string, max: number): string {
+  const chars = Array.from(String(s || ""));
+  if (chars.length <= max) return chars.join("");
+  if (max <= 3) return chars.slice(0, Math.max(0, max)).join("");
+  return chars.slice(0, max - 3).join("") + "...";
+}
+
+export function formatReceiptText(ord: Order, cfg: Settings, width?: number): string {
+  const tpl = normalizeReceiptTemplate(cfg.receipt_template);
+  let w = Number(width || tpl.paper_width || 32);
+  if (!Number.isFinite(w) || w < 24 || w > 64) w = 32;
   const hr = "-".repeat(w);
+  const eq = "=".repeat(w);
   const sym = cfg.currency_symbol || "₱";
   const money = (c: number) => `${sym}${formatMoneyPlain(c)}`;
   const padLine = (left: string, right: string) => {
-    const gap = Math.max(1, w - left.length - right.length);
-    return `${left}${" ".repeat(gap)}${right}`;
+    let l = left;
+    const rLen = Array.from(right).length;
+    let lLen = Array.from(l).length;
+    if (w - lLen - rLen < 1) {
+      const avail = w - rLen - 1;
+      if (avail >= 4 && lLen > avail) {
+        l = truncateReceipt(l, avail);
+        lLen = Array.from(l).length;
+      }
+    }
+    const gap = Math.max(1, w - lLen - rLen);
+    return `${l}${" ".repeat(gap)}${right}`;
   };
   const center = (s: string) => {
-    if (s.length >= w) return s.slice(0, w);
-    const left = Math.floor((w - s.length) / 2);
-    return `${" ".repeat(left)}${s}`;
+    const clean = String(s || "").trim();
+    const len = Array.from(clean).length;
+    if (len >= w) return truncateReceipt(clean, w);
+    const left = Math.floor((w - len) / 2);
+    return `${" ".repeat(left)}${clean}`;
   };
 
-  const lines: string[] = [
-    center(cfg.store_name || "Agry Market"),
-    ...(cfg.store_address ? [center(cfg.store_address)] : []),
-    hr,
-    padLine(`Queue: ${ord.queue_number}`, ord.lane),
-    ...(ord.claim_code ? [padLine(`Claim: ${ord.claim_code}`, ord.pickup_slot || "ASAP")] : []),
-    ...(ord.customer_name ? [`Customer: ${ord.customer_name}`] : []),
-    ...(ord.vehicle_tag ? [`Vehicle: ${ord.vehicle_tag}`] : []),
-    `Time: ${ord.created_at}`,
-    `Status: ${ord.status} (${ord.payment_status})`,
-    hr,
-  ];
+  const lines: string[] = [];
+  const headerTitle = tpl.header_title || cfg.store_name || "Agri Drive Thru";
+  const headerSub = tpl.header_sub || cfg.store_address || "";
+  if (headerTitle) {
+    for (const ln of wrapReceiptWords(headerTitle, w)) lines.push(center(ln));
+  }
+  if (headerSub) {
+    for (const ln of wrapReceiptWords(headerSub, w)) lines.push(center(ln));
+  }
+  if (tpl.header_extra) {
+    for (const raw of tpl.header_extra.split("\n")) {
+      const t = raw.trim();
+      if (!t) continue;
+      for (const ln of wrapReceiptWords(t, w)) lines.push(center(ln));
+    }
+  }
+
+  lines.push(eq);
+  if (tpl.show_queue_lane) {
+    const val = ord.lane ? `${ord.queue_number} (${ord.lane})` : ord.queue_number;
+    lines.push(padLine("Queue:", val));
+  }
+  if (ord.claim_code) lines.push(padLine("Claim:", ord.claim_code));
+  if (tpl.show_customer && ord.customer_name) {
+    lines.push(padLine("Customer:", truncateReceipt(ord.customer_name, Math.max(8, w - 10))));
+  }
+  if (tpl.show_customer && ord.pickup_slot && ord.source === "PREORDER") {
+    lines.push(padLine("Pickup:", ord.pickup_slot));
+  }
+  if (tpl.show_vehicle && ord.vehicle_tag) {
+    lines.push(padLine("Vehicle:", truncateReceipt(ord.vehicle_tag, Math.max(8, w - 9))));
+  }
+  if (tpl.show_order_id) {
+    lines.push(padLine("Order #:", String(ord.id)));
+  }
+  if (tpl.show_status) {
+    lines.push(padLine("Status:", `${ord.status}/${ord.payment_status}`));
+  }
+  if (tpl.show_time && ord.created_at) {
+    lines.push(padLine("Time:", formatCompactReceiptTimePHT(ord.created_at)));
+  }
+  lines.push(hr);
 
   for (const it of ord.items) {
-    lines.push(it.product_name.slice(0, w));
-    const qtyStr = `${formatMilliPlain(it.qty_milli).replace(/\.?0+$/, "")} ${it.unit} x ${money(it.unit_price_cents)}`;
-    lines.push(padLine(`  ${qtyStr}`, money(it.line_total_cents)));
+    const right = money(it.line_total_cents);
+    const qtyTrim = formatMilliPlain(it.qty_milli).replace(/\.?0+$/, "");
+    if (tpl.show_unit_price) {
+      lines.push(truncateReceipt(it.product_name, w));
+      lines.push(padLine(` ${qtyTrim} ${it.unit} x ${money(it.unit_price_cents)}`, right));
+    } else {
+      const prefix = `${qtyTrim}${it.unit} `;
+      const maxName = Math.max(6, w - Array.from(right).length - 1 - Array.from(prefix).length);
+      lines.push(padLine(prefix + truncateReceipt(it.product_name, maxName), right));
+    }
+    if (it.notes) lines.push(" * " + truncateReceipt(it.notes, Math.max(6, w - 3)));
   }
 
   lines.push(hr);
-  lines.push(padLine("SUBTOTAL", money(ord.subtotal_cents)));
-  if (ord.discount_cents > 0) lines.push(padLine("DISCOUNT", `-${money(ord.discount_cents)}`));
-  if (ord.tax_cents > 0) lines.push(padLine("TAX", money(ord.tax_cents)));
+  lines.push(padLine("Subtotal", money(ord.subtotal_cents)));
+  if (ord.discount_cents > 0) lines.push(padLine("Discount", `-${money(ord.discount_cents)}`));
+  if (ord.tax_cents > 0) lines.push(padLine(`Tax (${(ord.tax_rate_bps / 100).toFixed(2)}%)`, money(ord.tax_cents)));
+  lines.push(eq);
   lines.push(padLine("TOTAL", money(ord.total_cents)));
 
-  if (ord.payment_status === "PAID") {
-    lines.push(padLine(`PAID (${ord.payment_method})`, money(ord.amount_tendered_cents)));
-    lines.push(padLine("CHANGE", money(ord.change_cents)));
+  if (tpl.show_payment && ord.payment_status === "PAID") {
+    lines.push(padLine(`Paid (${ord.payment_method})`, money(ord.amount_tendered_cents)));
+    if (ord.change_cents > 0) lines.push(padLine("Change", money(ord.change_cents)));
+    if (ord.payment_ref) lines.push(padLine("Ref:", truncateReceipt(ord.payment_ref, Math.max(8, w - 5))));
   }
-  if (ord.void_reason) lines.push(`Reason: ${ord.void_reason}`);
-  if (cfg.receipt_footer) {
+  if (ord.void_reason) {
     lines.push(hr);
-    lines.push(center(cfg.receipt_footer));
+    lines.push(`VOID: ${truncateReceipt(ord.void_reason, Math.max(8, w - 6))}`);
+  }
+  const footerMain = tpl.footer_text || cfg.receipt_footer || "";
+  if (footerMain || tpl.footer_extra) {
+    lines.push(hr);
+    for (const block of [footerMain, tpl.footer_extra]) {
+      if (!block) continue;
+      for (const raw of block.split("\n")) {
+        const t = raw.trim();
+        if (!t) continue;
+        for (const ln of wrapReceiptWords(t, w)) lines.push(center(ln));
+      }
+    }
   }
   return lines.join("\n") + "\n";
 }

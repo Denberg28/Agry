@@ -25,7 +25,7 @@ const (
 	ScaleModeFile      = "file"
 	ScaleModeSimulator = "simulator"
 
-	DefaultPrinterWidthCols = 42   // 80mm thermal paper (use 32 for 58mm RP21 / POS-58)
+	DefaultPrinterWidthCols = 32   // 58mm RP21 / POS-58 default (use 42 for 80mm)
 	DefaultScaleBaud        = 9600 // Standard RS-232 / USB-serial agri scale baud
 	DefaultScaleMaxAgeMs    = 5000 // Freshness watchdog: readings older than 5s are stale
 )
@@ -71,10 +71,8 @@ func (c Config) Validate() (Config, error) {
 	if c.PrinterMode != PrinterModeBrowser && c.PrinterTarget == "" {
 		return c, fmt.Errorf("printer_target is required when printer_mode is %q", c.PrinterMode)
 	}
-	if c.PrinterWidth != 32 && c.PrinterWidth != 42 {
-		if c.PrinterWidth < 28 || c.PrinterWidth > 64 {
-			c.PrinterWidth = DefaultPrinterWidthCols
-		}
+	if c.PrinterWidth < 24 || c.PrinterWidth > 64 {
+		c.PrinterWidth = DefaultPrinterWidthCols
 	}
 
 	c.ScaleMode = strings.ToLower(strings.TrimSpace(c.ScaleMode))

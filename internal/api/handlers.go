@@ -535,9 +535,15 @@ func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	width := s.hw.GetConfig().PrinterWidth
+	width := 0
+	if cfg.ReceiptTemplate != nil && cfg.ReceiptTemplate.PaperWidth > 0 {
+		width = cfg.ReceiptTemplate.Normalize().PaperWidth
+	}
 	if width <= 0 {
-		width = 42
+		width = s.hw.GetConfig().PrinterWidth
+	}
+	if width <= 0 {
+		width = 32
 	}
 	if rawW := r.URL.Query().Get("width"); rawW != "" {
 		if parsed, err := strconv.Atoi(rawW); err == nil {
@@ -564,6 +570,7 @@ func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"order":    ord,
 		"settings": cfg,
+		"width":    width,
 		"text":     text,
 	})
 }

@@ -199,7 +199,10 @@ func (s *Server) handlePrintOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		KickDrawer bool `json:"kick_drawer"`
+		KickDrawer bool   `json:"kick_drawer"`
+		CustomText string `json:"custom_text"`
+		Width      int    `json:"width"`
+		FeedLines  *int   `json:"feed_lines"`
 	}
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := decodeJSON(w, r, &body); err != nil {
@@ -217,7 +220,20 @@ func (s *Server) handlePrintOrder(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	bytesSent, err := s.hw.PrintReceipt(r.Context(), ord, cfg, body.KickDrawer)
+	var bytesSent int
+	edited := strings.TrimSpace(body.CustomText) != ""
+	if edited {
+		feedLines := 2
+		if cfg.ReceiptTemplate != nil {
+			feedLines = cfg.ReceiptTemplate.Normalize().FeedLines
+		}
+		if body.FeedLines != nil {
+			feedLines = *body.FeedLines
+		}
+		bytesSent, err = s.hw.PrintCustomText(r.Context(), ord.QueueNumber, body.CustomText, body.Width, body.KickDrawer, feedLines)
+	} else {
+		bytesSent, err = s.hw.PrintReceiptWithWidth(r.Context(), ord, cfg, body.Width, body.KickDrawer)
+	}
 	if err != nil {
 		status := http.StatusBadGateway
 		if errors.Is(err, hardware.ErrBrowserPrintMode) {
@@ -234,7 +250,7 @@ func (s *Server) handlePrintOrder(w http.ResponseWriter, r *http.Request) {
 			Action:        "ORDER_RECEIPT_PRINTED",
 			TargetType:    "order",
 			TargetID:      fmt.Sprintf("%d", ord.ID),
-			Detail:        fmt.Sprintf("queue=%s bytes=%d kick_drawer=%v", ord.QueueNumber, bytesSent, body.KickDrawer),
+			Detail:        fmt.Sprintf("queue=%s bytes=%d kick_drawer=%v edited=%v", ord.QueueNumber, bytesSent, body.KickDrawer, edited),
 			IPAddr:        clientIP(r),
 		})
 	}
@@ -244,5 +260,6 @@ func (s *Server) handlePrintOrder(w http.ResponseWriter, r *http.Request) {
 		"queue_number": ord.QueueNumber,
 		"bytes_sent":   bytesSent,
 		"printer_mode": s.hw.GetConfig().PrinterMode,
+		"edited":       edited,
 	})
 }

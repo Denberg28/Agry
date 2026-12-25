@@ -9,6 +9,7 @@ import {
   MAX_STOCK_MILLI,
   MAX_TAX_RATE_BPS,
   normalizeActor,
+  normalizeReceiptTemplate,
   normalizeSKU,
   sanitizePlainText,
 } from "./domain";
@@ -104,6 +105,14 @@ export async function getSettings(db: D1Database): Promise<Settings> {
       case "receipt_footer":
         cfg.receipt_footer = v;
         break;
+      case "receipt_template":
+        try {
+          const parsed = JSON.parse(v);
+          if (parsed && typeof parsed === "object") {
+            cfg.receipt_template = normalizeReceiptTemplate(parsed);
+          }
+        } catch {}
+        break;
       case "lanes":
         try {
           const parsed = JSON.parse(v);
@@ -125,6 +134,7 @@ export async function getSettings(db: D1Database): Promise<Settings> {
 }
 
 export async function updateSettings(db: D1Database, input: Partial<Settings>): Promise<Settings> {
+  const existing = await getSettings(db);
   const base = defaultSettings();
   const branchCode = sanitizePlainText(input.branch_code, 32).toUpperCase() || "MAIN";
   const storeName = sanitizePlainText(input.store_name, 100);
@@ -146,6 +156,10 @@ export async function updateSettings(db: D1Database, input: Partial<Settings>): 
     ? input.pickup_slots.map((s) => sanitizePlainText(s, 48)).filter(Boolean)
     : [];
 
+  const receiptTpl = input.receipt_template
+    ? normalizeReceiptTemplate(input.receipt_template)
+    : normalizeReceiptTemplate(existing.receipt_template);
+
   const updated: Settings = {
     branch_code: branchCode,
     store_name: storeName,
@@ -156,6 +170,7 @@ export async function updateSettings(db: D1Database, input: Partial<Settings>): 
     sla_warn_sec: slaWarn,
     sla_crit_sec: slaCrit,
     receipt_footer: sanitizePlainText(input.receipt_footer, 240),
+    receipt_template: receiptTpl,
     lanes: lanes.length ? lanes : base.lanes,
     preorders_enabled: input.preorders_enabled !== undefined ? Boolean(input.preorders_enabled) : true,
     pickup_slots: slots.length ? slots : base.pickup_slots,
@@ -171,6 +186,7 @@ export async function updateSettings(db: D1Database, input: Partial<Settings>): 
     ["sla_warn_sec", String(updated.sla_warn_sec)],
     ["sla_crit_sec", String(updated.sla_crit_sec)],
     ["receipt_footer", updated.receipt_footer],
+    ["receipt_template", JSON.stringify(updated.receipt_template)],
     ["lanes", JSON.stringify(updated.lanes)],
     ["preorders_enabled", String(updated.preorders_enabled)],
     ["pickup_slots", JSON.stringify(updated.pickup_slots)],

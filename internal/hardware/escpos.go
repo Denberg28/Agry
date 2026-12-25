@@ -34,7 +34,15 @@ var ErrBrowserPrintMode = errors.New("printer_mode is browser; use browser Print
 
 // EncodeOrderESCPOS encodes a drive-thru order receipt as raw ESC/POS bytes.
 func EncodeOrderESCPOS(order domain.Order, cfg domain.Settings, width int, kickDrawer bool) []byte {
-	if width < 28 || width > 64 {
+	feedLines := 2
+	if cfg.ReceiptTemplate != nil {
+		tpl := cfg.ReceiptTemplate.Normalize()
+		feedLines = tpl.FeedLines
+		if width <= 0 {
+			width = tpl.PaperWidth
+		}
+	}
+	if width < 24 || width > 64 {
 		width = DefaultPrinterWidthCols
 	}
 	// Replace UTF-8 peso sign with ASCII currency for universal ESC/POS thermal firmware safety.
@@ -48,19 +56,36 @@ func EncodeOrderESCPOS(order domain.Order, cfg domain.Settings, width int, kickD
 		}
 	}
 	body := interop.FormatReceiptText(order, asciiCfg, width)
+	return EncodeCustomTextESCPOS(order.QueueNumber, body, width, kickDrawer, feedLines)
+}
 
+// EncodeCustomTextESCPOS encodes operator-customized receipt text as raw ESC/POS bytes
+// with configurable trailing feed lines (0..6) to minimize paper waste on 58mm/80mm rolls.
+func EncodeCustomTextESCPOS(queueNumber, text string, width int, kickDrawer bool, feedLines int) []byte {
+	if width < 24 || width > 64 {
+		width = DefaultPrinterWidthCols
+	}
+	if feedLines < 0 || feedLines > 6 {
+		feedLines = 2
+	}
 	var buf bytes.Buffer
 	buf.Write(escInit)
-	buf.Write(escAlignCenter)
-	buf.Write(escBoldOn)
-	buf.Write(escDoubleSizeOn)
-	buf.WriteString(sanitizeESCPOS(order.QueueNumber) + "\n")
-	buf.Write(escNormalSize)
-	buf.Write(escBoldOff)
+	if strings.TrimSpace(queueNumber) != "" {
+		buf.Write(escAlignCenter)
+		buf.Write(escBoldOn)
+		buf.Write(escDoubleSizeOn)
+		buf.WriteString(sanitizeESCPOSWidth(strings.TrimSpace(queueNumber), width) + "\n")
+		buf.Write(escNormalSize)
+		buf.Write(escBoldOff)
+	}
 	buf.Write(escAlignLeft)
-	buf.WriteString(sanitizeESCPOS(body))
-	// 4 trailing line feeds clear manual tear bars cleanly on 58mm printers (RP21 / POS-58).
-	buf.WriteString("\n\n\n\n")
+	cleanBody := strings.TrimRight(text, "\r\n")
+	if cleanBody != "" {
+		buf.WriteString(sanitizeESCPOSWidth(cleanBody, width) + "\n")
+	}
+	if feedLines > 0 {
+		buf.WriteString(strings.Repeat("\n", feedLines))
+	}
 	buf.Write(escPartialCut)
 	if kickDrawer {
 		buf.Write(escDrawerKick)
@@ -70,7 +95,11 @@ func EncodeOrderESCPOS(order domain.Order, cfg domain.Settings, width int, kickD
 
 // EncodeTestTicketESCPOS generates a deterministic printer alignment & tear/cutter test ticket.
 func EncodeTestTicketESCPOS(cfg domain.Settings, width int, kickDrawer bool) []byte {
-	if width < 28 || width > 64 {
+	feedLines := 2
+	if cfg.ReceiptTemplate != nil {
+		feedLines = cfg.ReceiptTemplate.Normalize().FeedLines
+	}
+	if width < 24 || width > 64 {
 		width = DefaultPrinterWidthCols
 	}
 	sep := strings.Repeat("=", width)
@@ -85,7 +114,7 @@ func EncodeTestTicketESCPOS(cfg domain.Settings, width int, kickDrawer bool) []b
 	buf.Write(escNormalSize)
 	buf.Write(escBoldOff)
 	buf.WriteString("PRINTER TEST\n")
-	buf.WriteString(sanitizeESCPOS(cfg.StoreName) + "\n")
+	buf.WriteString(sanitizeESCPOSWidth(cfg.StoreName, width) + "\n")
 	buf.Write(escAlignLeft)
 	buf.WriteString(sep + "\n")
 	buf.WriteString(fmt.Sprintf("Paper: %s (%d cols)\n", paperLabel(width), width))
@@ -93,7 +122,10 @@ func EncodeTestTicketESCPOS(cfg domain.Settings, width int, kickDrawer bool) []b
 	buf.WriteString("Ruler:\n")
 	buf.WriteString(ruler + "\n")
 	buf.WriteString(sep + "\n")
-	buf.WriteString("ESC/POS Alignment OK\n\n\n\n")
+	buf.WriteString("ESC/POS Alignment OK\n")
+	if feedLines > 0 {
+		buf.WriteString(strings.Repeat("\n", feedLines))
+	}
 	buf.Write(escPartialCut)
 	if kickDrawer {
 		buf.Write(escDrawerKick)
@@ -110,12 +142,54 @@ func EncodeDrawerKickESCPOS() []byte {
 
 // PrintReceipt dispatches an ESC/POS receipt directly to the configured printer.
 func (m *Manager) PrintReceipt(ctx context.Context, order domain.Order, cfg domain.Settings, kickDrawer bool) (int, error) {
+	return m.PrintReceiptWithWidth(ctx, order, cfg, 0, kickDrawer)
+}
+
+// PrintReceiptWithWidth dispatches an ESC/POS receipt with an optional column width override.
+func (m *Manager) PrintReceiptWithWidth(ctx context.Context, order domain.Order, cfg domain.Settings, widthOverride int, kickDrawer bool) (int, error) {
 	hwCfg := m.GetConfig()
 	if hwCfg.PrinterMode == PrinterModeBrowser {
 		return 0, ErrBrowserPrintMode
 	}
-	raw := EncodeOrderESCPOS(order, cfg, hwCfg.PrinterWidth, kickDrawer && hwCfg.DrawerEnabled)
+	width := widthOverride
+	if width <= 0 {
+		if cfg.ReceiptTemplate != nil && cfg.ReceiptTemplate.PaperWidth > 0 {
+			width = cfg.ReceiptTemplate.Normalize().PaperWidth
+		} else {
+			width = hwCfg.PrinterWidth
+		}
+	}
+	raw := EncodeOrderESCPOS(order, cfg, width, kickDrawer && hwCfg.DrawerEnabled)
 	n, err := m.writeRawPrinter(ctx, hwCfg, "Agri Drive Thru "+order.QueueNumber, raw)
+	m.mu.Lock()
+	if err != nil {
+		m.printerLastError = err.Error()
+	} else {
+		m.printerLastError = ""
+		m.lastPrintAt = m.nowFn().Format(time.RFC3339)
+		if kickDrawer && hwCfg.DrawerEnabled {
+			m.lastDrawerKickAt = m.lastPrintAt
+		}
+	}
+	m.mu.Unlock()
+	return n, err
+}
+
+// PrintCustomText dispatches an operator-edited receipt copy directly to the thermal printer.
+func (m *Manager) PrintCustomText(ctx context.Context, queueNumber, text string, width int, kickDrawer bool, feedLines int) (int, error) {
+	hwCfg := m.GetConfig()
+	if hwCfg.PrinterMode == PrinterModeBrowser {
+		return 0, ErrBrowserPrintMode
+	}
+	if width <= 0 {
+		width = hwCfg.PrinterWidth
+	}
+	raw := EncodeCustomTextESCPOS(queueNumber, text, width, kickDrawer && hwCfg.DrawerEnabled, feedLines)
+	docTitle := "Agri Drive Thru Custom"
+	if strings.TrimSpace(queueNumber) != "" {
+		docTitle = "Agri Drive Thru " + strings.TrimSpace(queueNumber)
+	}
+	n, err := m.writeRawPrinter(ctx, hwCfg, docTitle, raw)
 	m.mu.Lock()
 	if err != nil {
 		m.printerLastError = err.Error()
@@ -136,7 +210,11 @@ func (m *Manager) PrintTestTicket(ctx context.Context, cfg domain.Settings, kick
 	if hwCfg.PrinterMode == PrinterModeBrowser {
 		return 0, ErrBrowserPrintMode
 	}
-	raw := EncodeTestTicketESCPOS(cfg, hwCfg.PrinterWidth, kickDrawer && hwCfg.DrawerEnabled)
+	width := hwCfg.PrinterWidth
+	if width <= 0 && cfg.ReceiptTemplate != nil {
+		width = cfg.ReceiptTemplate.Normalize().PaperWidth
+	}
+	raw := EncodeTestTicketESCPOS(cfg, width, kickDrawer && hwCfg.DrawerEnabled)
 	n, err := m.writeRawPrinter(ctx, hwCfg, "Agri Drive Thru Test", raw)
 	m.mu.Lock()
 	if err != nil {
@@ -221,7 +299,11 @@ func paperLabel(width int) string {
 	return "80mm"
 }
 
-func sanitizeESCPOS(s string) string {
+func sanitizeESCPOSWidth(s string, width int) string {
+	pesoASCII := "PHP "
+	if width <= 34 {
+		pesoASCII = "P"
+	}
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
@@ -231,7 +313,7 @@ func sanitizeESCPOS(s string) string {
 		case r >= 32 && r <= 126:
 			b.WriteRune(r)
 		case r == '₱':
-			b.WriteString("PHP ")
+			b.WriteString(pesoASCII)
 		default:
 			b.WriteByte('?')
 		}

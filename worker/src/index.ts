@@ -843,7 +843,8 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
   if (receiptMatch && method === "GET") {
     const ord = await getOrder(env.DB, parsePathId(receiptMatch[1]));
     const cfg = await getSettings(env.DB);
-    const width = parseInt(url.searchParams.get("width") || "42", 10) || 42;
+    const rawW = url.searchParams.get("width");
+    const width = rawW ? parseInt(rawW, 10) || cfg.receipt_template?.paper_width || 32 : cfg.receipt_template?.paper_width || 32;
     const text = formatReceiptText(ord, cfg, width);
     if (url.searchParams.get("format") === "text") {
       return new Response(text, {
@@ -851,7 +852,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
         headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...securityHeaders() },
       });
     }
-    return jsonResponse({ order: ord, settings: cfg, text });
+    return jsonResponse({ order: ord, settings: cfg, width, text });
   }
 
   const printMatch = pathname.match(/^\/api\/v1\/orders\/(\d+)\/print$/);

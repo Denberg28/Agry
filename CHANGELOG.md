@@ -2,6 +2,22 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.4] — 2026-12-25 (Commercial Release Candidate — RP21 58mm Exact Width/Height Print Fix & Receipt Editor)
+
+### Fixed
+- **RP21 58mm Thermal Print Width & Paper-Height Waste (`web/static/js/app.js`, `web/static/css/app.css`, `internal/interop/receipt.go`, `internal/hardware/escpos.go`, `internal/hardware/config.go`)**:
+  - Replaced full-page `window.print()` with an isolated zero-margin hidden `<iframe>` (`printReceiptViaIframe`) sized strictly to `@page { size: 58mm auto; margin: 0mm; }` and `46.5mm` printable width (matching the RP21's physical 48mm / 384-dot thermal print head), with dynamic font auto-fitting (`pre.scrollWidth` vs `body.clientWidth`) so right-aligned totals/prices never clip and paper stops feeding immediately after the footer (eliminating the ~15cm blank tail caused by `visibility: hidden` on `.app-shell` `100vh`).
+  - Updated fallback `@media print` CSS to use `display: none !important` on POS chrome and `@page { size: 58mm auto; margin: 0mm; }`.
+  - Defaulted receipt width to `32` columns (`DefaultPrinterWidthCols = 32`), shortened timestamps to compact Philippine Time (`12/25/26 12:21PM`, 16 chars), guarded `writeKV` against narrow-roll overflow, and reduced default trailing ESC/POS tear-bar feed lines from `4` to `2` (configurable `0..6`).
+
+### Added
+- **Receipt Editor — Persistent Template & Live Preview (`internal/domain/models.go`, `internal/store/settings.go`, `worker/src/`, `web/static/index.html`, `web/static/js/app.js`)**:
+  - Added **Receipt Editor** modal accessible from **Catalog → Settings & System → Receipt Editor** and directly inside any order's Receipt modal (`Template` button).
+  - Supports customizing Header Title, Subtitle, Multi-line Header Extra (Phone/TIN/Branch), Paper Presets (`58mm RP21 (32)`, `58mm Ultra-Compact`, `80mm (42)`), custom Columns (`24..48`), Browser Print Font (`6..12 pt`), Tail Feed Lines (`0..6`), individual entry visibility toggles (`Queue & Lane`, `Order #`, `Vehicle / Plate`, `Customer / Slot`, `Order Status`, `Time (PHT)`, `Qty x Unit Price` single-line paper-saver mode, `Paid & Change`), Footer Message, and Footer Extra/Disclaimer — with a real-time monospace live preview and one-click `Test Browser Print`.
+  - Persisted `receipt_template` inside the existing `settings` key/value table on both SQLite and Cloudflare D1 (zero schema migration bump; preserved automatically if omitted by older clients).
+- **Per-Receipt One-Off Copy Editing (`web/static/js/app.js`, `internal/api/hardware.go`, `internal/hardware/escpos.go`)**:
+  - Added an **Edit Copy** toggle inside `openReceiptModal` allowing operators to tweak any receipt line on the spot before printing via either zero-margin **Browser Print** or direct **Thermal Print** (`POST /api/v1/orders/{id}/print` with optional `custom_text`, `width`, and `feed_lines`, encoded via `EncodeCustomTextESCPOS`).
+
 ## [1.0.0-rc.3] — 2026-12-25 (Commercial Release Candidate — RP21 58mm USB+Bluetooth Optimization & Pastel Relaxing Green Palette)
 
 ### Added

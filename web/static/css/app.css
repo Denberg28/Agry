@@ -1547,31 +1547,152 @@ table.data-table th {
   }
 }
 
-/* UI — 80mm / 58mm Thermal Receipt print formatting
-   Hides POS chrome during window.print() so receipts print cleanly on Windows. */
-@media print {
-  body * {
-    visibility: hidden;
+/* UI — Receipt Editor layout & editable thermal paper preview */
+.receipt-editor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(250px, 0.85fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.receipt-editor-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.receipt-toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  padding: 10px 12px;
+  background: var(--ui-surface-subtle);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-sm);
+}
+
+.receipt-toggle-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--ui-ink);
+  cursor: pointer;
+}
+
+.receipt-paper-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  background: var(--ui-surface-subtle);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+}
+
+.receipt-paper-preview {
+  background: #ffffff;
+  color: #111111;
+  border: 1px dashed var(--ui-border-strong);
+  border-radius: 4px;
+  padding: 10px 8px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.25;
+  white-space: pre;
+  overflow-x: auto;
+  margin: 0;
+  box-shadow: var(--ui-shadow-sm);
+  max-width: 100%;
+}
+
+.receipt-edit-area {
+  width: 100%;
+  min-height: 300px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: pre;
+  resize: vertical;
+  background: #ffffff;
+  color: #111111;
+  border: 1px solid var(--green-600);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+}
+
+@media (max-width: 780px) {
+  .receipt-editor-grid {
+    grid-template-columns: 1fr;
   }
-  #receipt-print-area, #receipt-print-area * {
-    visibility: visible;
+}
+
+/* UI — 58mm RP21 / 80mm Thermal Receipt print formatting (fallback when printing main document)
+   Uses display:none on chrome + @page margin:0 so thermal rolls never feed blank tail paper. */
+@media print {
+  @page {
+    size: 58mm auto;
+    margin: 0mm;
+  }
+  html,
+  body {
+    width: 48mm !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+  .app-shell,
+  .toast-stack,
+  .modal-head,
+  .modal-foot,
+  .modal-actions,
+  .no-print {
+    display: none !important;
+  }
+  .modal-backdrop {
+    position: static !important;
+    display: block !important;
+    background: transparent !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    height: auto !important;
+  }
+  .modal-card {
+    box-shadow: none !important;
+    border: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    width: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  .modal-body {
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
   }
   #receipt-print-area {
-    position: fixed;
-    left: 0;
-    top: 0;
-    width: 78mm;
+    width: 72mm;
     background: #ffffff !important;
     color: #000000 !important;
     border: 0 !important;
-    padding: 3mm;
-    font-size: 11px;
-    line-height: 1.3;
+    margin: 0 !important;
+    padding: 0 !important;
+    font-family: Consolas, "Courier New", monospace !important;
+    font-size: 8.5pt !important;
+    line-height: 1.18 !important;
+    font-weight: 600 !important;
+    white-space: pre !important;
+    overflow: hidden !important;
   }
   #receipt-print-area.receipt-58mm {
-    width: 54mm;
-    padding: 2mm;
-    font-size: 10px;
-    line-height: 1.25;
+    width: 47mm !important;
+    font-size: 7pt !important;
+    line-height: 1.15 !important;
   }
 }

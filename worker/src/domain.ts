@@ -2,7 +2,7 @@
 // Parity with internal/domain/state.go: all money in integer centavos and all
 // quantities/weights in milli-units (1000 = 1.000 kg or 1 pc). Zero float math.
 
-import { HttpError, OrderItem, Settings, UserRole } from "./types";
+import { HttpError, OrderItem, ReceiptTemplate, Settings, UserRole } from "./types";
 
 export const MAX_ITEMS_PER_ORDER = 200;
 export const MAX_QTY_MILLI = 1_000_000_000;
@@ -58,6 +58,57 @@ export function validateStrongPassword(username: string, password: string): void
   }
 }
 
+export function defaultReceiptTemplate(): ReceiptTemplate {
+  return {
+    header_title: "",
+    header_sub: "",
+    header_extra: "",
+    paper_width: 32,
+    font_size_pt: 8,
+    feed_lines: 2,
+    show_queue_lane: true,
+    show_order_id: true,
+    show_vehicle: true,
+    show_customer: true,
+    show_status: false,
+    show_time: true,
+    show_unit_price: true,
+    show_payment: true,
+    footer_text: "",
+    footer_extra: "",
+  };
+}
+
+export function normalizeReceiptTemplate(raw?: Partial<ReceiptTemplate> | null): ReceiptTemplate {
+  const def = defaultReceiptTemplate();
+  if (!raw || typeof raw !== "object") return def;
+  const trim = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
+  let paperWidth = Math.trunc(Number(raw.paper_width));
+  if (!Number.isFinite(paperWidth) || paperWidth < 24 || paperWidth > 48) paperWidth = def.paper_width;
+  let fontSizePt = Math.trunc(Number(raw.font_size_pt));
+  if (!Number.isFinite(fontSizePt) || fontSizePt < 6 || fontSizePt > 12) fontSizePt = def.font_size_pt;
+  let feedLines = Math.trunc(Number(raw.feed_lines));
+  if (!Number.isFinite(feedLines) || feedLines < 0 || feedLines > 6) feedLines = def.feed_lines;
+  return {
+    header_title: trim(raw.header_title, 100),
+    header_sub: trim(raw.header_sub, 160),
+    header_extra: trim(raw.header_extra, 240),
+    paper_width: paperWidth,
+    font_size_pt: fontSizePt,
+    feed_lines: feedLines,
+    show_queue_lane: raw.show_queue_lane !== undefined ? Boolean(raw.show_queue_lane) : def.show_queue_lane,
+    show_order_id: raw.show_order_id !== undefined ? Boolean(raw.show_order_id) : def.show_order_id,
+    show_vehicle: raw.show_vehicle !== undefined ? Boolean(raw.show_vehicle) : def.show_vehicle,
+    show_customer: raw.show_customer !== undefined ? Boolean(raw.show_customer) : def.show_customer,
+    show_status: raw.show_status !== undefined ? Boolean(raw.show_status) : def.show_status,
+    show_time: raw.show_time !== undefined ? Boolean(raw.show_time) : def.show_time,
+    show_unit_price: raw.show_unit_price !== undefined ? Boolean(raw.show_unit_price) : def.show_unit_price,
+    show_payment: raw.show_payment !== undefined ? Boolean(raw.show_payment) : def.show_payment,
+    footer_text: trim(raw.footer_text, 240),
+    footer_extra: trim(raw.footer_extra, 240),
+  };
+}
+
 export function defaultSettings(): Settings {
   return {
     branch_code: "MAIN",
@@ -69,6 +120,7 @@ export function defaultSettings(): Settings {
     sla_warn_sec: 180,
     sla_crit_sec: 360,
     receipt_footer: "Fresh harvest, fair price. Thank you for driving through!",
+    receipt_template: defaultReceiptTemplate(),
     lanes: ["Lane 1", "Lane 2", "Walk-up"],
     preorders_enabled: true,
     pickup_slots: ["ASAP", "In 15 mins", "In 30 mins", "In 1 hour", "Today Afternoon"],

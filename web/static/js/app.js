@@ -2530,6 +2530,270 @@ function openRefundPaymentModal(tx, reconDate) {
   reasonInput.focus();
 }
 
+// ==========================================================================
+// Thermal Receipt — RP21 58mm / 80mm Print Fit & Receipt Editor
+// ==========================================================================
+function defaultReceiptTemplate() {
+  return {
+    header_title: "",
+    header_sub: "",
+    header_extra: "",
+    paper_width: 32,
+    font_size_pt: 8,
+    feed_lines: 2,
+    show_queue_lane: true,
+    show_order_id: true,
+    show_vehicle: true,
+    show_customer: true,
+    show_status: false,
+    show_time: true,
+    show_unit_price: true,
+    show_payment: true,
+    footer_text: "",
+    footer_extra: "",
+  };
+}
+
+function getReceiptTemplate() {
+  const def = defaultReceiptTemplate();
+  const raw = state.settings && state.settings.receipt_template;
+  if (!raw || typeof raw !== "object") return def;
+  const clamp = (v, min, max, fb) => {
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) && n >= min && n <= max ? n : fb;
+  };
+  return {
+    header_title: String(raw.header_title || "").trim(),
+    header_sub: String(raw.header_sub || "").trim(),
+    header_extra: String(raw.header_extra || "").trim(),
+    paper_width: clamp(raw.paper_width, 24, 48, def.paper_width),
+    font_size_pt: clamp(raw.font_size_pt, 6, 12, def.font_size_pt),
+    feed_lines: clamp(raw.feed_lines, 0, 6, def.feed_lines),
+    show_queue_lane: raw.show_queue_lane !== undefined ? Boolean(raw.show_queue_lane) : def.show_queue_lane,
+    show_order_id: raw.show_order_id !== undefined ? Boolean(raw.show_order_id) : def.show_order_id,
+    show_vehicle: raw.show_vehicle !== undefined ? Boolean(raw.show_vehicle) : def.show_vehicle,
+    show_customer: raw.show_customer !== undefined ? Boolean(raw.show_customer) : def.show_customer,
+    show_status: raw.show_status !== undefined ? Boolean(raw.show_status) : def.show_status,
+    show_time: raw.show_time !== undefined ? Boolean(raw.show_time) : def.show_time,
+    show_unit_price: raw.show_unit_price !== undefined ? Boolean(raw.show_unit_price) : def.show_unit_price,
+    show_payment: raw.show_payment !== undefined ? Boolean(raw.show_payment) : def.show_payment,
+    footer_text: String(raw.footer_text || "").trim(),
+    footer_extra: String(raw.footer_extra || "").trim(),
+  };
+}
+
+function renderReceiptPreviewLocal(tpl) {
+  const cfg = state.settings || {};
+  const w = Math.max(24, Math.min(48, parseInt(tpl.paper_width, 10) || 32));
+  const hr = "-".repeat(w);
+  const eq = "=".repeat(w);
+  const sym = cfg.currency_symbol || "₱";
+  const money = (cents) => `${sym}${(cents / 100).toFixed(2)}`;
+  const trunc = (s, max) => {
+    const chars = Array.from(String(s || ""));
+    if (chars.length <= max) return chars.join("");
+    if (max <= 3) return chars.slice(0, Math.max(0, max)).join("");
+    return chars.slice(0, max - 3).join("") + "...";
+  };
+  const wrap = (s) => {
+    const words = String(s || "").trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const out = [];
+    let cur = "";
+    for (const wd of words) {
+      if (!cur) cur = wd;
+      else if (cur.length + 1 + wd.length <= w) cur += " " + wd;
+      else {
+        out.push(cur);
+        cur = wd;
+      }
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+  const center = (s) => {
+    const clean = String(s || "").trim();
+    const len = Array.from(clean).length;
+    if (len >= w) return trunc(clean, w);
+    return " ".repeat(Math.floor((w - len) / 2)) + clean;
+  };
+  const kv = (left, right) => {
+    let l = left;
+    const rLen = Array.from(right).length;
+    let lLen = Array.from(l).length;
+    if (w - lLen - rLen < 1) {
+      const avail = w - rLen - 1;
+      if (avail >= 4 && lLen > avail) {
+        l = trunc(l, avail);
+        lLen = Array.from(l).length;
+      }
+    }
+    return `${l}${" ".repeat(Math.max(1, w - lLen - rLen))}${right}`;
+  };
+
+  const lines = [];
+  const title = tpl.header_title || cfg.store_name || "Agri Drive Thru";
+  const sub = tpl.header_sub || cfg.store_address || "Drive-Thru Hub";
+  if (title) wrap(title).forEach((ln) => lines.push(center(ln)));
+  if (sub) wrap(sub).forEach((ln) => lines.push(center(ln)));
+  if (tpl.header_extra) {
+    tpl.header_extra.split("\n").forEach((raw) => {
+      if (raw.trim()) wrap(raw.trim()).forEach((ln) => lines.push(center(ln)));
+    });
+  }
+
+  lines.push(eq);
+  if (tpl.show_queue_lane) lines.push(kv("Queue:", "A-012 (Lane 1)"));
+  if (tpl.show_customer) lines.push(kv("Customer:", trunc("Juan Dela Cruz", Math.max(8, w - 10))));
+  if (tpl.show_vehicle) lines.push(kv("Vehicle:", trunc("White Pick-up", Math.max(8, w - 9))));
+  if (tpl.show_order_id) lines.push(kv("Order #:", "12"));
+  if (tpl.show_status) lines.push(kv("Status:", "COMPLETED/PAID"));
+  if (tpl.show_time) lines.push(kv("Time:", "12/25/26 12:21PM"));
+  lines.push(hr);
+
+  const sampleItems = [
+    { name: "Carabao Mangoes (Fresh)", qty: "2", unit: "kg", unitPrice: 16500, total: 33000 },
+    { name: "Farm Fresh Eggs (30s)", qty: "1", unit: "tray", unitPrice: 24500, total: 24500 },
+  ];
+  for (const it of sampleItems) {
+    const right = money(it.total);
+    if (tpl.show_unit_price) {
+      lines.push(trunc(it.name, w));
+      lines.push(kv(` ${it.qty} ${it.unit} x ${money(it.unitPrice)}`, right));
+    } else {
+      const prefix = `${it.qty}${it.unit} `;
+      const maxName = Math.max(6, w - Array.from(right).length - 1 - Array.from(prefix).length);
+      lines.push(kv(prefix + trunc(it.name, maxName), right));
+    }
+  }
+
+  lines.push(hr);
+  lines.push(kv("Subtotal", money(57500)));
+  lines.push(eq);
+  lines.push(kv("TOTAL", money(57500)));
+  if (tpl.show_payment) {
+    lines.push(kv("Paid (CASH)", money(60000)));
+    lines.push(kv("Change", money(2500)));
+  }
+
+  const footerMain = tpl.footer_text || cfg.receipt_footer || "";
+  if (footerMain || tpl.footer_extra) {
+    lines.push(hr);
+    [footerMain, tpl.footer_extra].forEach((blk) => {
+      if (!blk) return;
+      blk.split("\n").forEach((raw) => {
+        if (raw.trim()) wrap(raw.trim()).forEach((ln) => lines.push(center(ln)));
+      });
+    });
+  }
+  return lines.join("\n") + "\n";
+}
+
+// Prints thermal receipt text inside an isolated zero-margin iframe sized to the exact
+// RP21 58mm (48mm thermal head) or 80mm (72mm thermal head) roll width and exact content height.
+function printReceiptViaIframe(text, opts = {}) {
+  const tpl = getReceiptTemplate();
+  const cols = Math.max(24, Math.min(48, parseInt(opts.paperWidthCols || tpl.paper_width, 10) || 32));
+  const is58 = cols <= 34;
+  const paperMM = is58 ? 58 : 80;
+  // RP21 58mm thermal head is 48mm (384 dots); 46.5mm keeps both edges crisp with zero right clipping.
+  const printableMM = is58 ? 46.5 : 72;
+  const targetPt = Math.max(6, Math.min(12, parseInt(opts.fontSizePt || tpl.font_size_pt, 10) || (is58 ? 8 : 9)));
+  const feedLines = Math.max(0, Math.min(6, opts.feedLines !== undefined ? parseInt(opts.feedLines, 10) : tpl.feed_lines));
+
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("aria-hidden", "true");
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = `${paperMM}mm`;
+  iframe.style.height = "0";
+  iframe.style.border = "0";
+  iframe.style.opacity = "0";
+  iframe.style.pointerEvents = "none";
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentDocument || iframe.contentWindow.document;
+  doc.open();
+  doc.write(`<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title></title>
+<style>
+  @page {
+    size: ${paperMM}mm auto;
+    margin: 0mm !important;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  html, body {
+    width: ${printableMM}mm;
+    max-width: ${printableMM}mm;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff;
+    color: #000000;
+    overflow: hidden;
+  }
+  pre {
+    display: inline-block;
+    min-width: 100%;
+    margin: 0;
+    padding: 0.5mm 0 0 0;
+    font-family: Consolas, "Lucida Console", "Courier New", monospace;
+    font-size: ${targetPt}pt;
+    line-height: 1.15;
+    font-weight: 600;
+    letter-spacing: 0;
+    white-space: pre;
+    color: #000000;
+  }
+</style>
+</head>
+<body></body>
+</html>`);
+  doc.close();
+
+  const pre = doc.createElement("pre");
+  const trimmed = String(text || "").replace(/\s+$/, "");
+  const tail = feedLines > 0 ? "\n".repeat(feedLines) + " " : "";
+  pre.textContent = trimmed + tail;
+  doc.body.appendChild(pre);
+
+  // Auto-scale font down only if the widest line exceeds the physical 46.5mm/72mm thermal print head.
+  const bodyWidthPx = doc.body.clientWidth || 1;
+  const contentWidthPx = pre.scrollWidth || bodyWidthPx;
+  if (contentWidthPx > bodyWidthPx) {
+    const fittedPt = Math.max(5.5, Number(((targetPt * bodyWidthPx) / contentWidthPx) * 0.985).toFixed(2));
+    pre.style.fontSize = `${fittedPt}pt`;
+  }
+
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    setTimeout(() => {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    }, 300);
+  };
+  if (iframe.contentWindow) {
+    iframe.contentWindow.addEventListener("afterprint", cleanup);
+    setTimeout(() => {
+      try {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+      } catch (_) {
+        window.print();
+      }
+    }, 40);
+  }
+  setTimeout(cleanup, 60000);
+}
+
 async function openReceiptModal(orderId, requestedWidth) {
   try {
     let hwCfg = state.hardwareConfig;
@@ -2542,19 +2806,62 @@ async function openReceiptModal(orderId, requestedWidth) {
         }
       } catch (_) {}
     }
-    const width = requestedWidth || (hwCfg && hwCfg.printer_width === 32 ? 32 : 42);
+    const tpl = getReceiptTemplate();
+    const width = requestedWidth || tpl.paper_width || (hwCfg && hwCfg.printer_width) || 32;
     const is58 = width <= 34;
     const hasDirectPrinter = Boolean(hwCfg && hwCfg.printer_mode && hwCfg.printer_mode !== "browser");
 
     const data = await api.getReceipt(orderId, width);
+    const originalText = data.text;
+    let editedText = originalText;
+    let editMode = false;
+
     const pre = el("pre", {
       id: "receipt-print-area",
       class: `receipt-pre${is58 ? " receipt-58mm" : ""}`,
-      text: data.text,
+      text: originalText,
+    });
+    const editArea = el("textarea", {
+      class: "receipt-edit-area hidden",
+      spellcheck: "false",
+      value: originalText,
+    });
+    editArea.value = originalText;
+    editArea.addEventListener("input", () => {
+      editedText = editArea.value;
+      pre.textContent = editedText;
     });
 
-    const widthSwitch = el("div", { style: "display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;" }, [
-      el("span", { style: "font-size: 12px; color: var(--ui-ink-muted);", text: is58 ? "58mm Roll (32 cols)" : "80mm Roll (42 cols)" }),
+    const editToggleBtn = el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Edit Copy",
+    });
+    const resetCopyBtn = el("button", {
+      class: "btn btn-sm hidden",
+      type: "button",
+      text: "Reset",
+      onClick: () => {
+        editedText = originalText;
+        editArea.value = originalText;
+        pre.textContent = originalText;
+      },
+    });
+    editToggleBtn.addEventListener("click", () => {
+      editMode = !editMode;
+      pre.classList.toggle("hidden", editMode);
+      editArea.classList.toggle("hidden", !editMode);
+      resetCopyBtn.classList.toggle("hidden", !editMode);
+      editToggleBtn.textContent = editMode ? "Preview" : "Edit Copy";
+      editToggleBtn.classList.toggle("btn-primary", editMode);
+      if (editMode) editArea.focus();
+    });
+
+    const widthSwitch = el("div", { class: "no-print", style: "display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;" }, [
+      el("span", {
+        style: "font-size: 12px; color: var(--ui-ink-muted);",
+        text: is58 ? `58mm RP21 (${width} cols · 48mm head)` : `80mm Roll (${width} cols)`,
+      }),
       el("div", { class: "pill-row" }, [
         el("button", {
           class: `btn btn-sm${is58 ? " btn-primary" : ""}`,
@@ -2567,6 +2874,14 @@ async function openReceiptModal(orderId, requestedWidth) {
           type: "button",
           text: "80mm",
           onClick: () => openReceiptModal(orderId, 42),
+        }),
+        editToggleBtn,
+        resetCopyBtn,
+        el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Template",
+          onClick: () => openReceiptEditorModal(() => openReceiptModal(orderId)),
         }),
       ]),
     ]);
@@ -2590,8 +2905,12 @@ async function openReceiptModal(orderId, requestedWidth) {
         text: "Thermal Print",
         onClick: async () => {
           try {
-            const res = await api.printOrderDirect(orderId, { kick_drawer: false });
-            toast(`Printed ${res.queue_number} (${res.bytes_sent} bytes)`);
+            const payload = { kick_drawer: false, width };
+            if (editedText !== originalText) {
+              payload.custom_text = editedText;
+            }
+            const res = await api.printOrderDirect(orderId, payload);
+            toast(`Printed ${res.queue_number} (${res.bytes_sent} bytes${res.edited ? " · edited" : ""})`);
           } catch (err) {
             toast(err.message, true);
           }
@@ -2601,13 +2920,286 @@ async function openReceiptModal(orderId, requestedWidth) {
         class: hasDirectPrinter ? "btn" : "btn btn-primary",
         type: "button",
         text: "Browser Print",
-        onClick: () => window.print(),
+        onClick: () =>
+          printReceiptViaIframe(editedText, {
+            paperWidthCols: width,
+            fontSizePt: tpl.font_size_pt,
+            feedLines: tpl.feed_lines,
+          }),
       }),
     ];
-    openModal(`Receipt — ${data.order.queue_number}`, [widthSwitch, pre], actions);
+    openModal(`Receipt — ${data.order.queue_number}`, [widthSwitch, pre, editArea], actions);
   } catch (err) {
     toast(`Receipt failed: ${err.message}`, true);
   }
+}
+
+async function openReceiptEditorModal(onSavedCallback) {
+  const draft = getReceiptTemplate();
+  const cfg = state.settings || {};
+
+  const titleInput = el("input", {
+    class: "input",
+    type: "text",
+    maxlength: "100",
+    placeholder: cfg.store_name || "Agri Drive Thru",
+    value: draft.header_title,
+  });
+  const subInput = el("input", {
+    class: "input",
+    type: "text",
+    maxlength: "160",
+    placeholder: cfg.store_address || "Drive-Thru Hub",
+    value: draft.header_sub,
+  });
+  const headerExtraInput = el("textarea", {
+    class: "input",
+    rows: "2",
+    maxlength: "240",
+    placeholder: "Tel: 0917-xxx-xxxx\nTIN / Branch note (optional)",
+  });
+  headerExtraInput.value = draft.header_extra;
+
+  const widthInput = el("input", {
+    class: "input",
+    type: "number",
+    min: "24",
+    max: "48",
+    step: "1",
+    value: String(draft.paper_width),
+  });
+  const fontPtInput = el("input", {
+    class: "input",
+    type: "number",
+    min: "6",
+    max: "12",
+    step: "1",
+    value: String(draft.font_size_pt),
+  });
+  const feedInput = el("input", {
+    class: "input",
+    type: "number",
+    min: "0",
+    max: "6",
+    step: "1",
+    value: String(draft.feed_lines),
+  });
+
+  const footerInput = el("input", {
+    class: "input",
+    type: "text",
+    maxlength: "240",
+    placeholder: cfg.receipt_footer || "Fresh harvest, fair price. Thank you!",
+    value: draft.footer_text,
+  });
+  const footerExtraInput = el("textarea", {
+    class: "input",
+    rows: "2",
+    maxlength: "240",
+    placeholder: "Optional 2nd footer / disclaimer line",
+  });
+  footerExtraInput.value = draft.footer_extra;
+
+  const toggleDefs = [
+    ["show_queue_lane", "Queue & Lane"],
+    ["show_order_id", "Order #"],
+    ["show_vehicle", "Vehicle / Plate"],
+    ["show_customer", "Customer / Slot"],
+    ["show_status", "Order Status"],
+    ["show_time", "Time (PHT)"],
+    ["show_unit_price", "Qty x Unit Price"],
+    ["show_payment", "Paid & Change"],
+  ];
+  const toggleInputs = {};
+  const toggleGrid = el(
+    "div",
+    { class: "receipt-toggle-grid" },
+    toggleDefs.map(([key, label]) => {
+      const cb = el("input", { type: "checkbox" });
+      cb.checked = Boolean(draft[key]);
+      toggleInputs[key] = cb;
+      return el("label", { class: "receipt-toggle-item" }, [cb, document.createTextNode(label)]);
+    })
+  );
+
+  const previewMeta = el("div", {
+    style: "font-size: 12px; color: var(--ui-ink-muted); font-weight: 600;",
+  });
+  const previewPre = el("pre", { class: "receipt-paper-preview" });
+
+  const readDraft = () => ({
+    header_title: titleInput.value.trim(),
+    header_sub: subInput.value.trim(),
+    header_extra: headerExtraInput.value.trim(),
+    paper_width: Math.max(24, Math.min(48, parseInt(widthInput.value, 10) || 32)),
+    font_size_pt: Math.max(6, Math.min(12, parseInt(fontPtInput.value, 10) || 8)),
+    feed_lines: Math.max(0, Math.min(6, parseInt(feedInput.value, 10) || 0)),
+    show_queue_lane: toggleInputs.show_queue_lane.checked,
+    show_order_id: toggleInputs.show_order_id.checked,
+    show_vehicle: toggleInputs.show_vehicle.checked,
+    show_customer: toggleInputs.show_customer.checked,
+    show_status: toggleInputs.show_status.checked,
+    show_time: toggleInputs.show_time.checked,
+    show_unit_price: toggleInputs.show_unit_price.checked,
+    show_payment: toggleInputs.show_payment.checked,
+    footer_text: footerInput.value.trim(),
+    footer_extra: footerExtraInput.value.trim(),
+  });
+
+  const refreshPreview = () => {
+    const cur = readDraft();
+    const txt = renderReceiptPreviewLocal(cur);
+    const lineCount = txt.trimEnd().split("\n").length;
+    const is58 = cur.paper_width <= 34;
+    previewPre.textContent = txt;
+    previewMeta.textContent = `${is58 ? "58mm RP21 (48mm head)" : "80mm Roll"} · ${cur.paper_width} cols · ${lineCount} lines · +${cur.feed_lines} feed`;
+  };
+
+  [titleInput, subInput, headerExtraInput, widthInput, fontPtInput, feedInput, footerInput, footerExtraInput].forEach(
+    (inp) => inp.addEventListener("input", refreshPreview)
+  );
+  Object.values(toggleInputs).forEach((cb) => cb.addEventListener("change", refreshPreview));
+
+  const presetRow = el("div", { class: "pill-row" }, [
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "58mm RP21 (32)",
+      onClick: () => {
+        widthInput.value = "32";
+        fontPtInput.value = "8";
+        feedInput.value = "2";
+        refreshPreview();
+      },
+    }),
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "58mm Ultra-Compact",
+      onClick: () => {
+        widthInput.value = "32";
+        fontPtInput.value = "8";
+        feedInput.value = "1";
+        toggleInputs.show_unit_price.checked = false;
+        toggleInputs.show_status.checked = false;
+        toggleInputs.show_order_id.checked = false;
+        refreshPreview();
+      },
+    }),
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "80mm (42)",
+      onClick: () => {
+        widthInput.value = "42";
+        fontPtInput.value = "9";
+        feedInput.value = "3";
+        refreshPreview();
+      },
+    }),
+  ]);
+
+  const leftCol = el("div", { class: "receipt-editor-fields" }, [
+    el("div", { class: "form-grid" }, [
+      el("div", {}, [el("label", { class: "label", text: "Header Title (blank = Store Name)" }), titleInput]),
+      el("div", {}, [el("label", { class: "label", text: "Subtitle (blank = Address)" }), subInput]),
+    ]),
+    el("div", {}, [el("label", { class: "label", text: "Header Extra Lines (Phone / TIN / Branch)" }), headerExtraInput]),
+    el("div", {}, [el("label", { class: "label", text: "Paper Presets" }), presetRow]),
+    el("div", { class: "form-grid", style: "grid-template-columns: repeat(3, minmax(0, 1fr));" }, [
+      el("div", {}, [el("label", { class: "label", text: "Columns (24-48)" }), widthInput]),
+      el("div", {}, [el("label", { class: "label", text: "Font Size (pt)" }), fontPtInput]),
+      el("div", {}, [el("label", { class: "label", text: "Tail Feed Lines" }), feedInput]),
+    ]),
+    el("div", {}, [el("label", { class: "label", text: "Visible Entries (Uncheck to Save Paper)" }), toggleGrid]),
+    el("div", {}, [el("label", { class: "label", text: "Footer Message (blank = Store Footer)" }), footerInput]),
+    el("div", {}, [el("label", { class: "label", text: "Footer Extra / Disclaimer" }), footerExtraInput]),
+  ]);
+
+  const rightCol = el("div", { class: "receipt-paper-wrap" }, [
+    previewMeta,
+    previewPre,
+    el("div", {
+      style: "font-size: 11.5px; color: var(--ui-ink-muted); text-align: center; line-height: 1.35;",
+      text: "RP21 58mm tip: In Edge Print dialog pick 58mm paper & Margins: None, or set Hardware → Windows USB for 1-click direct print.",
+    }),
+  ]);
+
+  refreshPreview();
+
+  const actions = [
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Reset Defaults",
+      onClick: () => {
+        const def = defaultReceiptTemplate();
+        titleInput.value = def.header_title;
+        subInput.value = def.header_sub;
+        headerExtraInput.value = def.header_extra;
+        widthInput.value = String(def.paper_width);
+        fontPtInput.value = String(def.font_size_pt);
+        feedInput.value = String(def.feed_lines);
+        footerInput.value = def.footer_text;
+        footerExtraInput.value = def.footer_extra;
+        toggleDefs.forEach(([k]) => {
+          toggleInputs[k].checked = Boolean(def[k]);
+        });
+        refreshPreview();
+      },
+    }),
+    el("button", {
+      class: "btn btn-info",
+      type: "button",
+      text: "Test Browser Print",
+      onClick: () => {
+        const cur = readDraft();
+        printReceiptViaIframe(renderReceiptPreviewLocal(cur), {
+          paperWidthCols: cur.paper_width,
+          fontSizePt: cur.font_size_pt,
+          feedLines: cur.feed_lines,
+        });
+      },
+    }),
+    el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: "Save Template",
+      onClick: () =>
+        requireAdminAction(async () => {
+          const cur = readDraft();
+          const currentSettings = state.settings || {};
+          const payload = {
+            ...currentSettings,
+            receipt_template: cur,
+          };
+          try {
+            const saved = await api.updateSettings(payload);
+            state.settings = saved;
+            renderSettingsForm();
+            // Keep local thermal hardware column width in sync when editing template width.
+            if (state.hardwareConfig && state.hardwareConfig.printer_width !== cur.paper_width) {
+              try {
+                const updatedHw = await api.updateHardwareConfig({
+                  ...state.hardwareConfig,
+                  printer_width: cur.paper_width,
+                });
+                if (updatedHw && updatedHw.config) state.hardwareConfig = updatedHw.config;
+              } catch (_) {}
+            }
+            toast(`Receipt template saved (${cur.paper_width} cols)`);
+            closeModal();
+            if (typeof onSavedCallback === "function") onSavedCallback();
+          } catch (err) {
+            toast(`Save template failed: ${err.message}`, true);
+          }
+        }, ["ADMIN", "MANAGER"]),
+    }),
+  ];
+
+  openModal("Receipt Editor — Layout & Entries", [el("div", { class: "receipt-editor-grid" }, [leftCol, rightCol])], actions, {
+    wide: true,
+  });
 }
 
 // ==========================================================================
@@ -5293,6 +5885,7 @@ function bindEvents() {
   if ($("btn-admin-auth")) $("btn-admin-auth").addEventListener("click", openAdminAccountMenu);
   $("btn-lan-pin").addEventListener("click", openLanPinModal);
   if ($("btn-hardware-setup")) $("btn-hardware-setup").addEventListener("click", () => openHardwareModal());
+  if ($("btn-receipt-editor")) $("btn-receipt-editor").addEventListener("click", () => openReceiptEditorModal());
   if ($("btn-manage-staff")) $("btn-manage-staff").addEventListener("click", () => requireAdminAction(() => openStaffManagementModal(), ["ADMIN"]));
   if ($("btn-security-audit")) $("btn-security-audit").addEventListener("click", () => requireAdminAction(() => openSecurityAuditModal(), ["ADMIN", "MANAGER"]));
   if ($("btn-sync-backups")) $("btn-sync-backups").addEventListener("click", () => openSyncAndBackupsModal());
