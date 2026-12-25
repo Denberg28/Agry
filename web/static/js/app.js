@@ -2689,25 +2689,25 @@ function renderReceiptPreviewLocal(tpl) {
   return lines.join("\n") + "\n";
 }
 
-// Prints thermal receipt text inside an isolated zero-margin iframe sized to the exact
-// RP21 58mm (48mm thermal head) or 80mm (72mm thermal head) roll width and exact content height.
+// Prints thermal receipt text inside an isolated zero-margin iframe with BOTH exact numeric
+// width AND exact measured numeric height (@page { size: Wmm Hmm; margin: 0mm; }) because
+// Chromium/Edge ignores "@page { size: 58mm auto }" height and otherwise feeds a full 297mm tail.
 function printReceiptViaIframe(text, opts = {}) {
   const tpl = getReceiptTemplate();
   const cols = Math.max(24, Math.min(48, parseInt(opts.paperWidthCols || tpl.paper_width, 10) || 32));
   const is58 = cols <= 34;
-  const paperMM = is58 ? 58 : 80;
-  // RP21 58mm thermal head is 48mm (384 dots); 46.5mm keeps both edges crisp with zero right clipping.
-  const printableMM = is58 ? 46.5 : 72;
+  // RP21 58mm physical thermal head is 48mm (384 dots); 80mm thermal head is 72mm (576 dots).
+  const printableMM = is58 ? 48 : 72;
   const targetPt = Math.max(6, Math.min(12, parseInt(opts.fontSizePt || tpl.font_size_pt, 10) || (is58 ? 8 : 9)));
   const feedLines = Math.max(0, Math.min(6, opts.feedLines !== undefined ? parseInt(opts.feedLines, 10) : tpl.feed_lines));
 
   const iframe = document.createElement("iframe");
   iframe.setAttribute("aria-hidden", "true");
   iframe.style.position = "fixed";
-  iframe.style.right = "0";
-  iframe.style.bottom = "0";
-  iframe.style.width = `${paperMM}mm`;
-  iframe.style.height = "0";
+  iframe.style.left = "-10000px";
+  iframe.style.top = "0";
+  iframe.style.width = `${printableMM}mm`;
+  iframe.style.height = "600px";
   iframe.style.border = "0";
   iframe.style.opacity = "0";
   iframe.style.pointerEvents = "none";
@@ -2720,19 +2720,13 @@ function printReceiptViaIframe(text, opts = {}) {
 <head>
 <meta charset="utf-8" />
 <title></title>
-<style>
-  @page {
-    size: ${paperMM}mm auto;
-    margin: 0mm !important;
-  }
+<style id="agry-base-print">
   * {
     box-sizing: border-box;
   }
   html, body {
     width: ${printableMM}mm;
     max-width: ${printableMM}mm;
-    height: auto !important;
-    min-height: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
     background: #ffffff;
@@ -2741,18 +2735,18 @@ function printReceiptViaIframe(text, opts = {}) {
   }
   pre {
     display: inline-block;
-    min-width: 100%;
     margin: 0;
     padding: 0.5mm 0 0 0;
     font-family: Consolas, "Lucida Console", "Courier New", monospace;
     font-size: ${targetPt}pt;
-    line-height: 1.15;
+    line-height: 1.14;
     font-weight: 600;
     letter-spacing: 0;
     white-space: pre;
     color: #000000;
   }
 </style>
+<style id="agry-page-size"></style>
 </head>
 <body></body>
 </html>`);
@@ -2760,17 +2754,44 @@ function printReceiptViaIframe(text, opts = {}) {
 
   const pre = doc.createElement("pre");
   const trimmed = String(text || "").replace(/\s+$/, "");
+  // Keep exact user-configured tail feed lines without adding a blank page overflow.
   const tail = feedLines > 0 ? "\n".repeat(feedLines) + " " : "";
   pre.textContent = trimmed + tail;
   doc.body.appendChild(pre);
 
-  // Auto-scale font down only if the widest line exceeds the physical 46.5mm/72mm thermal print head.
-  const bodyWidthPx = doc.body.clientWidth || 1;
-  const contentWidthPx = pre.scrollWidth || bodyWidthPx;
-  if (contentWidthPx > bodyWidthPx) {
-    const fittedPt = Math.max(5.5, Number(((targetPt * bodyWidthPx) / contentWidthPx) * 0.985).toFixed(2));
+  // 1. Fit font size across 98.5% of the full 48mm (58mm RP21) or 72mm (80mm) thermal head width
+  //    so there is neither right-side clipping nor wasted horizontal margin.
+  const pxPerMM = 96 / 25.4;
+  const targetWidthPx = doc.body.clientWidth || Math.round(printableMM * pxPerMM);
+  const measuredWidthPx = pre.scrollWidth || targetWidthPx;
+  if (measuredWidthPx > 0 && targetWidthPx > 0) {
+    const fittedPt = Math.max(
+      5.5,
+      Math.min(12.5, Number(((targetPt * targetWidthPx) / measuredWidthPx) * 0.985).toFixed(2))
+    );
     pre.style.fontSize = `${fittedPt}pt`;
   }
+
+  // 2. Measure the final rendered receipt height in exact millimeters and lock @page size to it
+  //    so Chromium/Edge never pads the receipt out to A4/297mm height.
+  const measuredHeightPx = Math.ceil(pre.getBoundingClientRect().height || pre.scrollHeight || 120);
+  const exactHeightMM = Math.max(24, Math.ceil(measuredHeightPx / pxPerMM) + 2);
+  const pageStyle = doc.getElementById("agry-page-size");
+  if (pageStyle) {
+    pageStyle.textContent = `
+      @page {
+        size: ${printableMM}mm ${exactHeightMM}mm;
+        margin: 0mm !important;
+      }
+      html, body {
+        width: ${printableMM}mm !important;
+        height: ${exactHeightMM}mm !important;
+        min-height: 0 !important;
+        overflow: hidden !important;
+      }
+    `;
+  }
+  iframe.style.height = `${exactHeightMM}mm`;
 
   let cleaned = false;
   const cleanup = () => {
@@ -2789,7 +2810,7 @@ function printReceiptViaIframe(text, opts = {}) {
       } catch (_) {
         window.print();
       }
-    }, 40);
+    }, 50);
   }
   setTimeout(cleanup, 60000);
 }
@@ -2797,19 +2818,25 @@ function printReceiptViaIframe(text, opts = {}) {
 async function openReceiptModal(orderId, requestedWidth) {
   try {
     let hwCfg = state.hardwareConfig;
-    if (!hwCfg) {
-      try {
-        const hw = await api.hardwareStatus();
-        if (hw && hw.config) {
-          hwCfg = hw.config;
-          state.hardwareConfig = hwCfg;
-        }
-      } catch (_) {}
-    }
+    let autoPrinter = state.hardwareAutoPrinter || "";
+    try {
+      const hw = await api.hardwareStatus();
+      if (hw && hw.config) {
+        hwCfg = hw.config;
+        state.hardwareConfig = hwCfg;
+      }
+      if (hw && typeof hw.auto_printer === "string") {
+        autoPrinter = hw.auto_printer;
+        state.hardwareAutoPrinter = autoPrinter;
+      }
+    } catch (_) {}
+
     const tpl = getReceiptTemplate();
     const width = requestedWidth || tpl.paper_width || (hwCfg && hwCfg.printer_width) || 32;
     const is58 = width <= 34;
-    const hasDirectPrinter = Boolean(hwCfg && hwCfg.printer_mode && hwCfg.printer_mode !== "browser");
+    const configuredTarget = hwCfg && hwCfg.printer_mode && hwCfg.printer_mode !== "browser" ? hwCfg.printer_target || hwCfg.printer_mode : "";
+    const resolvedThermalName = configuredTarget || autoPrinter;
+    const hasDirectPrinter = Boolean(resolvedThermalName);
 
     const data = await api.getReceipt(orderId, width);
     const originalText = data.text;
@@ -2857,10 +2884,17 @@ async function openReceiptModal(orderId, requestedWidth) {
       if (editMode) editArea.focus();
     });
 
+    const rollSubtitle = is58
+      ? `58mm RP21 (${width} cols · 48mm head)`
+      : `80mm Roll (${width} cols · 72mm head)`;
+    const printerBadge = resolvedThermalName
+      ? `${rollSubtitle} · Direct: ${resolvedThermalName}`
+      : rollSubtitle;
+
     const widthSwitch = el("div", { class: "no-print", style: "display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;" }, [
       el("span", {
         style: "font-size: 12px; color: var(--ui-ink-muted);",
-        text: is58 ? `58mm RP21 (${width} cols · 48mm head)` : `80mm Roll (${width} cols)`,
+        text: printerBadge,
       }),
       el("div", { class: "pill-row" }, [
         el("button", {
@@ -2910,7 +2944,8 @@ async function openReceiptModal(orderId, requestedWidth) {
               payload.custom_text = editedText;
             }
             const res = await api.printOrderDirect(orderId, payload);
-            toast(`Printed ${res.queue_number} (${res.bytes_sent} bytes${res.edited ? " · edited" : ""})`);
+            const targetLabel = res.printer_target ? ` → ${res.printer_target}` : "";
+            toast(`Printed ${res.queue_number}${targetLabel} (${res.bytes_sent} bytes${res.edited ? " · edited" : ""})`);
           } catch (err) {
             toast(err.message, true);
           }

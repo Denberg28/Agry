@@ -13,6 +13,10 @@ func listSystemPrinters() []string {
 	return nil
 }
 
+func getDefaultSystemPrinter() string {
+	return ""
+}
+
 func writeWindowsRawPrinter(_, _ string, _ []byte) (int, error) {
 	return 0, errors.New("winspool raw printing is only available on Windows (use serial, tcp, or file mode on Linux/macOS)")
 }

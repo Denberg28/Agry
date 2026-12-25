@@ -90,8 +90,14 @@ func TestESCPOSReceiptAndTestTicketEncoding(t *testing.T) {
 	}
 
 	raw58 := EncodeOrderESCPOS(ord, cfg, 32, true)
+	if !bytes.Contains(raw58, escLeftMarginZero) || !bytes.Contains(raw58, escPrintWidth58mm) || !bytes.Contains(raw58, escLineSpaceCompact) {
+		t.Fatalf("expected RP21 58mm zero-margin, 384-dot print width, and compact line spacing ESC/POS commands")
+	}
 	if !bytes.Contains(raw58, []byte("P235.00")) {
 		t.Fatalf("expected compact P currency for 58mm thermal rolls (RP21)")
+	}
+	if bytes.Contains(raw58, escPartialCut) {
+		t.Fatalf("did not expect 80mm partial-cut feed sequence on 58mm manual tear-bar rolls")
 	}
 	if !bytes.Contains(raw58, escDrawerKick) {
 		t.Fatalf("expected RJ11 drawer kick sequence when kickDrawer=true")
@@ -100,6 +106,26 @@ func TestESCPOSReceiptAndTestTicketEncoding(t *testing.T) {
 	testTicket := EncodeTestTicketESCPOS(cfg, 32, false)
 	if !bytes.Contains(testTicket, []byte("AGRI DRIVE THRU")) || !bytes.Contains(testTicket, []byte("58mm")) {
 		t.Fatalf("unexpected 58mm test ticket content")
+	}
+}
+
+func TestSelectAutoThermalPrinter(t *testing.T) {
+	// Only virtual Windows printers -> must return empty string (never spool ESC/POS to PDF/XPS)
+	if got := SelectAutoThermalPrinter([]string{"Fax", "Microsoft Print to PDF", "Microsoft XPS Document Writer", "OneNote (Desktop)"}, "Microsoft Print to PDF"); got != "" {
+		t.Fatalf("expected empty auto printer when only virtual printers exist, got %q", got)
+	}
+	// Xprinter XP-80 (used by RP21 on Windows) must be selected over virtual/office printers
+	printers := []string{"Fax", "HP LaserJet Pro", "Microsoft Print to PDF", "Xprinter XP-80"}
+	if got := SelectAutoThermalPrinter(printers, "Microsoft Print to PDF"); got != "Xprinter XP-80" {
+		t.Fatalf("expected Xprinter XP-80, got %q", got)
+	}
+	// Explicit RP21 default printer wins immediately
+	if got := SelectAutoThermalPrinter(printers, "RP21 58mm"); got != "RP21 58mm" {
+		t.Fatalf("expected RP21 58mm, got %q", got)
+	}
+	// Fallback to non-virtual default printer when no thermal keyword matches
+	if got := SelectAutoThermalPrinter([]string{"Microsoft Print to PDF", "Generic / Text Only"}, "Generic / Text Only"); got != "Generic / Text Only" {
+		t.Fatalf("expected Generic / Text Only fallback, got %q", got)
 	}
 }
 

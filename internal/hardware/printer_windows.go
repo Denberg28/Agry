@@ -15,15 +15,16 @@ import (
 // Zero CGO: talks directly to winspool.drv (USB / installed Windows printers like RP21 / POS-58)
 // and kernel32.dll (Bluetooth SPP / USB virtual COM ports like \\.\COM5).
 var (
-	winspoolDLL      = syscall.NewLazyDLL("winspool.drv")
-	procOpenPrinter  = winspoolDLL.NewProc("OpenPrinterW")
-	procStartDoc     = winspoolDLL.NewProc("StartDocPrinterW")
-	procStartPage    = winspoolDLL.NewProc("StartPagePrinter")
-	procWritePrinter = winspoolDLL.NewProc("WritePrinter")
-	procEndPage      = winspoolDLL.NewProc("EndPagePrinter")
-	procEndDoc       = winspoolDLL.NewProc("EndDocPrinter")
-	procClosePrinter = winspoolDLL.NewProc("ClosePrinter")
-	procEnumPrinters = winspoolDLL.NewProc("EnumPrintersW")
+	winspoolDLL           = syscall.NewLazyDLL("winspool.drv")
+	procOpenPrinter       = winspoolDLL.NewProc("OpenPrinterW")
+	procStartDoc          = winspoolDLL.NewProc("StartDocPrinterW")
+	procStartPage         = winspoolDLL.NewProc("StartPagePrinter")
+	procWritePrinter      = winspoolDLL.NewProc("WritePrinter")
+	procEndPage           = winspoolDLL.NewProc("EndPagePrinter")
+	procEndDoc            = winspoolDLL.NewProc("EndDocPrinter")
+	procClosePrinter      = winspoolDLL.NewProc("ClosePrinter")
+	procEnumPrinters      = winspoolDLL.NewProc("EnumPrintersW")
+	procGetDefaultPrinter = winspoolDLL.NewProc("GetDefaultPrinterW")
 )
 
 const (
@@ -41,6 +42,24 @@ type printerInfo4 struct {
 	PrinterName *uint16
 	ServerName  *uint16
 	Attributes  uint32
+}
+
+// getDefaultSystemPrinter returns the current Windows default printer name via winspool.drv.
+func getDefaultSystemPrinter() string {
+	var needed uint32
+	_, _, _ = procGetDefaultPrinter.Call(0, uintptr(unsafe.Pointer(&needed)))
+	if needed == 0 || needed > 1024 {
+		return ""
+	}
+	buf := make([]uint16, needed)
+	r1, _, _ := procGetDefaultPrinter.Call(
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(&needed)),
+	)
+	if r1 == 0 {
+		return ""
+	}
+	return strings.TrimSpace(syscall.UTF16ToString(buf))
 }
 
 // listSystemPrinters enumerates installed local & shared Windows printers via winspool.drv.

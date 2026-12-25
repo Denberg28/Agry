@@ -220,7 +220,11 @@ func (s *Server) handlePrintOrder(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	var bytesSent int
+	var (
+		bytesSent    int
+		printerUsed  string
+		autoDetected bool
+	)
 	edited := strings.TrimSpace(body.CustomText) != ""
 	if edited {
 		feedLines := 2
@@ -230,9 +234,9 @@ func (s *Server) handlePrintOrder(w http.ResponseWriter, r *http.Request) {
 		if body.FeedLines != nil {
 			feedLines = *body.FeedLines
 		}
-		bytesSent, err = s.hw.PrintCustomText(r.Context(), ord.QueueNumber, body.CustomText, body.Width, body.KickDrawer, feedLines)
+		bytesSent, printerUsed, autoDetected, err = s.hw.PrintCustomTextDetailed(r.Context(), ord.QueueNumber, body.CustomText, body.Width, body.KickDrawer, feedLines)
 	} else {
-		bytesSent, err = s.hw.PrintReceiptWithWidth(r.Context(), ord, cfg, body.Width, body.KickDrawer)
+		bytesSent, printerUsed, autoDetected, err = s.hw.PrintReceiptDetailed(r.Context(), ord, cfg, body.Width, body.KickDrawer)
 	}
 	if err != nil {
 		status := http.StatusBadGateway
@@ -250,16 +254,22 @@ func (s *Server) handlePrintOrder(w http.ResponseWriter, r *http.Request) {
 			Action:        "ORDER_RECEIPT_PRINTED",
 			TargetType:    "order",
 			TargetID:      fmt.Sprintf("%d", ord.ID),
-			Detail:        fmt.Sprintf("queue=%s bytes=%d kick_drawer=%v edited=%v", ord.QueueNumber, bytesSent, body.KickDrawer, edited),
+			Detail:        fmt.Sprintf("queue=%s target=%s bytes=%d kick_drawer=%v edited=%v auto=%v", ord.QueueNumber, printerUsed, bytesSent, body.KickDrawer, edited, autoDetected),
 			IPAddr:        clientIP(r),
 		})
 	}
+	mode := s.hw.GetConfig().PrinterMode
+	if autoDetected {
+		mode = hardware.PrinterModeWinSpool
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":           true,
-		"order_id":     ord.ID,
-		"queue_number": ord.QueueNumber,
-		"bytes_sent":   bytesSent,
-		"printer_mode": s.hw.GetConfig().PrinterMode,
-		"edited":       edited,
+		"ok":             true,
+		"order_id":       ord.ID,
+		"queue_number":   ord.QueueNumber,
+		"bytes_sent":     bytesSent,
+		"printer_mode":   mode,
+		"printer_target": printerUsed,
+		"auto_detected":  autoDetected,
+		"edited":         edited,
 	})
 }

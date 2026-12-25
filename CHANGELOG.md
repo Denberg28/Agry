@@ -2,6 +2,17 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.5] — 2026-12-25 (Commercial Release Candidate — Zero-Config Windows Thermal Print & Exact Numeric 58mm Browser Print Height/Width)
+
+### Fixed
+- **One-Click Thermal Print Without Manual Hardware Setup (`internal/hardware/printer_windows.go`, `escpos.go`, `config.go`, `internal/api/hardware.go`, `web/static/js/app.js`)**:
+  - Added pure-Go Windows `GetDefaultPrinterW` + `EnumPrintersW` auto-detection (`SelectAutoThermalPrinter`) that automatically identifies installed thermal printers (such as `Xprinter XP-80`, `RP21`, `POS-58`, `Thermal`, `Receipt`, `Epson`) while ignoring virtual PDF/XPS/Fax queues.
+  - Clicking **Thermal Print** now routes raw ESC/POS bytes directly to the detected Windows printer via `winspool.drv` (`RAW` mode) even if `printer_mode` has not been manually switched from `browser`, and shows the detected printer right in the Receipt modal header (`Direct: Xprinter XP-80`).
+- **RP21 58mm ESC/POS Paper Maximization (`internal/hardware/escpos.go`)**:
+  - Emits explicit `GS L 0 0` (zero left margin), `GS W 384` (full 48mm RP21 print head width; `576` dots for 80mm), `ESC 3 26` (compact 26-dot vertical line pitch), single-width double-height queue header (`GS ! 0x01`), and omits `GS V 66 0` partial-cut extra blank paper feed on 58mm manual tear-bar rolls.
+- **Browser Print Blank Tail & Right-Strip Fix (`web/static/js/app.js`)**:
+  - Replaced `@page { size: 58mm auto; }` (whose `auto` height is ignored by Chromium/Edge, causing full 297mm blank sheets on `Xprinter XP-80` drivers) with exact measured numeric `@page { size: 48mm <exactHeight>mm; margin: 0mm !important; }` computed from the rendered `<pre>` height in millimeters, and auto-scaled font size to fill 98.5% of the full 48mm RP21 thermal head edge-to-edge.
+
 ## [1.0.0-rc.4] — 2026-12-25 (Commercial Release Candidate — RP21 58mm Exact Width/Height Print Fix & Receipt Editor)
 
 ### Fixed

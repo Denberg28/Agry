@@ -18,19 +18,130 @@ import (
 // Generates standard Epson ESC/POS raw byte sequences for 80mm (42-col) and 58mm (32-col)
 // thermal printers with zero native C dependencies.
 var (
-	escInit         = []byte{0x1B, 0x40}                   // ESC @ — Initialize printer
-	escAlignLeft    = []byte{0x1B, 0x61, 0x00}             // ESC a 0 — Left align
-	escAlignCenter  = []byte{0x1B, 0x61, 0x01}             // ESC a 1 — Center align
-	escBoldOn       = []byte{0x1B, 0x45, 0x01}             // ESC E 1 — Bold on
-	escBoldOff      = []byte{0x1B, 0x45, 0x00}             // ESC E 0 — Bold off
-	escDoubleSizeOn = []byte{0x1D, 0x21, 0x11}             // GS ! 0x11 — Double width + height
-	escNormalSize   = []byte{0x1D, 0x21, 0x00}             // GS ! 0x00 — Normal font size
-	escPartialCut   = []byte{0x1D, 0x56, 0x42, 0x00}       // GS V 66 0 — Feed & partial cut
-	escDrawerKick   = []byte{0x1B, 0x70, 0x00, 0x19, 0xFA} // ESC p 0 25 250 — RJ11 drawer pin 2 pulse
+	escInit             = []byte{0x1B, 0x40}                   // ESC @ — Initialize printer
+	escLeftMarginZero   = []byte{0x1D, 0x4C, 0x00, 0x00}       // GS L 0 0 — Zero left margin (maximize printable width)
+	escPrintWidth58mm   = []byte{0x1D, 0x57, 0x80, 0x01}       // GS W 384 — Full 48mm (384-dot) RP21 58mm print head
+	escPrintWidth80mm   = []byte{0x1D, 0x57, 0x40, 0x02}       // GS W 576 — Full 72mm (576-dot) 80mm print head
+	escLineSpaceCompact = []byte{0x1B, 0x33, 0x1A}             // ESC 3 26 — Compact 26-dot vertical line pitch
+	escAlignLeft        = []byte{0x1B, 0x61, 0x00}             // ESC a 0 — Left align
+	escAlignCenter      = []byte{0x1B, 0x61, 0x01}             // ESC a 1 — Center align
+	escBoldOn           = []byte{0x1B, 0x45, 0x01}             // ESC E 1 — Bold on
+	escBoldOff          = []byte{0x1B, 0x45, 0x00}             // ESC E 0 — Bold off
+	escDoubleHeightOn   = []byte{0x1D, 0x21, 0x01}             // GS ! 0x01 — Double height (crisp on 58mm without wrap)
+	escDoubleSizeOn     = []byte{0x1D, 0x21, 0x11}             // GS ! 0x11 — Double width + height
+	escNormalSize       = []byte{0x1D, 0x21, 0x00}             // GS ! 0x00 — Normal font size
+	escPartialCut       = []byte{0x1D, 0x56, 0x42, 0x00}       // GS V 66 0 — Feed & partial cut (80mm auto-cutters)
+	escDrawerKick       = []byte{0x1B, 0x70, 0x00, 0x19, 0xFA} // ESC p 0 25 250 — RJ11 drawer pin 2 pulse
 )
 
-// ErrBrowserPrintMode signals the API caller that printer_mode is set to browser printing.
-var ErrBrowserPrintMode = errors.New("printer_mode is browser; use browser Print dialog or configure winspool/tcp/file")
+// ErrBrowserPrintMode signals the API caller that no direct thermal printer is configured or auto-detected.
+var ErrBrowserPrintMode = errors.New("No thermal printer configured or detected. Open Catalog -> Hardware to pick your USB/Bluetooth printer, or use Browser Print.")
+
+var virtualPrinterKeywords = []string{
+	"microsoft print to pdf",
+	"microsoft xps",
+	"onenote",
+	"fax",
+	"send to",
+	"adobe pdf",
+	"foxit",
+	"cutepdf",
+	"anydesk",
+	"primopdf",
+	"pdfcreator",
+}
+
+var thermalPrinterKeywords = []string{
+	"rp21",
+	"xprinter",
+	"xp-58",
+	"xp-80",
+	"xp58",
+	"xp80",
+	"pos-58",
+	"pos58",
+	"pos-80",
+	"pos80",
+	"58mm",
+	"80mm",
+	"thermal",
+	"receipt",
+	"epson",
+	"tm-",
+	"star ",
+	"bixolon",
+	"rongta",
+	"gprinter",
+	"munbyn",
+	"zywell",
+	"hoin",
+	"goojprt",
+	"pt-210",
+	"mtp-",
+}
+
+func isVirtualPrinter(name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	if low == "" {
+		return true
+	}
+	for _, kw := range virtualPrinterKeywords {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func isThermalPrinterName(name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	if low == "" || isVirtualPrinter(low) {
+		return false
+	}
+	for _, kw := range thermalPrinterKeywords {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// SelectAutoThermalPrinter picks the best installed physical thermal printer on Windows
+// (e.g., Xprinter XP-80, RP21, POS-58) while ignoring virtual PDF/XPS/Fax queues.
+func SelectAutoThermalPrinter(printers []string, defaultPrinter string) string {
+	def := strings.TrimSpace(defaultPrinter)
+	if isThermalPrinterName(def) {
+		return def
+	}
+	for _, p := range printers {
+		if isThermalPrinterName(p) {
+			return strings.TrimSpace(p)
+		}
+	}
+	if def != "" && !isVirtualPrinter(def) {
+		return def
+	}
+	for _, p := range printers {
+		if !isVirtualPrinter(p) {
+			return strings.TrimSpace(p)
+		}
+	}
+	return ""
+}
+
+func resolveDirectPrinter(hwCfg Config) (Config, bool, error) {
+	if hwCfg.PrinterMode != PrinterModeBrowser {
+		return hwCfg, false, nil
+	}
+	autoTarget := SelectAutoThermalPrinter(listSystemPrinters(), getDefaultSystemPrinter())
+	if autoTarget == "" {
+		return hwCfg, false, ErrBrowserPrintMode
+	}
+	resolved := hwCfg
+	resolved.PrinterMode = PrinterModeWinSpool
+	resolved.PrinterTarget = autoTarget
+	return resolved, true, nil
+}
 
 // EncodeOrderESCPOS encodes a drive-thru order receipt as raw ESC/POS bytes.
 func EncodeOrderESCPOS(order domain.Order, cfg domain.Settings, width int, kickDrawer bool) []byte {
@@ -60,7 +171,8 @@ func EncodeOrderESCPOS(order domain.Order, cfg domain.Settings, width int, kickD
 }
 
 // EncodeCustomTextESCPOS encodes operator-customized receipt text as raw ESC/POS bytes
-// with configurable trailing feed lines (0..6) to minimize paper waste on 58mm/80mm rolls.
+// with zero left margin, full 48mm (384-dot) / 72mm (576-dot) head width, compact vertical
+// line pitch, and configurable trailing feed lines (0..6) to maximize paper efficiency.
 func EncodeCustomTextESCPOS(queueNumber, text string, width int, kickDrawer bool, feedLines int) []byte {
 	if width < 24 || width > 64 {
 		width = DefaultPrinterWidthCols
@@ -68,12 +180,26 @@ func EncodeCustomTextESCPOS(queueNumber, text string, width int, kickDrawer bool
 	if feedLines < 0 || feedLines > 6 {
 		feedLines = 2
 	}
+	is58 := width <= 34
+
 	var buf bytes.Buffer
 	buf.Write(escInit)
+	buf.Write(escLeftMarginZero)
+	if is58 {
+		buf.Write(escPrintWidth58mm)
+	} else {
+		buf.Write(escPrintWidth80mm)
+	}
+	buf.Write(escLineSpaceCompact)
+
 	if strings.TrimSpace(queueNumber) != "" {
 		buf.Write(escAlignCenter)
 		buf.Write(escBoldOn)
-		buf.Write(escDoubleSizeOn)
+		if is58 {
+			buf.Write(escDoubleHeightOn)
+		} else {
+			buf.Write(escDoubleSizeOn)
+		}
 		buf.WriteString(sanitizeESCPOSWidth(strings.TrimSpace(queueNumber), width) + "\n")
 		buf.Write(escNormalSize)
 		buf.Write(escBoldOff)
@@ -86,7 +212,11 @@ func EncodeCustomTextESCPOS(queueNumber, text string, width int, kickDrawer bool
 	if feedLines > 0 {
 		buf.WriteString(strings.Repeat("\n", feedLines))
 	}
-	buf.Write(escPartialCut)
+	// Only emit partial-cut command on 80mm auto-cutter rolls; 58mm manual tear-bar printers
+	// like RP21 treat GS V 66 0 as an extra blank paper advance.
+	if !is58 {
+		buf.Write(escPartialCut)
+	}
 	if kickDrawer {
 		buf.Write(escDrawerKick)
 	}
@@ -102,14 +232,26 @@ func EncodeTestTicketESCPOS(cfg domain.Settings, width int, kickDrawer bool) []b
 	if width < 24 || width > 64 {
 		width = DefaultPrinterWidthCols
 	}
+	is58 := width <= 34
 	sep := strings.Repeat("=", width)
 	ruler := strings.Repeat("1234567890", (width/10)+1)[:width]
 
 	var buf bytes.Buffer
 	buf.Write(escInit)
+	buf.Write(escLeftMarginZero)
+	if is58 {
+		buf.Write(escPrintWidth58mm)
+	} else {
+		buf.Write(escPrintWidth80mm)
+	}
+	buf.Write(escLineSpaceCompact)
 	buf.Write(escAlignCenter)
 	buf.Write(escBoldOn)
-	buf.Write(escDoubleSizeOn)
+	if is58 {
+		buf.Write(escDoubleHeightOn)
+	} else {
+		buf.Write(escDoubleSizeOn)
+	}
 	buf.WriteString("AGRI DRIVE THRU\n")
 	buf.Write(escNormalSize)
 	buf.Write(escBoldOff)
@@ -126,7 +268,9 @@ func EncodeTestTicketESCPOS(cfg domain.Settings, width int, kickDrawer bool) []b
 	if feedLines > 0 {
 		buf.WriteString(strings.Repeat("\n", feedLines))
 	}
-	buf.Write(escPartialCut)
+	if !is58 {
+		buf.Write(escPartialCut)
+	}
 	if kickDrawer {
 		buf.Write(escDrawerKick)
 	}
@@ -140,82 +284,95 @@ func EncodeDrawerKickESCPOS() []byte {
 	return out
 }
 
-// PrintReceipt dispatches an ESC/POS receipt directly to the configured printer.
+// PrintReceipt dispatches an ESC/POS receipt directly to the configured or auto-detected printer.
 func (m *Manager) PrintReceipt(ctx context.Context, order domain.Order, cfg domain.Settings, kickDrawer bool) (int, error) {
-	return m.PrintReceiptWithWidth(ctx, order, cfg, 0, kickDrawer)
+	n, _, _, err := m.PrintReceiptDetailed(ctx, order, cfg, 0, kickDrawer)
+	return n, err
 }
 
 // PrintReceiptWithWidth dispatches an ESC/POS receipt with an optional column width override.
 func (m *Manager) PrintReceiptWithWidth(ctx context.Context, order domain.Order, cfg domain.Settings, widthOverride int, kickDrawer bool) (int, error) {
-	hwCfg := m.GetConfig()
-	if hwCfg.PrinterMode == PrinterModeBrowser {
-		return 0, ErrBrowserPrintMode
+	n, _, _, err := m.PrintReceiptDetailed(ctx, order, cfg, widthOverride, kickDrawer)
+	return n, err
+}
+
+// PrintReceiptDetailed dispatches an ESC/POS receipt and reports the resolved target printer.
+func (m *Manager) PrintReceiptDetailed(ctx context.Context, order domain.Order, cfg domain.Settings, widthOverride int, kickDrawer bool) (int, string, bool, error) {
+	resolved, autoDetected, err := resolveDirectPrinter(m.GetConfig())
+	if err != nil {
+		return 0, "", false, err
 	}
 	width := widthOverride
 	if width <= 0 {
 		if cfg.ReceiptTemplate != nil && cfg.ReceiptTemplate.PaperWidth > 0 {
 			width = cfg.ReceiptTemplate.Normalize().PaperWidth
 		} else {
-			width = hwCfg.PrinterWidth
+			width = resolved.PrinterWidth
 		}
 	}
-	raw := EncodeOrderESCPOS(order, cfg, width, kickDrawer && hwCfg.DrawerEnabled)
-	n, err := m.writeRawPrinter(ctx, hwCfg, "Agri Drive Thru "+order.QueueNumber, raw)
+	raw := EncodeOrderESCPOS(order, cfg, width, kickDrawer && resolved.DrawerEnabled)
+	n, err := m.writeRawPrinter(ctx, resolved, "Agri Drive Thru "+order.QueueNumber, raw)
 	m.mu.Lock()
 	if err != nil {
 		m.printerLastError = err.Error()
 	} else {
 		m.printerLastError = ""
 		m.lastPrintAt = m.nowFn().Format(time.RFC3339)
-		if kickDrawer && hwCfg.DrawerEnabled {
+		if kickDrawer && resolved.DrawerEnabled {
 			m.lastDrawerKickAt = m.lastPrintAt
 		}
 	}
 	m.mu.Unlock()
-	return n, err
+	return n, resolved.PrinterTarget, autoDetected, err
 }
 
 // PrintCustomText dispatches an operator-edited receipt copy directly to the thermal printer.
 func (m *Manager) PrintCustomText(ctx context.Context, queueNumber, text string, width int, kickDrawer bool, feedLines int) (int, error) {
-	hwCfg := m.GetConfig()
-	if hwCfg.PrinterMode == PrinterModeBrowser {
-		return 0, ErrBrowserPrintMode
+	n, _, _, err := m.PrintCustomTextDetailed(ctx, queueNumber, text, width, kickDrawer, feedLines)
+	return n, err
+}
+
+// PrintCustomTextDetailed dispatches an edited receipt copy and reports the resolved target printer.
+func (m *Manager) PrintCustomTextDetailed(ctx context.Context, queueNumber, text string, width int, kickDrawer bool, feedLines int) (int, string, bool, error) {
+	resolved, autoDetected, err := resolveDirectPrinter(m.GetConfig())
+	if err != nil {
+		return 0, "", false, err
 	}
 	if width <= 0 {
-		width = hwCfg.PrinterWidth
+		width = resolved.PrinterWidth
 	}
-	raw := EncodeCustomTextESCPOS(queueNumber, text, width, kickDrawer && hwCfg.DrawerEnabled, feedLines)
+	raw := EncodeCustomTextESCPOS(queueNumber, text, width, kickDrawer && resolved.DrawerEnabled, feedLines)
 	docTitle := "Agri Drive Thru Custom"
 	if strings.TrimSpace(queueNumber) != "" {
 		docTitle = "Agri Drive Thru " + strings.TrimSpace(queueNumber)
 	}
-	n, err := m.writeRawPrinter(ctx, hwCfg, docTitle, raw)
+	n, err := m.writeRawPrinter(ctx, resolved, docTitle, raw)
 	m.mu.Lock()
 	if err != nil {
 		m.printerLastError = err.Error()
 	} else {
 		m.printerLastError = ""
 		m.lastPrintAt = m.nowFn().Format(time.RFC3339)
-		if kickDrawer && hwCfg.DrawerEnabled {
+		if kickDrawer && resolved.DrawerEnabled {
 			m.lastDrawerKickAt = m.lastPrintAt
 		}
 	}
 	m.mu.Unlock()
-	return n, err
+	return n, resolved.PrinterTarget, autoDetected, err
 }
 
 // PrintTestTicket prints an ESC/POS alignment/cutter test page.
 func (m *Manager) PrintTestTicket(ctx context.Context, cfg domain.Settings, kickDrawer bool) (int, error) {
-	hwCfg := m.GetConfig()
-	if hwCfg.PrinterMode == PrinterModeBrowser {
-		return 0, ErrBrowserPrintMode
+	resolved, _, err := resolveDirectPrinter(m.GetConfig())
+	if err != nil {
+		return 0, err
 	}
-	width := hwCfg.PrinterWidth
+	width := resolved.PrinterWidth
 	if width <= 0 && cfg.ReceiptTemplate != nil {
 		width = cfg.ReceiptTemplate.Normalize().PaperWidth
 	}
-	raw := EncodeTestTicketESCPOS(cfg, width, kickDrawer && hwCfg.DrawerEnabled)
-	n, err := m.writeRawPrinter(ctx, hwCfg, "Agri Drive Thru Test", raw)
+	raw := EncodeTestTicketESCPOS(cfg, width, kickDrawer && resolved.DrawerEnabled)
+	n, err := m.writeRawPrinter(ctx, resolved, "Agri Drive Thru Test", raw)
 	m.mu.Lock()
 	if err != nil {
 		m.printerLastError = err.Error()
@@ -233,10 +390,11 @@ func (m *Manager) KickDrawer(ctx context.Context) error {
 	if !hwCfg.DrawerEnabled {
 		return errors.New("cash drawer kick is disabled in hardware settings (enable drawer_enabled first)")
 	}
-	if hwCfg.PrinterMode == PrinterModeBrowser {
-		return ErrBrowserPrintMode
+	resolved, _, err := resolveDirectPrinter(hwCfg)
+	if err != nil {
+		return err
 	}
-	_, err := m.writeRawPrinter(ctx, hwCfg, "Agri Drive Thru Drawer", EncodeDrawerKickESCPOS())
+	_, err = m.writeRawPrinter(ctx, resolved, "Agri Drive Thru Drawer", EncodeDrawerKickESCPOS())
 	m.mu.Lock()
 	if err != nil {
 		m.printerLastError = err.Error()

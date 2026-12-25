@@ -102,6 +102,7 @@ type Status struct {
 	HardwareMode      string        `json:"hardware_mode"`
 	Config            Config        `json:"config"`
 	AvailablePrinters []string      `json:"available_printers,omitempty"`
+	AutoPrinter       string        `json:"auto_printer,omitempty"`
 	PrinterReady      bool          `json:"printer_ready"`
 	PrinterLastError  string        `json:"printer_last_error,omitempty"`
 	LastPrintAtUTC    string        `json:"last_print_at_utc,omitempty"`
@@ -180,11 +181,14 @@ func (m *Manager) Status() Status {
 		cp.RefreshFreshness(now, m.cfg.ScaleMaxAgeMs)
 		lastCopy = &cp
 	}
+	printers := listSystemPrinters()
+	autoPrinter := SelectAutoThermalPrinter(printers, getDefaultSystemPrinter())
 	return Status{
 		HardwareMode:      "local-direct",
 		Config:            m.cfg,
-		AvailablePrinters: listSystemPrinters(),
-		PrinterReady:      m.cfg.PrinterMode == PrinterModeBrowser || m.cfg.PrinterTarget != "",
+		AvailablePrinters: printers,
+		AutoPrinter:       autoPrinter,
+		PrinterReady:      m.cfg.PrinterMode == PrinterModeBrowser || m.cfg.PrinterTarget != "" || autoPrinter != "",
 		PrinterLastError:  m.printerLastError,
 		LastPrintAtUTC:    m.lastPrintAt,
 		LastDrawerKickAt:  m.lastDrawerKickAt,
