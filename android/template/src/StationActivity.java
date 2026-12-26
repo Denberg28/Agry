@@ -2,21 +2,33 @@ package __APP_ID__;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.text.InputType;
+import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -34,7 +46,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -69,6 +84,7 @@ public class StationActivity extends Activity {
     private static final String KEY_STATION_NAME = "station_name";
     private static final String KEY_DEFAULT_LANE = "default_lane";
     private static final String DEFAULT_HUB_URL = "http://192.168.1.10:8787";
+    private static final String GCASH_PACKAGE = "com.globe.gcash.android";
 
     // Soft Sage & Eucalyptus palette matching tokens.css
     private static final int COLOR_BG = Color.parseColor("#F2F7F4");
@@ -126,7 +142,7 @@ public class StationActivity extends Activity {
         return "pickup".equals(STATION_KEY) ? "Lane 1" : "All";
     }
 
-    // Android — Activity lifecycle & WebView setup
+    // Android — Activity lifecycle, Edge-to-Edge System Bar Insets & WebView setup
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -143,8 +159,25 @@ public class StationActivity extends Activity {
             prefs.edit().putString(KEY_HUB_URL, activeHubUrl).apply();
         }
 
+        // Dark forest backdrop fills status bar + navigation bar gutters cleanly on Android 15 edge-to-edge.
         rootContainer = new FrameLayout(this);
-        rootContainer.setBackgroundColor(COLOR_BG);
+        rootContainer.setBackgroundColor(COLOR_FOREST);
+        rootContainer.setFitsSystemWindows(false);
+        rootContainer.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return WindowInsets.CONSUMED;
+            } else {
+                view.setPadding(
+                        insets.getSystemWindowInsetLeft(),
+                        insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(),
+                        insets.getSystemWindowInsetBottom());
+                return insets.consumeSystemWindowInsets();
+            }
+        });
 
         webView = buildWebView();
         setupPanel = buildSetupPanel();
@@ -158,6 +191,8 @@ public class StationActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(rootContainer);
+        configureSystemBarAppearance();
+        rootContainer.requestApplyInsets();
 
         if (activeHubUrl.isEmpty()) {
             showSetupPanel(isOrderApp()
@@ -169,10 +204,27 @@ public class StationActivity extends Activity {
         }
     }
 
+    private void configureSystemBarAppearance() {
+        getWindow().setStatusBarColor(COLOR_FOREST);
+        getWindow().setNavigationBarColor(COLOR_FOREST);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController ctrl = getWindow().getInsetsController();
+            if (ctrl != null) {
+                // Keep white status/nav bar icons against our dark forest green bar gutter.
+                ctrl.setSystemBarsAppearance(0,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+        }
+    }
+
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         updateSetupCardWidth();
+        if (rootContainer != null) {
+            rootContainer.requestApplyInsets();
+        }
     }
 
     private void updateSetupCardWidth() {
@@ -207,6 +259,33 @@ public class StationActivity extends Activity {
         wv.addJavascriptInterface(new TabletBridge(), "AgriTablet");
         wv.setWebChromeClient(new WebChromeClient());
         wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (request == null || request.getUrl() == null) return false;
+                Uri uri = request.getUrl();
+                String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
+                if ("http".equals(scheme) || "https".equals(scheme)) {
+                    return false;
+                }
+                // Handle gcash://, intent://, market://, tel:, mailto: via native Android Intents
+                try {
+                    if ("gcash".equals(scheme)) {
+                        launchGCashAppNow();
+                        return true;
+                    }
+                    Intent intent = "intent".equals(scheme)
+                            ? Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                            : new Intent(Intent.ACTION_VIEW, uri);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Exception ignored) {
+                    if ("gcash".equals(scheme)) {
+                        launchGCashAppNow();
+                    }
+                }
+                return true;
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
@@ -681,6 +760,173 @@ public class StationActivity extends Activity {
             mainHandler.post(() -> showSetupPanel(isOrderApp()
                     ? "Update Online Store URL or tap Scan Booth Wi-Fi."
                     : "Update Station Role, Cashier Hub IP, or LAN PIN."));
+        }
+
+        @JavascriptInterface
+        public void savePaymentQR(String qrSource) {
+            bgExecutor.execute(() -> {
+                final boolean saved = saveQrToGallery(qrSource);
+                mainHandler.post(() -> Toast.makeText(
+                        StationActivity.this,
+                        saved ? "GCash QR saved to Gallery (Pictures/AgriDriveThru)" : "Could not save QR — use Zoom QR & screenshot.",
+                        Toast.LENGTH_LONG).show());
+            });
+        }
+
+        @JavascriptInterface
+        public void openGCash(String amountText, String qrSource, String noteText) {
+            final String cleanAmount = sanitizeAmountForClipboard(amountText);
+            mainHandler.post(() -> {
+                if (!cleanAmount.isEmpty()) {
+                    try {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("Agri Drive Thru Amount", cleanAmount));
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+            bgExecutor.execute(() -> {
+                final boolean saved = saveQrToGallery(qrSource);
+                mainHandler.post(() -> {
+                    String msg = "Opening GCash app...";
+                    if (!cleanAmount.isEmpty() && saved) {
+                        msg = "Copied PHP " + cleanAmount + " & saved QR to Gallery — Opening GCash!";
+                    } else if (!cleanAmount.isEmpty()) {
+                        msg = "Copied PHP " + cleanAmount + " — Opening GCash!";
+                    } else if (saved) {
+                        msg = "QR saved to Gallery — Opening GCash!";
+                    }
+                    Toast.makeText(StationActivity.this, msg, Toast.LENGTH_LONG).show();
+                    launchGCashAppNow();
+                });
+            });
+        }
+    }
+
+    // Android — Native GCash app launcher & zero-permission MediaStore QR save
+    private String sanitizeAmountForClipboard(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.replaceAll("[^0-9.]", "").trim();
+        return cleaned;
+    }
+
+    private void launchGCashAppNow() {
+        try {
+            // 1. Most reliable on PH Android devices: direct launch intent for com.globe.gcash.android
+            Intent launch = getPackageManager().getLaunchIntentForPackage(GCASH_PACKAGE);
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(launch);
+                return;
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            // 2. Fallback: gcash:// deep link
+            Intent deep = new Intent(Intent.ACTION_VIEW, Uri.parse("gcash://"));
+            deep.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(deep);
+            return;
+        } catch (Exception ignored) {
+        }
+        try {
+            // 3. Not installed: open GCash on Google Play Store
+            Toast.makeText(this, "GCash app not detected — opening Google Play Store.", Toast.LENGTH_LONG).show();
+            Intent market = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + GCASH_PACKAGE));
+            market.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(market);
+        } catch (Exception ignored) {
+            try {
+                Intent web = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://play.google.com/store/apps/details?id=" + GCASH_PACKAGE));
+                web.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(web);
+            } catch (Exception ignored2) {
+            }
+        }
+    }
+
+    private boolean saveQrToGallery(String qrSource) {
+        if (qrSource == null || qrSource.trim().isEmpty()) return false;
+        if (Build.VERSION.SDK_INT < 29) {
+            // Android 10+ (API 29+) supports zero-permission MediaStore gallery writes.
+            return false;
+        }
+        try {
+            byte[] imageBytes = fetchOrDecodeImageBytes(qrSource.trim());
+            if (imageBytes == null || imageBytes.length < 64) return false;
+
+            String mime = "image/jpeg";
+            String ext = ".jpg";
+            if (qrSource.startsWith("data:image/png")) {
+                mime = "image/png";
+                ext = ".png";
+            } else if (qrSource.startsWith("data:image/webp")) {
+                mime = "image/webp";
+                ext = ".webp";
+            }
+
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Images.Media.DISPLAY_NAME, "AgriDriveThru-GCash-QR-" + System.currentTimeMillis() + ext);
+            values.put(MediaStore.Images.Media.MIME_TYPE, mime);
+            values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/AgriDriveThru");
+            values.put(MediaStore.Images.Media.IS_PENDING, 1);
+
+            Uri itemUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (itemUri == null) return false;
+            try (OutputStream out = getContentResolver().openOutputStream(itemUri)) {
+                if (out == null) return false;
+                out.write(imageBytes);
+                out.flush();
+            }
+            values.clear();
+            values.put(MediaStore.Images.Media.IS_PENDING, 0);
+            getContentResolver().update(itemUri, values, null, null);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private byte[] fetchOrDecodeImageBytes(String src) {
+        try {
+            if (src.startsWith("data:image/")) {
+                int comma = src.indexOf(',');
+                if (comma < 0) return null;
+                return Base64.decode(src.substring(comma + 1), Base64.DEFAULT);
+            }
+            String fullUrl = src;
+            if (src.startsWith("/")) {
+                fullUrl = normalizeHubUrl(activeHubUrl) + src;
+            }
+            if (!fullUrl.startsWith("http://") && !fullUrl.startsWith("https://")) {
+                return null;
+            }
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(fullUrl).openConnection();
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(4000);
+                conn.setRequestMethod("GET");
+                if (conn.getResponseCode() != 200) return null;
+                try (InputStream in = conn.getInputStream();
+                     ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    int total = 0;
+                    while ((n = in.read(buf)) > 0 && total < 2 * 1024 * 1024) {
+                        bos.write(buf, 0, n);
+                        total += n;
+                    }
+                    return bos.toByteArray();
+                }
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        } catch (Exception ignored) {
+            return null;
         }
     }
 

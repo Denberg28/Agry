@@ -102,14 +102,20 @@
               <div id="m-qr-provider" class="m-qr-title">GCash / InstaPay QR Ph</div>
               <div id="m-qr-account" class="m-qr-sub">MA***U D. · +63 945 889 ••••</div>
             </div>
-            <button id="btn-m-zoom-qr" class="m-btn m-btn-soft" type="button" style="min-height: 34px; padding: 4px 10px; font-size: 12px;">Zoom QR</button>
+            <div style="display: flex; gap: 6px;">
+              <button id="btn-m-save-qr" class="m-btn m-btn-soft" type="button" style="min-height: 34px; padding: 4px 10px; font-size: 12px;">Save QR</button>
+              <button id="btn-m-zoom-qr" class="m-btn m-btn-soft" type="button" style="min-height: 34px; padding: 4px 10px; font-size: 12px;">Zoom QR</button>
+            </div>
           </div>
           <div class="m-qr-img-wrap">
             <img id="m-qr-img" class="m-qr-img" src="/assets/gcash-qr-default.jpg" alt="Merchant GCash Payment QR" />
           </div>
+          <button id="btn-m-open-gcash" class="m-btn m-btn-gcash" type="button" style="width: 100%; min-height: 44px;">
+            Open GCash App to Pay
+          </button>
           <div id="m-qr-instructions" class="m-qr-note"></div>
-          <div class="m-field" style="margin-top: 6px;">
-            <label for="m-gcash-ref">GCash Reference # (optional — or pay on next screen)</label>
+          <div class="m-field" style="margin-top: 4px;">
+            <label for="m-gcash-ref">GCash Reference # (optional — paste after paying in GCash)</label>
             <input id="m-gcash-ref" class="m-input" type="text" maxlength="48" placeholder="e.g. 1029 8841 7211" />
           </div>
           <label id="m-test-pay-wrap" class="m-test-pay-toggle hidden">
@@ -154,18 +160,24 @@
           <span id="t-total" class="money">₱0.00</span>
         </div>
 
-        <!-- Live GCash QR & Test Payment Box on Tracker -->
+        <!-- Live GCash QR, Native GCash App Launch & Test Payment Box on Tracker -->
         <div id="t-gcash-box" class="m-qr-card hidden">
           <div class="m-qr-head">
             <div>
               <div id="t-qr-provider" class="m-qr-title">Pay via GCash QR</div>
               <div id="t-qr-account" class="m-qr-sub">MA***U D.</div>
             </div>
-            <button id="btn-t-zoom-qr" class="m-btn m-btn-soft" type="button" style="min-height: 34px; padding: 4px 10px; font-size: 12px;">Zoom QR</button>
+            <div style="display: flex; gap: 6px;">
+              <button id="btn-t-save-qr" class="m-btn m-btn-soft" type="button" style="min-height: 34px; padding: 4px 10px; font-size: 12px;">Save QR</button>
+              <button id="btn-t-zoom-qr" class="m-btn m-btn-soft" type="button" style="min-height: 34px; padding: 4px 10px; font-size: 12px;">Zoom QR</button>
+            </div>
           </div>
           <div class="m-qr-img-wrap">
             <img id="t-qr-img" class="m-qr-img" src="/assets/gcash-qr-default.jpg" alt="Merchant GCash Payment QR" />
           </div>
+          <button id="btn-t-open-gcash" class="m-btn m-btn-gcash" type="button" style="width: 100%; min-height: 46px; font-size: 15px;">
+            Open GCash App to Pay
+          </button>
           <div id="t-qr-instructions" class="m-qr-note"></div>
           <button id="btn-t-test-pay" class="m-btn m-btn-primary hidden" type="button" style="width: 100%; min-height: 44px;">
             Run Test GCash Payment (Demo)

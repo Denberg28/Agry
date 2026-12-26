@@ -6,8 +6,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-1.0.0-rc.15}"
-VERSION_CODE="${VERSION_CODE:-10015}"
+VERSION="${VERSION:-1.0.0-rc.16}"
+VERSION_CODE="${VERSION_CODE:-10016}"
 ONLINE_STORE_URL="${ONLINE_STORE_URL:-https://agry-pos.agridrivethru.workers.dev}"
 DIST_DIR="${ROOT_DIR}/dist"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agry-android-build.XXXXXX")"

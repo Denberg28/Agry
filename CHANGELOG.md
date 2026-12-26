@@ -2,6 +2,19 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.16] — 2026-12-26 (Commercial Release Candidate — Android 15 System Bar Insets Fix & Native GCash App Popup)
+
+### Fixed
+- **APK Top & Bottom System Bar Overlap (`android/template/src/StationActivity.java`, `web/static/css/preorder.css`)**:
+  - Added native Android `OnApplyWindowInsetsListener` (`WindowInsets.Type.systemBars() | displayCutout() | ime()` on API 30+, system insets on API 24–29) with `#264638` forest status/navigation bar gutters and white system-bar icons, eliminating Android 15 edge-to-edge overlap behind the clock/battery status bar and bottom 3-button / gesture navigation bar across all 4 APKs in Portrait & Landscape.
+  - Added CSS `env(safe-area-inset-top)` / `env(safe-area-inset-bottom)` padding to `.m-header` and `.m-basket-bar` for mobile browsers/PWAs.
+
+### Added
+- **Native GCash App Popup & Zero-Permission QR Gallery Save (`android/template/AndroidManifest.xml`, `android/template/src/StationActivity.java`, `web/static/preorder.html`, `web/static/css/preorder.css`, `web/static/js/preorder.js`)**:
+  - Declared `<queries>` for `com.globe.gcash.android` and `gcash://` (Android 11–15 package visibility) and added `shouldOverrideUrlLoading` native Intent routing.
+  - Added `window.AgriTablet.openGCash()` and `savePaymentQR()`: automatically copies the exact order amount to clipboard, saves the merchant GCash QR into `Pictures/AgriDriveThru` via zero-permission Android `MediaStore`, and pops open the installed **GCash** app (falling back to Google Play Store if not installed).
+  - Added prominent **`Open GCash App to Pay (₱...)`** and **`Save QR`** buttons on Checkout and Order Tracker cards, plus automatic GCash app launch immediately after submitting a GCash online order (when Demo Test Payment is unchecked).
+
 ## [1.0.0-rc.15] — 2026-12-26 (Commercial Release Candidate — Shopee/Foodpanda Product-Image Online Store, Zero-Setup Online APK, Orientation Fix & Cashier Auto-Sync Overhaul)
 
 ### Added

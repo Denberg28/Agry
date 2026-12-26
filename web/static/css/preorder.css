@@ -43,7 +43,7 @@ button {
   z-index: 25;
   background: var(--green-950);
   color: #ffffff;
-  padding: 10px 14px 12px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 12px;
   border-bottom: 2px solid var(--green-600);
   display: flex;
   flex-direction: column;
@@ -471,6 +471,14 @@ button {
   color: var(--green-900);
 }
 
+.m-btn-gcash {
+  background: #007dfe;
+  border-color: #0066d6;
+  color: #ffffff;
+  font-weight: 800;
+  box-shadow: 0 3px 10px rgba(0, 125, 254, 0.25);
+}
+
 .m-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -485,7 +493,7 @@ button {
   z-index: 30;
   background: var(--green-950);
   color: #ffffff;
-  padding: 12px 16px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
   border-top: 2px solid var(--green-300);
   display: flex;
   justify-content: center;

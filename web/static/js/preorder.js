@@ -91,6 +91,42 @@ function openQRZoom(amountText) {
   $("m-qr-zoom-overlay").classList.remove("hidden");
 }
 
+function savePaymentQRImage() {
+  const qr = state.paymentQR || {};
+  const src = qr.image_url || "/assets/gcash-qr-default.jpg";
+  if (window.AgriTablet && typeof window.AgriTablet.savePaymentQR === "function") {
+    window.AgriTablet.savePaymentQR(src);
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = src;
+  a.download = "AgriDriveThru-GCash-QR.jpg";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  showToast("GCash QR downloaded — upload it in the GCash app.");
+}
+
+function openGCashApp(amountText, noteText = "") {
+  const qr = state.paymentQR || {};
+  const src = qr.image_url || "/assets/gcash-qr-default.jpg";
+  const cleanAmount = String(amountText || "").replace(/[^0-9.]/g, "");
+
+  // Native Android APK bridge: copies exact amount, saves QR to Gallery, and pops open GCash app!
+  if (window.AgriTablet && typeof window.AgriTablet.openGCash === "function") {
+    window.AgriTablet.openGCash(cleanAmount, src, noteText);
+    return;
+  }
+
+  // Mobile Chrome / Web fallback: copy amount & trigger Android Intent URI for GCash app
+  if (cleanAmount && navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(cleanAmount).catch(() => {});
+  }
+  showToast(cleanAmount ? `Copied ${amountText} — Opening GCash app...` : "Opening GCash app...");
+  const fallback = encodeURIComponent("https://play.google.com/store/apps/details?id=com.globe.gcash.android");
+  window.location.href = `intent://#Intent;scheme=gcash;package=com.globe.gcash.android;S.browser_fallback_url=${fallback};end`;
+}
+
 function renderCheckoutGCashQR() {
   const box = $("m-gcash-qr-box");
   if (!box) return;
@@ -98,12 +134,28 @@ function renderCheckoutGCashQR() {
   const payPref = $("m-pay-pref") ? $("m-pay-pref").value : "GCASH";
   const show = Boolean(qr.enabled) && (payPref === "GCASH" || payPref === "EWALLET");
   box.classList.toggle("hidden", !show);
+
+  const submitBtn = $("btn-submit-preorder");
+  const testChecked = Boolean($("m-test-pay-check") && $("m-test-pay-check").checked);
+  if (submitBtn) {
+    if (show && !testChecked) {
+      submitBtn.textContent = "Submit Order & Open GCash App";
+    } else if (show && testChecked) {
+      submitBtn.textContent = "Submit & Run Test GCash Payment";
+    } else {
+      submitBtn.textContent = "Submit Order";
+    }
+  }
   if (!show) return;
 
+  const totalText = $("m-checkout-total") ? $("m-checkout-total").textContent : "";
   $("m-qr-provider").textContent = qr.provider_label || "GCash / InstaPay QR Ph";
   $("m-qr-account").textContent = [qr.account_name, qr.mobile_mask].filter(Boolean).join(" · ");
   $("m-qr-img").src = qr.image_url || "/assets/gcash-qr-default.jpg";
-  $("m-qr-instructions").textContent = qr.instructions || "Scan QR with GCash and enter the exact order total.";
+  $("m-qr-instructions").textContent = qr.instructions || "Tap Open GCash App (saves QR to Gallery & copies exact amount), then pay via QR Upload in GCash.";
+  if ($("btn-m-open-gcash")) {
+    $("btn-m-open-gcash").textContent = totalText ? `Open GCash App to Pay (${totalText})` : "Open GCash App to Pay";
+  }
   const testWrap = $("m-test-pay-wrap");
   if (testWrap) {
     testWrap.classList.toggle("hidden", !qr.test_payment_enabled);
@@ -422,6 +474,18 @@ async function submitPreorder() {
     renderTracker();
     setView("tracker");
     showToast(res.payment_status === "PAID" ? `Order ${res.claim_code} paid (Test GCash)!` : `Order ${res.claim_code} sent!`);
+
+    // Automatically pop up the GCash app when customer chose GCash online payment (and didn't already pay/test-pay)
+    const shouldAutoOpenGCash =
+      (payPref === "GCASH" || payPref === "EWALLET") &&
+      res.payment_status !== "PAID" &&
+      !gcashRef &&
+      Boolean(state.paymentQR && state.paymentQR.enabled);
+    if (shouldAutoOpenGCash) {
+      setTimeout(() => {
+        openGCashApp(formatMoney(res.total_cents, state.symbol), res.claim_code || "");
+      }, 350);
+    }
   } catch (err) {
     showToast(err.message, true);
   } finally {
@@ -482,8 +546,9 @@ function renderTracker() {
     )
   );
   const isPaid = ord.payment_status === "PAID";
+  const totalFormatted = formatMoney(ord.total_cents, state.symbol);
   $("t-total-label").textContent = isPaid ? "Paid (GCash / Verified)" : "Total Due";
-  $("t-total").textContent = formatMoney(ord.total_cents, state.symbol);
+  $("t-total").textContent = totalFormatted;
 
   const tQrBox = $("t-gcash-box");
   if (tQrBox) {
@@ -495,7 +560,10 @@ function renderTracker() {
       $("t-qr-provider").textContent = `Pay via ${qr.provider_label || "GCash QR"}`;
       $("t-qr-account").textContent = [qr.account_name, qr.mobile_mask].filter(Boolean).join(" · ");
       $("t-qr-img").src = qr.image_url || "/assets/gcash-qr-default.jpg";
-      $("t-qr-instructions").textContent = qr.instructions || "Scan with GCash and pay the exact amount above.";
+      $("t-qr-instructions").textContent = qr.instructions || "Tap Open GCash App (saves QR & copies exact total), then pay via QR Upload in GCash.";
+      if ($("btn-t-open-gcash")) {
+        $("btn-t-open-gcash").textContent = `Open GCash App to Pay (${totalFormatted})`;
+      }
       $("btn-t-test-pay").classList.toggle("hidden", !qr.test_payment_enabled);
     }
   }
@@ -516,6 +584,21 @@ $("btn-open-checkout").addEventListener("click", () => {
 
 if ($("m-pay-pref")) {
   $("m-pay-pref").addEventListener("change", renderCheckoutGCashQR);
+}
+if ($("m-test-pay-check")) {
+  $("m-test-pay-check").addEventListener("change", renderCheckoutGCashQR);
+}
+if ($("btn-m-open-gcash")) {
+  $("btn-m-open-gcash").addEventListener("click", () => openGCashApp($("m-checkout-total").textContent, "Checkout"));
+}
+if ($("btn-t-open-gcash")) {
+  $("btn-t-open-gcash").addEventListener("click", () => openGCashApp($("t-total").textContent, (state.trackedOrder && state.trackedOrder.claim_code) || ""));
+}
+if ($("btn-m-save-qr")) {
+  $("btn-m-save-qr").addEventListener("click", savePaymentQRImage);
+}
+if ($("btn-t-save-qr")) {
+  $("btn-t-save-qr").addEventListener("click", savePaymentQRImage);
 }
 if ($("btn-m-zoom-qr")) {
   $("btn-m-zoom-qr").addEventListener("click", () => openQRZoom($("m-checkout-total").textContent));

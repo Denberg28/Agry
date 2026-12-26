@@ -206,6 +206,11 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
   - Live Cloudflare Worker deployment (`npx wrangler deploy`) to `https://agry-pos.agridrivethru.workers.dev` (Version `60abcf97-9285-4479-934f-571fc6c702d0`) — **PASS**.
   - `VERSION=1.0.0-rc.15 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for all 4 APKs: `agri-order-online-v1.0.0-rc.15.apk` with preconfigured `https://agry-pos.agridrivethru.workers.dev` + `user` orientation, and `agri-kiosk-tablet`, `agri-packing-tablet`, `agri-pickup-tablet` with `fullUser` orientation).
   - Physical Android portrait/landscape rotation check, live Windows Cashier PC `Cloud: LIVE` pull of remote orders, and booth RP21/drawer HIL remain **PENDING FIELD VALIDATION** (`-rc.15` prerelease tier retained until physical sign-off).
+- **2026-12-26 (`v1.0.0-rc.16`, Android 15 System Bar Insets Fix & Native GCash App Popup):**
+  - `gofmt -l .` (clean), `go vet ./...`, `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...`, and `go test -race -count=1 ./internal/api -run "TestPaymentQREditor|TestTabletStationRoutesServed"` — **PASS** (full 9-package race suite verified by CI).
+  - `node --check web/static/js/{preorder,product-art}.js web/static/sw.js`, `npm run typecheck`, `npm test` (14/14 Vitest PASS), and live Cloudflare Worker deployment (`1c40033b-b88e-4bc0-b954-8881c5062b09` to `https://agry-pos.agridrivethru.workers.dev`) — **PASS**.
+  - `VERSION=1.0.0-rc.16 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for all 4 APKs with Android 15 `WindowInsets` padding + `com.globe.gcash.android` `<queries>` + native `openGCash` / `MediaStore` QR save bridge).
+  - Physical Android 15 visual re-check of top/bottom bar clearances and live GCash app popup on customer phone remain **PENDING FIELD VALIDATION** (`-rc.16` prerelease tier retained until physical sign-off).
 
 
 
