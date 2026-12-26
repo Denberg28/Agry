@@ -316,6 +316,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/cloud-sync/status", s.handleGetCloudSyncStatus)
 	s.mux.HandleFunc("PUT /api/v1/cloud-sync/config", s.handleUpdateCloudSyncConfig)
 	s.mux.HandleFunc("POST /api/v1/cloud-sync/trigger", s.handleTriggerCloudSync)
+	s.mux.HandleFunc("POST /api/v1/cloud-sync/push-catalog", s.handlePushCloudCatalogAndQR)
 
 	// API — Booth Wi-Fi Modem LAN & Multi-Tablet Station Setup
 	s.mux.HandleFunc("GET /api/v1/network/status", s.handleGetNetworkStatus)

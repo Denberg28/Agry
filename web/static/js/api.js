@@ -262,6 +262,7 @@ export const api = {
   cloudSyncStatus: () => request("/api/v1/cloud-sync/status"),
   updateCloudSyncConfig: (payload) => request("/api/v1/cloud-sync/config", { method: "PUT", body: payload }),
   triggerCloudSync: () => request("/api/v1/cloud-sync/trigger", { method: "POST" }),
+  pushCloudCatalogAndQR: () => request("/api/v1/cloud-sync/push-catalog", { method: "POST" }),
 
   // Booth Wi-Fi Modem LAN & 5-Tablet Setup
   networkStatus: (probe = false) =>

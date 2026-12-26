@@ -1,5 +1,6 @@
 import { makeIdempotencyKey } from "./api.js";
 import { computeLineTotalCents, computeTicketTotals, el, formatMilli, formatMoney } from "./format.js";
+import { categoryBadgeEmoji, productArtUrl } from "./product-art.js";
 
 // ==========================================================================
 // Android Mobile Customer Preorder Storefront & Live Order Tracker
@@ -11,7 +12,7 @@ const PROFILE_KEY = "agry_android_profile";
 const state = {
   view: "shop", // shop | checkout | tracker
   storeName: "Agri Drive Thru",
-  storeAddress: "Mobile Preorder",
+  storeAddress: "Fresh Farm-to-Car • Online Order",
   symbol: "₱",
   taxRateBps: 0,
   preordersEnabled: true,
@@ -64,6 +65,7 @@ function setView(view) {
   $("m-view-shop").classList.toggle("hidden", view !== "shop");
   $("m-view-checkout").classList.toggle("hidden", view !== "checkout");
   $("m-view-tracker").classList.toggle("hidden", view !== "tracker");
+  if ($("m-search-wrap")) $("m-search-wrap").classList.toggle("hidden", view !== "shop");
   renderBasketBar();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -112,7 +114,7 @@ async function loadCatalog() {
   try {
     const [data] = await Promise.all([fetchJSON("/api/v1/preorder/catalog"), loadPaymentQR()]);
     state.storeName = data.store_name || "Agri Drive Thru";
-    state.storeAddress = data.store_address || "Mobile Preorder";
+    state.storeAddress = data.store_address || "Fresh Farm-to-Car • Online Order";
     state.symbol = data.currency_symbol || "₱";
     state.taxRateBps = data.tax_rate_bps || 0;
     state.preordersEnabled = Boolean(data.preorders_enabled);
@@ -132,7 +134,7 @@ async function loadCatalog() {
     renderReorderBanner();
     renderBasketBar();
   } catch (err) {
-    showToast(`Cannot reach hub: ${err.message}`, true);
+    showToast(`Cannot reach store: ${err.message}`, true);
   }
 }
 
@@ -143,13 +145,15 @@ function renderCategories() {
       el("button", {
         type: "button",
         class: `m-cat ${state.selectedCategory === c ? "active" : ""}`,
-        text: c,
         onClick: () => {
           state.selectedCategory = c;
           renderCategories();
           renderProducts();
         },
-      })
+      }, [
+        el("span", { "aria-hidden": "true", text: categoryBadgeEmoji(c) }),
+        el("span", { text: c }),
+      ])
     )
   );
 }
@@ -191,8 +195,12 @@ function renderProducts() {
     return p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
   });
 
+  if ($("m-catalog-meta")) {
+    $("m-catalog-meta").textContent = `${state.selectedCategory === "All" ? "All Fresh Items" : state.selectedCategory} • ${filtered.length} product${filtered.length === 1 ? "" : "s"}`;
+  }
+
   if (!filtered.length) {
-    list.replaceChildren(el("div", { class: "m-card", text: "No produce items found." }));
+    list.replaceChildren(el("div", { class: "m-section-card", style: "grid-column: 1 / -1; text-align: center;", text: "No produce items found." }));
     return;
   }
 
@@ -200,21 +208,21 @@ function renderProducts() {
     ...filtered.map((p) => {
       const out = p.stock_milli <= 0;
       const low = !out && p.stock_milli <= p.low_stock_milli;
-      const stockText = out ? "Sold Out" : low ? `Low Stock (${formatMilli(p.stock_milli)} ${p.unit})` : "In Stock";
+      const stockText = out ? "Sold Out" : low ? `Low • ${formatMilli(p.stock_milli)} ${p.unit}` : "In Stock";
       const stockCls = out ? "out" : low ? "low" : "";
       const inCart = getCartQty(p.id);
       const step = p.weighted ? 500 : 1000;
 
-      const controls = inCart > 0
-        ? el("div", { class: "m-qty-bar" }, [
-            el("button", { class: "m-btn", type: "button", text: "−", onClick: () => adjustCart(p, -step) }),
+      const footerActions = inCart > 0
+        ? el("div", { class: "m-qty-pill" }, [
+            el("button", { class: "m-qty-pill-btn minus", type: "button", text: "−", "aria-label": `Decrease ${p.name}`, onClick: () => adjustCart(p, -step) }),
             el("span", { class: "m-qty-badge num", text: `${formatMilli(inCart)} ${p.unit}` }),
-            el("button", { class: "m-btn m-btn-primary", type: "button", text: "+", onClick: () => adjustCart(p, step) }),
+            el("button", { class: "m-qty-pill-btn", type: "button", text: "+", "aria-label": `Increase ${p.name}`, onClick: () => adjustCart(p, step) }),
           ])
-        : el("div", { class: "m-qty-bar" }, [
+        : el("div", { class: "m-card-actions" }, [
             p.weighted
               ? el("button", {
-                  class: "m-btn m-btn-soft",
+                  class: "m-btn m-btn-soft m-btn-xs",
                   type: "button",
                   text: "+0.5",
                   disabled: out || !state.preordersEnabled,
@@ -222,28 +230,42 @@ function renderProducts() {
                 })
               : null,
             el("button", {
-              class: "m-btn m-btn-primary",
+              class: "m-btn m-btn-primary m-btn-xs",
               type: "button",
+              style: "flex: 1;",
               text: out ? "Sold Out" : "+ Add",
               disabled: out || !state.preordersEnabled,
               onClick: () => adjustCart(p, 1000),
             }),
           ]);
 
-      return el("article", { class: "m-card", "data-sku": p.sku }, [
-        el("div", { class: "m-card-top" }, [
+      return el("article", { class: `m-shop-card ${inCart > 0 ? "in-cart" : ""} ${out ? "sold-out" : ""}`, "data-sku": p.sku }, [
+        el("div", { class: "m-card-media" }, [
+          el("img", { class: "m-card-img", src: productArtUrl(p), alt: p.name, loading: "lazy" }),
+          el("span", { class: `m-stock ${stockCls}`, text: stockText }),
+          inCart > 0
+            ? el("span", { class: "m-card-qty-chip num", text: `${formatMilli(inCart)} ${p.unit}` })
+            : el("button", {
+                class: "m-fab-add",
+                type: "button",
+                text: "+",
+                "aria-label": `Add ${p.name}`,
+                disabled: out || !state.preordersEnabled,
+                onClick: () => adjustCart(p, 1000),
+              }),
+        ]),
+        el("div", { class: "m-card-body" }, [
           el("div", {}, [
             el("div", { class: "m-prod-name", text: p.name }),
-            el("div", { class: "m-prod-meta", text: `${p.category}${p.weighted ? " • Weighed at packing" : ""}` }),
+            el("div", { class: "m-prod-meta", text: p.weighted ? `${p.category} • Weighed` : p.category }),
           ]),
-          el("span", { class: `m-stock ${stockCls}`, text: stockText }),
-        ]),
-        el("div", { class: "m-card-bottom" }, [
-          el("div", { class: "m-price money" }, [
-            formatMoney(p.price_cents, state.symbol) + " ",
-            el("span", { text: `/ ${p.unit}` }),
+          el("div", { class: "m-price-row" }, [
+            el("div", { class: "m-price money" }, [
+              formatMoney(p.price_cents, state.symbol) + " ",
+              el("span", { text: `/ ${p.unit}` }),
+            ]),
           ]),
-          controls,
+          footerActions,
         ]),
       ]);
     })

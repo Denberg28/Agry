@@ -2,7 +2,7 @@
 // Caches static HTML/CSS/JS/icons only. Never caches /api/* requests so live stock,
 // orders, and auth state are always authoritative from the local hub or Cloudflare D1.
 
-const CACHE_NAME = "agry-shell-v1";
+const CACHE_NAME = "agry-shell-v2";
 const SHELL_ASSETS = [
   "/",
   "/preorder",
@@ -14,8 +14,10 @@ const SHELL_ASSETS = [
   "/js/api.js",
   "/js/app.js",
   "/js/format.js",
+  "/js/product-art.js",
   "/js/preorder.js",
   "/js/customer.js",
+  "/assets/gcash-qr-default.jpg",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
 ];

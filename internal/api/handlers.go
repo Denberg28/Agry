@@ -452,6 +452,9 @@ func (s *Server) handleTransitionStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.broker.Publish("order.updated", updated.ID)
+	if s.cloudBridge != nil && strings.HasPrefix(updated.ClientRequestID, "cloud-preorder:") {
+		s.cloudBridge.Wake()
+	}
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -516,6 +519,9 @@ func (s *Server) handlePayOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.broker.Publish("order.updated", updated.ID)
+	if s.cloudBridge != nil && strings.HasPrefix(updated.ClientRequestID, "cloud-preorder:") {
+		s.cloudBridge.Wake()
+	}
 	writeJSON(w, http.StatusOK, updated)
 }
 

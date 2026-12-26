@@ -164,7 +164,7 @@ jobs:
         run: |
           chmod +x scripts/build-android-apks.sh
           VERSION="${GITHUB_REF_NAME#v}"
-          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then VERSION="1.0.0-rc.14"; fi
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then VERSION="1.0.0-rc.15"; fi
           VERSION="$VERSION" ./scripts/build-android-apks.sh
 
       - name: Upload Android APKs Artifact

@@ -102,3 +102,30 @@ func (s *Server) handleTriggerCloudSync(w http.ResponseWriter, r *http.Request) 
 	snap := s.cloudBridge.RunOnce(r.Context())
 	writeJSON(w, http.StatusOK, snap)
 }
+
+func (s *Server) handlePushCloudCatalogAndQR(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireRoles(w, r, domain.RoleAdmin, domain.RoleManager)
+	if !ok {
+		return
+	}
+	if s.cloudBridge == nil {
+		writeError(w, http.StatusServiceUnavailable, "cloud preorder sync bridge is not initialized")
+		return
+	}
+	res, err := s.cloudBridge.PushCatalogAndQR(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	_ = s.store.LogSystemAudit(r.Context(), domain.SystemAuditEvent{
+		ActorUserID:   actor.ID,
+		ActorUsername: actor.Username,
+		ActorRole:     string(actor.Role),
+		Action:        "CLOUD_CATALOG_QR_PUSHED",
+		TargetType:    "cloud_bridge",
+		TargetID:      "catalog_qr",
+		Detail:        fmt.Sprintf("synced=%v", res["products_synced"]),
+		IPAddr:        clientIP(r),
+	})
+	writeJSON(w, http.StatusOK, res)
+}

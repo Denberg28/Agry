@@ -202,35 +202,43 @@ func (b *Bridge) RunOnce(ctx context.Context) StatusSnapshot {
 			}
 			b.logger.Info("imported remote 4G preorder into local POS",
 				"remote_id", ro.ID, "local_id", localOrd.ID, "queue", localOrd.QueueNumber, "claim", localOrd.ClaimCode)
+		} else if ro.PaymentStatus == domain.PaymentPaid && localOrd.PaymentStatus == domain.PaymentPaid {
+			if b.broker != nil {
+				b.broker.Publish("order.updated", localOrd.ID)
+			}
 		}
 	}
 
-	// 2. Push local booth status transitions back to Cloudflare so customer trackers update live
+	// 2. Push local booth status & payment transitions back to Cloudflare so customer trackers update live
 	var pushedNow int64
 	localCloudOrders, err := b.store.ListCloudImportedOrders(ctx, 50)
 	if err == nil {
 		for _, lo := range localCloudOrders {
-			if lo.Status == domain.StatusPreorder {
+			if lo.Status == domain.StatusPreorder && lo.PaymentStatus != domain.PaymentPaid {
 				continue
 			}
 			remoteID, ok := store.ParseCloudPreorderKey(lo.ClientRequestID)
 			if !ok {
 				continue
 			}
+			pushKey := fmt.Sprintf("%s:%s", lo.Status, lo.PaymentStatus)
 			b.mu.RLock()
-			already := b.pushed[remoteID] == lo.Status
+			already := b.pushed[remoteID] == domain.OrderStatus(pushKey)
 			b.mu.RUnlock()
 			if already {
 				continue
 			}
-			if pushErr := b.syncRemoteStatus(ctx, cfg, remoteID, lo); pushErr != nil {
+			pushed, pushErr := b.syncRemoteStatus(ctx, cfg, remoteID, lo)
+			if pushErr != nil {
 				b.logger.Warn("cloud preorder status push deferred", "remote_id", remoteID, "status", lo.Status, "err", pushErr)
 				continue
 			}
 			b.mu.Lock()
-			b.pushed[remoteID] = lo.Status
+			b.pushed[remoteID] = domain.OrderStatus(pushKey)
 			b.mu.Unlock()
-			pushedNow++
+			if pushed {
+				pushedNow++
+			}
 		}
 	}
 
@@ -249,6 +257,54 @@ func (b *Bridge) RunOnce(ctx context.Context) StatusSnapshot {
 	b.mu.Unlock()
 
 	return b.Status(ctx)
+}
+
+// PushCatalogAndQR pushes the local Windows POS catalog (prices, stock, active flags)
+// and GCash QR configuration up to the Cloudflare Worker D1 store so both stay synchronized.
+func (b *Bridge) PushCatalogAndQR(ctx context.Context) (map[string]any, error) {
+	cfg, err := b.store.GetCloudBridgeConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(cfg.CloudURL) == "" {
+		return nil, fmt.Errorf("%w: cloud URL is not configured", domain.ErrInvalidInput)
+	}
+	prods, err := b.store.ListProducts(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	qrCfg, err := b.store.GetPaymentQRConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	payload := map[string]any{
+		"products":   prods,
+		"payment_qr": qrCfg,
+	}
+	rawBody, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.CloudURL+"/api/v1/sync/cloud-push", bytes.NewReader(rawBody))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if cfg.CloudPIN != "" {
+		req.Header.Set("X-Agry-Pin", cfg.CloudPIN)
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("cloud catalog/QR push returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var out map[string]any
+	_ = json.Unmarshal(raw, &out)
+	return out, nil
 }
 
 func (b *Bridge) recordError(cfg store.CloudBridgeConfig, state, msg string) {
@@ -314,21 +370,70 @@ func (b *Bridge) fetchRemoteOrder(ctx context.Context, cfg store.CloudBridgeConf
 	return ord, nil
 }
 
-// syncRemoteStatus steps a remote Cloudflare preorder along valid order state edges until it matches localOrd.Status.
-func (b *Bridge) syncRemoteStatus(ctx context.Context, cfg store.CloudBridgeConfig, remoteID int64, localOrd domain.Order) error {
+// syncRemoteStatus steps a remote Cloudflare preorder along valid order state edges until it matches
+// localOrd.Status, and also pushes local booth payment confirmation so customer trackers show Paid.
+func (b *Bridge) syncRemoteStatus(ctx context.Context, cfg store.CloudBridgeConfig, remoteID int64, localOrd domain.Order) (bool, error) {
 	remoteOrd, err := b.fetchRemoteOrder(ctx, cfg, remoteID)
 	if err != nil {
-		return err
+		return false, err
 	}
+	curVersion := remoteOrd.Version
+	changed := false
+
+	// 1. Push payment confirmation if paid locally at Cashier window and still unpaid on Cloudflare.
+	if localOrd.PaymentStatus == domain.PaymentPaid && remoteOrd.PaymentStatus != domain.PaymentPaid &&
+		remoteOrd.Status != domain.StatusCancelled && remoteOrd.Status != domain.StatusVoided {
+		payMethod := strings.ToUpper(strings.TrimSpace(localOrd.PaymentMethod))
+		if payMethod == "" {
+			payMethod = domain.MethodCash
+		}
+		tendered := localOrd.AmountTenderedCents
+		if tendered < remoteOrd.TotalCents {
+			tendered = remoteOrd.TotalCents
+		}
+		payBody, _ := json.Marshal(struct {
+			Method              string `json:"method"`
+			AmountTenderedCents int64  `json:"amount_tendered_cents"`
+			PaymentRef          string `json:"payment_ref,omitempty"`
+			ExpectedVersion     int64  `json:"expected_version"`
+			Actor               string `json:"actor"`
+		}{
+			Method:              payMethod,
+			AmountTenderedCents: tendered,
+			PaymentRef:          localOrd.PaymentRef,
+			ExpectedVersion:     curVersion,
+			Actor:               "booth-sync",
+		})
+		payReq, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/orders/%d/pay", cfg.CloudURL, remoteID), bytes.NewReader(payBody))
+		if err == nil {
+			payReq.Header.Set("Content-Type", "application/json")
+			if cfg.CloudPIN != "" {
+				payReq.Header.Set("X-Agry-Pin", cfg.CloudPIN)
+			}
+			if payResp, perr := b.client.Do(payReq); perr == nil {
+				raw, _ := io.ReadAll(io.LimitReader(payResp.Body, 256<<10))
+				payResp.Body.Close()
+				if payResp.StatusCode == http.StatusOK {
+					changed = true
+					var updated domain.Order
+					if json.Unmarshal(raw, &updated) == nil && updated.Version > 0 {
+						curVersion = updated.Version
+					} else {
+						curVersion++
+					}
+				}
+			}
+		}
+	}
+
 	if remoteOrd.Status == localOrd.Status {
-		return nil
+		return changed, nil
 	}
 
 	steps := transitionPath(remoteOrd.Status, localOrd.Status)
 	if len(steps) == 0 {
-		return nil
+		return changed, nil
 	}
-	curVersion := remoteOrd.Version
 	for _, nextStatus := range steps {
 		reason := localOrd.VoidReason
 		if (nextStatus == domain.StatusCancelled || nextStatus == domain.StatusVoided) && strings.TrimSpace(reason) == "" {
@@ -345,9 +450,9 @@ func (b *Bridge) syncRemoteStatus(ctx context.Context, cfg store.CloudBridgeConf
 			Actor:           "booth-sync",
 			Reason:          reason,
 		})
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/orders/%d/transition", cfg.CloudURL, remoteID), bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/orders/%d/status", cfg.CloudURL, remoteID), bytes.NewReader(body))
 		if err != nil {
-			return err
+			return changed, err
 		}
 		req.Header.Set("Content-Type", "application/json")
 		if cfg.CloudPIN != "" {
@@ -355,13 +460,14 @@ func (b *Bridge) syncRemoteStatus(ctx context.Context, cfg store.CloudBridgeConf
 		}
 		resp, err := b.client.Do(req)
 		if err != nil {
-			return err
+			return changed, err
 		}
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("remote transition %d->%s failed HTTP %d: %s", remoteID, nextStatus, resp.StatusCode, strings.TrimSpace(string(raw)))
+			return changed, fmt.Errorf("remote status %d->%s failed HTTP %d: %s", remoteID, nextStatus, resp.StatusCode, strings.TrimSpace(string(raw)))
 		}
+		changed = true
 		var updated domain.Order
 		if err := json.Unmarshal(raw, &updated); err == nil && updated.Version > 0 {
 			curVersion = updated.Version
@@ -369,7 +475,7 @@ func (b *Bridge) syncRemoteStatus(ctx context.Context, cfg store.CloudBridgeConf
 			curVersion++
 		}
 	}
-	return nil
+	return changed, nil
 }
 
 func transitionPath(from, to domain.OrderStatus) []domain.OrderStatus {

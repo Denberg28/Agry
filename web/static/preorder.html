@@ -12,31 +12,44 @@
 </head>
 <body>
   <header class="m-header">
-    <div class="m-brand">
-      <div class="m-mark" aria-hidden="true">AD</div>
-      <div style="min-width: 0;">
-        <h1 id="m-store-name" class="m-store-name">Agri Drive Thru</h1>
-        <div id="m-store-sub" class="m-store-sub">Mobile Preorder</div>
+    <div class="m-header-top">
+      <div class="m-brand">
+        <div class="m-mark" aria-hidden="true">AD</div>
+        <div style="min-width: 0;">
+          <h1 id="m-store-name" class="m-store-name">Agri Drive Thru</h1>
+          <div id="m-store-sub" class="m-store-sub">Fresh Farm-to-Car • Online Order</div>
+        </div>
       </div>
+      <button id="btn-view-tracker" class="m-pill-btn hidden" type="button">Track Order</button>
     </div>
-    <button id="btn-view-tracker" class="m-pill-btn hidden" type="button">Track Order</button>
+    <div id="m-search-wrap" class="m-search-wrap">
+      <input id="m-search" class="m-search" type="search" placeholder="Search vegetables, meat, rice, eggs..." autocomplete="off" />
+    </div>
   </header>
 
   <main class="m-container">
-    <!-- Storefront Browse View -->
+    <!-- Storefront Browse View (Shopee / Foodpanda Style) -->
     <section id="m-view-shop">
+      <div class="m-hero-card">
+        <div class="m-hero-copy">
+          <div class="m-hero-tag">FARM FRESH • DRIVE-THRU PICKUP</div>
+          <div class="m-hero-title">Order Fresh Produce &amp; Meat Online</div>
+          <div class="m-hero-sub">Pay via GCash QR or Cash at Window • Live Order Tracker</div>
+        </div>
+      </div>
+
       <div id="m-closed-banner" class="m-banner closed hidden">
-        <span>Mobile preorders are paused. Please order at the booth.</span>
+        <span>Online ordering is currently paused. Please order at the booth.</span>
       </div>
 
       <div id="m-reorder-banner" class="m-banner hidden">
         <span id="m-reorder-label">Reorder your last basket?</span>
-        <button id="btn-reorder-last" class="m-btn m-btn-primary" type="button" style="min-height: 32px; padding: 4px 10px; font-size: 12px;">Reorder</button>
+        <button id="btn-reorder-last" class="m-btn m-btn-primary" type="button" style="min-height: 32px; padding: 4px 12px; font-size: 12px;">Reorder</button>
       </div>
 
-      <input id="m-search" class="m-search" type="search" placeholder="Search vegetables, rice, eggs, bundles..." autocomplete="off" />
       <div id="m-cats" class="m-cats" role="tablist" aria-label="Categories"></div>
-      <div id="m-product-list" class="m-product-list"></div>
+      <div id="m-catalog-meta" class="m-catalog-meta"></div>
+      <div id="m-product-list" class="m-product-grid"></div>
     </section>
 
     <!-- Checkout Review View -->

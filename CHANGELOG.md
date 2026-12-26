@@ -2,6 +2,22 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.15] — 2026-12-26 (Commercial Release Candidate — Shopee/Foodpanda Product-Image Online Store, Zero-Setup Online APK, Orientation Fix & Cashier Auto-Sync Overhaul)
+
+### Added
+- **Shopee / Foodpanda Style Online Storefront with Product Images (`web/static/js/product-art.js`, `web/static/preorder.html`, `web/static/css/preorder.css`, `web/static/js/preorder.js`, `web/static/sw.js`)**:
+  - Added offline-first full-color illustrated SVG product artwork covering all 24 starter SKUs (Produce, Fruits, Rice & Grains, Poultry & Eggs, Root Crops, Bundles, and Meat cuts) plus smart category fallbacks and custom `image_url` support.
+  - Upgraded `/preorder` into a sticky-search, promo-banner, category-icon-chip, responsive 2-column (Portrait) / 3-column (Landscape) / 4-column (Tablet) visual product card grid with Foodpanda-style circular `+` add buttons and inline `− qty +` pills.
+- **Zero-Setup Auto-Open Online Order APK & Portrait/Landscape Orientation Fix (`android/template/AndroidManifest.xml`, `android/template/src/StationActivity.java`, `scripts/build-android-apks.sh`)**:
+  - Pre-configured `https://agry-pos.agridrivethru.workers.dev` inside **`agri-order-online-v1.0.0-rc.15.apk`** so launching **Agri Order** opens straight into the live online store with zero HTTPS setup screen (and tapping **Open Store** connects immediately without typing a URL).
+  - Replaced forced `fullSensor` orientation with per-APK `user` (customer mobile app) and `fullUser` (Kiosk/Packing/Pickup tablets) honoring Android's Auto-Rotate lock, added `onConfigurationChanged` responsive card sizing (fixing Portrait phone clipping), and preserved WebView state across rotations.
+- **Cashier Auto-Sync Visibility, Audio Alerts & 2-Way Catalog/QR Cloud Push (`internal/syncbridge/bridge.go`, `internal/store/cloud_bridge.go`, `internal/api/cloud_bridge.go`, `internal/api/handlers.go`, `worker/src/index.ts`, `web/static/index.html`, `web/static/js/app.js`)**:
+  - Added live **`Cloud: OFF / LIVE / RETRY / PIN?`** topbar status pill in the Cashier POS with pre-filled `https://agry-pos.agridrivethru.workers.dev` URL, incoming online-order chime + toast alert, and green `PAID` badge on settled online orders.
+  - Added 2-way **`Push Catalog & QR`** (`POST /api/v1/cloud-sync/push-catalog` → Cloudflare Worker `POST /api/v1/sync/cloud-push`) so Cashier prices, stock, and GCash QR sync cleanly to Cloudflare D1 using the Staff Sync PIN.
+
+### Fixed
+- **Cloud Status Pushback Route Bug (`internal/syncbridge/bridge.go`)**: Fixed `syncRemoteStatus` calling nonexistent `/api/v1/orders/{id}/transition` instead of `/api/v1/orders/{id}/status`, added local-to-cloud `/pay` pushback, immediate `Wake()` on local order updates, and post-import remote GCash payment sync (`ImportCloudPreorder`).
+
 ## [1.0.0-rc.14] — 2026-12-25 (Commercial Release Candidate — Online Ordering APK, Bundled GCash QR + Test Payment & GCash QR Editor)
 
 ### Added

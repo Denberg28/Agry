@@ -22,13 +22,16 @@ type CloudBridgeConfig struct {
 	IntervalSec int    `json:"interval_sec"`
 }
 
-// DefaultCloudBridgeConfig returns the offline-first default (bridge disabled until configured).
+// DefaultCloudStoreURL is the live Cloudflare Workers storefront used as the default Cloud Sync target.
+const DefaultCloudStoreURL = "https://agry-pos.agridrivethru.workers.dev"
+
+// DefaultCloudBridgeConfig returns the offline-first default (bridge disabled until PIN is entered).
 func DefaultCloudBridgeConfig() CloudBridgeConfig {
 	return CloudBridgeConfig{
 		Enabled:     false,
-		CloudURL:    "",
+		CloudURL:    DefaultCloudStoreURL,
 		CloudPIN:    "",
-		IntervalSec: 10,
+		IntervalSec: 8,
 	}
 }
 
@@ -38,7 +41,7 @@ func (c CloudBridgeConfig) Normalize() (CloudBridgeConfig, error) {
 	out.CloudURL = strings.TrimRight(strings.TrimSpace(out.CloudURL), "/")
 	out.CloudPIN = strings.TrimSpace(out.CloudPIN)
 	if out.IntervalSec <= 0 {
-		out.IntervalSec = 10
+		out.IntervalSec = 8
 	}
 	if out.IntervalSec < 5 {
 		out.IntervalSec = 5
@@ -82,7 +85,9 @@ func (s *Store) GetCloudBridgeConfig(ctx context.Context) (CloudBridgeConfig, er
 				cfg.Enabled = b
 			}
 		case "cloud_bridge_url":
-			cfg.CloudURL = v
+			if v != "" {
+				cfg.CloudURL = v
+			}
 		case "cloud_bridge_pin":
 			cfg.CloudPIN = v
 		case "cloud_bridge_interval_sec":
@@ -157,13 +162,43 @@ func ParseCloudPreorderKey(clientReqID string) (int64, bool) {
 
 // Store — Idempotent import of a remote Cloudflare 4G/5G customer preorder into local SQLite.
 // Matches items by SKU (falling back to product name), reserves available local stock cleanly,
-// preserves the customer's remote Claim Code (AG-XXXX), and never duplicates on retry.
+// preserves the customer's remote Claim Code (AG-XXXX), never duplicates on retry, and updates
+// local payment_status if the customer paid remotely (GCash / Test Payment) after initial pull.
 func (s *Store) ImportCloudPreorder(ctx context.Context, remote domain.Order) (domain.Order, bool, error) {
 	if remote.ID <= 0 {
 		return domain.Order{}, false, fmt.Errorf("%w: remote preorder id required", domain.ErrInvalidInput)
 	}
 	reqID := CloudPreorderKey(remote.ID)
 	if existing, err := s.getOrderByClientRequestID(ctx, reqID); err == nil {
+		// Propagate remote GCash/Test payment settlement even if order was pulled while UNPAID.
+		if remote.PaymentStatus == domain.PaymentPaid && existing.PaymentStatus != domain.PaymentPaid {
+			payMethod := strings.ToUpper(strings.TrimSpace(remote.PaymentMethod))
+			if payMethod == "" {
+				payMethod = domain.MethodGCash
+			}
+			payRef := trimMax(remote.PaymentRef, 80)
+			now := s.nowUTC()
+			if tx, terr := s.db.BeginTx(ctx, nil); terr == nil {
+				_, uerr := tx.ExecContext(ctx, `
+					UPDATE orders
+					SET payment_status = ?, payment_method = ?, payment_ref = ?,
+					    amount_tendered_cents = total_cents, change_cents = 0,
+					    version = version + 1, updated_at = ?
+					WHERE id = ? AND payment_status != ?;
+				`, domain.PaymentPaid, payMethod, payRef, now, existing.ID, domain.PaymentPaid)
+				if uerr == nil {
+					_ = insertAuditTx(ctx, tx, existing.ID, "CLOUD_PAYMENT_SYNCED", "cloud-bridge",
+						fmt.Sprintf("remote_id=%d method=%s ref=%s", remote.ID, payMethod, payRef), now)
+					if cerr := tx.Commit(); cerr == nil {
+						if updated, gerr := s.GetOrder(ctx, existing.ID); gerr == nil {
+							return updated, false, nil
+						}
+					}
+				} else {
+					_ = tx.Rollback()
+				}
+			}
+		}
 		return existing, false, nil
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return domain.Order{}, false, err

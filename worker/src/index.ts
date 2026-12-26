@@ -1256,6 +1256,75 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     });
     return jsonResponse(saved);
   }
+  if (pathname === "/api/v1/sync/cloud-push" && method === "POST") {
+    // Authorized by AGRY_STAFF_PIN (already verified by router when set), else requires Admin/Manager session.
+    if (!(env.AGRY_STAFF_PIN || "").trim()) {
+      await requireRoles(req, env, "ADMIN", "MANAGER");
+    }
+    const body = (await readJsonBody(req)) as {
+      products?: Array<{
+        sku?: string;
+        name?: string;
+        category?: string;
+        unit?: string;
+        price_cents?: number;
+        cost_cents?: number;
+        weighted?: boolean;
+        stock_milli?: number;
+        hold_milli?: number;
+        low_stock_milli?: number;
+        active?: boolean;
+      }>;
+      payment_qr?: Record<string, unknown>;
+    };
+    const now = nowUTC();
+    let syncedProducts = 0;
+    if (Array.isArray(body.products) && body.products.length > 0) {
+      const stmts: D1PreparedStatement[] = [];
+      for (const p of body.products.slice(0, 500)) {
+        const sku = String(p.sku || "").trim().toUpperCase().slice(0, 48);
+        const name = String(p.name || "").trim().slice(0, 120);
+        if (!sku || !name) continue;
+        const category = String(p.category || "Produce").trim().slice(0, 48) || "Produce";
+        const unit = String(p.unit || "kg").trim().slice(0, 24) || "kg";
+        const priceCents = Math.max(0, Math.round(Number(p.price_cents) || 0));
+        const costCents = Math.max(0, Math.round(Number(p.cost_cents) || 0));
+        const weighted = p.weighted ? 1 : 0;
+        const stockMilli = Math.max(0, Math.round(Number(p.stock_milli) || 0));
+        const holdMilli = Math.max(0, Math.min(stockMilli, Math.round(Number(p.hold_milli) || 0)));
+        const lowMilli = Math.max(0, Math.round(Number(p.low_stock_milli) || 0));
+        const active = p.active === false ? 0 : 1;
+        stmts.push(
+          env.DB.prepare(`
+            INSERT INTO products (sku, name, category, unit, price_cents, cost_cents, weighted, stock_milli, hold_milli, low_stock_milli, active, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(sku) DO UPDATE SET
+              name = excluded.name,
+              category = excluded.category,
+              unit = excluded.unit,
+              price_cents = excluded.price_cents,
+              cost_cents = excluded.cost_cents,
+              weighted = excluded.weighted,
+              stock_milli = excluded.stock_milli,
+              hold_milli = excluded.hold_milli,
+              low_stock_milli = excluded.low_stock_milli,
+              active = excluded.active,
+              updated_at = excluded.updated_at;
+          `).bind(sku, name, category, unit, priceCents, costCents, weighted, stockMilli, holdMilli, lowMilli, active, now)
+        );
+        syncedProducts++;
+      }
+      if (stmts.length > 0) {
+        await env.DB.batch(stmts);
+      }
+    }
+    let qrSynced = false;
+    if (body.payment_qr && typeof body.payment_qr === "object") {
+      await savePaymentQRConfig(env.DB, body.payment_qr as never);
+      qrSynced = true;
+    }
+    return jsonResponse({ status: "ok", products_synced: syncedProducts, payment_qr_synced: qrSynced, synced_at: now });
+  }
 
   // Interop CSV / QR / Backup
   if (pathname === "/api/v1/interop/catalog.csv" && method === "GET") {

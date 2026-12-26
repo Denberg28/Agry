@@ -75,7 +75,7 @@ func TestCloudPreorderBridgePullIdempotencyPushAndOfflineRecovery(t *testing.T) 
 			_ = json.NewEncoder(w).Encode(map[string]any{"orders": list})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/orders/901":
 			_ = json.NewEncoder(w).Encode(remoteOrder)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/orders/901/transition":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/orders/901/status":
 			var in struct {
 				Status          domain.OrderStatus `json:"status"`
 				ExpectedVersion int64              `json:"expected_version"`
@@ -93,6 +93,12 @@ func TestCloudPreorderBridgePullIdempotencyPushAndOfflineRecovery(t *testing.T) 
 			remoteOrder.Status = in.Status
 			remoteOrder.Version++
 			_ = json.NewEncoder(w).Encode(remoteOrder)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/orders/901/pay":
+			remoteOrder.PaymentStatus = domain.PaymentPaid
+			remoteOrder.Version++
+			_ = json.NewEncoder(w).Encode(remoteOrder)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sync/cloud-push":
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "products_synced": 1})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -138,7 +144,13 @@ func TestCloudPreorderBridgePullIdempotencyPushAndOfflineRecovery(t *testing.T) 
 		t.Fatalf("expected stock %d, got %d", initialStock-1000, updatedProd.StockMilli)
 	}
 
-	// 3. Second RunOnce is 100% idempotent (zero duplicates).
+	// 3. Second RunOnce is 100% idempotent, and picks up post-submit remote GCash payment!
+	mu.Lock()
+	remoteOrder.PaymentStatus = domain.PaymentPaid
+	remoteOrder.PaymentMethod = domain.MethodGCash
+	remoteOrder.PaymentRef = "TEST-GCASH-SYNC99"
+	mu.Unlock()
+
 	stSnap = bridge.RunOnce(ctx)
 	if stSnap.PulledCount != 1 {
 		t.Fatalf("expected idempotent PulledCount=1, got %d", stSnap.PulledCount)
@@ -152,8 +164,11 @@ func TestCloudPreorderBridgePullIdempotencyPushAndOfflineRecovery(t *testing.T) 
 	if lo.ClaimCode != "AG-7788" || lo.CustomerName != "Maria 4G" {
 		t.Fatalf("unexpected imported order fields: %+v", lo)
 	}
+	if lo.PaymentStatus != domain.PaymentPaid || lo.PaymentRef != "TEST-GCASH-SYNC99" {
+		t.Fatalf("expected post-import remote GCash payment to sync locally, got status=%s ref=%q", lo.PaymentStatus, lo.PaymentRef)
+	}
 
-	// 4. Advance local order through Cashier -> Packing -> Ready and confirm status pushes to Cloudflare.
+	// 4. Advance local order through Cashier -> Packing -> Ready and confirm status pushes via /status to Cloudflare.
 	lo, err = st.TransitionOrderStatus(ctx, lo.ID, domain.StatusQueued, lo.Version, "cashier", "")
 	if err != nil {
 		t.Fatalf("transition to QUEUED: %v", err)
@@ -176,6 +191,12 @@ func TestCloudPreorderBridgePullIdempotencyPushAndOfflineRecovery(t *testing.T) 
 	mu.Unlock()
 	if gotRemoteStatus != domain.StatusReady {
 		t.Fatalf("expected remote Cloudflare preorder status READY, got %q", gotRemoteStatus)
+	}
+
+	// 4b. Verify Catalog + GCash QR push up to Cloudflare Worker.
+	pushRes, err := bridge.PushCatalogAndQR(ctx)
+	if err != nil || pushRes["status"] != "ok" {
+		t.Fatalf("PushCatalogAndQR failed: res=%+v err=%v", pushRes, err)
 	}
 
 	// 5. Simulate internet outage: bridge marks offline_retrying cleanly without panicking.

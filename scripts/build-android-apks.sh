@@ -6,8 +6,9 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-1.0.0-rc.14}"
-VERSION_CODE="${VERSION_CODE:-10014}"
+VERSION="${VERSION:-1.0.0-rc.15}"
+VERSION_CODE="${VERSION_CODE:-10015}"
+ONLINE_STORE_URL="${ONLINE_STORE_URL:-https://agry-pos.agridrivethru.workers.dev}"
 DIST_DIR="${ROOT_DIR}/dist"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agry-android-build.XXXXXX")"
 trap 'rm -rf "${WORK_DIR}"' EXIT
@@ -68,12 +69,14 @@ if [[ ! -f "${KEYSTORE_PATH}" ]]; then
 fi
 
 build_station_apk() {
-  local station_key="$1"      # packing | pickup
-  local app_id="$2"           # com.agridrivethru.packing | com.agridrivethru.pickup
-  local app_label="$3"        # Agri Packing | Agri Pickup
-  local station_path="$4"     # /packing | /pickup
-  local icon_drawable="$5"    # ic_launcher_packing | ic_launcher_pickup | ic_launcher_kiosk | ic_launcher_order
+  local station_key="$1"          # order | kiosk | packing | pickup
+  local app_id="$2"               # com.agridrivethru.*
+  local app_label="$3"            # Agri Order | Agri Order Kiosk | Agri Packing | Agri Pickup
+  local station_path="$4"         # /preorder | /kiosk | /packing | /pickup
+  local icon_drawable="$5"        # ic_launcher_*
   local out_name="${6:-agri-${station_key}-tablet-v${VERSION}.apk}"
+  local screen_orientation="${7:-fullUser}"
+  local default_online_url="${8:-}"
   local out_apk="${DIST_DIR}/${out_name}"
 
   local stage="${WORK_DIR}/${station_key}"
@@ -87,6 +90,7 @@ build_station_apk() {
     -e "s|__VERSION_CODE__|${VERSION_CODE}|g" \
     -e "s|__VERSION_NAME__|${VERSION}|g" \
     -e "s|__ICON_DRAWABLE__|${icon_drawable}|g" \
+    -e "s|__SCREEN_ORIENTATION__|${screen_orientation}|g" \
     "${ROOT_DIR}/android/template/AndroidManifest.xml" > "${stage}/AndroidManifest.xml"
 
   sed \
@@ -95,6 +99,7 @@ build_station_apk() {
     -e "s|__STATION_PATH__|${station_path}|g" \
     -e "s|__STATION_KEY__|${station_key}|g" \
     -e "s|__VERSION_NAME__|${VERSION}|g" \
+    -e "s|__DEFAULT_ONLINE_URL__|${default_online_url}|g" \
     "${ROOT_DIR}/android/template/src/StationActivity.java" > "${stage}/src/${pkg_rel}/StationActivity.java"
 
   # 2. Compile resources & link base APK with aapt2
@@ -140,10 +145,10 @@ build_station_apk() {
 }
 
 echo "Building Agri Drive Thru Android APKs (v${VERSION}) using ${BUILD_TOOLS_DIR}..."
-build_station_apk "order"   "com.agridrivethru.order"   "Agri Order"       "/preorder" "ic_launcher_order"   "agri-order-online-v${VERSION}.apk"
-build_station_apk "kiosk"   "com.agridrivethru.kiosk"   "Agri Order Kiosk" "/kiosk"    "ic_launcher_kiosk"
-build_station_apk "packing" "com.agridrivethru.packing" "Agri Packing"     "/packing"  "ic_launcher_packing"
-build_station_apk "pickup"  "com.agridrivethru.pickup"  "Agri Pickup"      "/pickup"   "ic_launcher_pickup"
+build_station_apk "order"   "com.agridrivethru.order"   "Agri Order"       "/preorder" "ic_launcher_order"   "agri-order-online-v${VERSION}.apk" "user" "${ONLINE_STORE_URL}"
+build_station_apk "kiosk"   "com.agridrivethru.kiosk"   "Agri Order Kiosk" "/kiosk"    "ic_launcher_kiosk"   "agri-kiosk-tablet-v${VERSION}.apk" "fullUser" ""
+build_station_apk "packing" "com.agridrivethru.packing" "Agri Packing"     "/packing"  "ic_launcher_packing" "agri-packing-tablet-v${VERSION}.apk" "fullUser" ""
+build_station_apk "pickup"  "com.agridrivethru.pickup"  "Agri Pickup"      "/pickup"   "ic_launcher_pickup"  "agri-pickup-tablet-v${VERSION}.apk" "fullUser" ""
 
 (
   cd "${DIST_DIR}"

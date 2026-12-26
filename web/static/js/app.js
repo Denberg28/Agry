@@ -565,7 +565,7 @@ async function syncAll() {
     }
 
     const today = todayLocalISO();
-    const [settings, prodRes, activeRes, preorderRes, todayRes, payProv, shiftRes, paymentQR] = await Promise.all([
+    const [settings, prodRes, activeRes, preorderRes, todayRes, payProv, shiftRes, paymentQR, cloudSync] = await Promise.all([
       api.getSettings(),
       api.listProducts(true),
       api.listOrders({ active: true }),
@@ -574,16 +574,35 @@ async function syncAll() {
       api.paymentProviders().catch(() => state.paymentConfig),
       api.currentShift().catch(() => ({ shift: null })),
       api.getPaymentQR().catch(() => state.paymentQR),
+      api.cloudSyncStatus().catch(() => null),
     ]);
 
     state.settings = settings;
     state.paymentConfig = payProv && Array.isArray(payProv.providers) ? payProv : state.paymentConfig;
     state.currentShift = shiftRes && shiftRes.shift ? shiftRes.shift : null;
     if (paymentQR && paymentQR.image_url) state.paymentQR = paymentQR;
+    if (cloudSync) state.cloudSync = cloudSync;
     state.allProducts = prodRes.products || [];
     state.products = state.allProducts.filter((p) => p.active);
     state.activeOrders = activeRes.orders || [];
-    state.pendingPreorders = preorderRes.orders || [];
+    const incomingPreorders = preorderRes.orders || [];
+    if (state._seenPreorderIds) {
+      const brandNew = incomingPreorders.filter((o) => !state._seenPreorderIds.has(o.id));
+      if (brandNew.length > 0) {
+        try {
+          playCashRegisterBell();
+        } catch (_) {}
+        const first = brandNew[0];
+        const sym = (state.settings && state.settings.currency_symbol) || "₱";
+        toast(
+          brandNew.length === 1
+            ? `New Online Order ${first.claim_code || first.queue_number} from ${first.customer_name || "Customer"} — ${formatMoney(first.total_cents, sym)}!`
+            : `${brandNew.length} new Online Orders arrived! Check Pre-orders tab.`
+        );
+      }
+    }
+    state._seenPreorderIds = new Set(incomingPreorders.map((o) => o.id));
+    state.pendingPreorders = incomingPreorders;
     state.todayOrders = todayRes.orders || [];
 
     saveCachedCatalog();
@@ -623,6 +642,39 @@ function renderHeaderAndBadges() {
   if ($("badge-preorders")) $("badge-preorders").textContent = String(preorderCount);
   $("badge-packing").textContent = String(packingCount);
   $("badge-window").textContent = String(readyCount);
+
+  if ($("btn-cloud-sync-top")) {
+    const csBtn = $("btn-cloud-sync-top");
+    const csLbl = $("btn-cloud-sync-label");
+    const cs = state.cloudSync || null;
+    const isCloudMode = state.health && state.health.deployment_mode === "cloudflare";
+    csBtn.classList.toggle("hidden", Boolean(isCloudMode));
+    if (!isCloudMode) {
+      const st = (cs && cs.state) || "disabled";
+      const isOnline = st === "online";
+      const isAuthErr = st === "auth_error";
+      const isRetry = st === "offline_retrying";
+      csBtn.classList.toggle("tb-admin-on", isOnline);
+      csBtn.classList.toggle("tb-admin-off", !isOnline && !isAuthErr);
+      csBtn.classList.toggle("tb-shift-closed", isAuthErr);
+      if (csLbl) {
+        csLbl.textContent = isOnline
+          ? "Cloud: LIVE"
+          : isAuthErr
+          ? "Cloud: PIN?"
+          : isRetry
+          ? "Cloud: RETRY"
+          : "Cloud: OFF";
+      }
+      csBtn.title = isOnline
+        ? `Online 4G Sync LIVE (${cs.cloud_url}) — Pulled: ${cs.pulled_count || 0}, Pushed: ${cs.pushed_count || 0}`
+        : isAuthErr
+        ? `Cloud Sync Auth Error — Click to check Staff Sync PIN (${cs.last_error || "401"})`
+        : isRetry
+        ? `Cloud Sync Reconnecting — Local LAN continues offline (${cs.last_error || ""})`
+        : "Cloud Sync OFF — Click to connect Online Orders from Cloudflare";
+    }
+  }
 
   if ($("sidebar-active-meta")) {
     $("sidebar-active-meta").textContent = `${state.activeOrders.length + preorderCount} active`;
@@ -801,9 +853,11 @@ function renderPreordersView() {
           el("div", {}, [
             el("div", { class: "queue-code num", text: `${ord.claim_code || ord.queue_number} • ${ord.queue_number}` }),
             el("div", { class: "pill-row", style: "margin-top: 4px;" }, [
-              el("span", { class: "badge badge-preorder", text: "ANDROID PREORDER" }),
+              el("span", { class: "badge badge-preorder", text: (ord.notes || "").includes("[Online 4G Preorder]") ? "ONLINE 4G ORDER" : "ANDROID PREORDER" }),
               el("span", { class: "badge badge-lane", text: `Pickup: ${ord.pickup_slot || "ASAP"}` }),
-              el("span", { class: "badge badge-unpaid", text: `Pay at Window (${ord.payment_method || "CASH"})` }),
+              ord.payment_status === "PAID"
+                ? el("span", { class: "badge badge-paid", text: `PAID (${ord.payment_method || "GCASH"}${ord.payment_ref ? " • " + ord.payment_ref : ""})` })
+                : el("span", { class: "badge badge-unpaid", text: `Pay at Window (${ord.payment_method || "CASH"})` }),
             ]),
           ]),
           el("div", { class: "money", style: "font-size: 1.2rem; font-weight: 800;", text: formatMoney(ord.total_cents, sym) }),
@@ -7128,9 +7182,12 @@ function bindEvents() {
   if ($("btn-cloud-sync-setup")) {
     $("btn-cloud-sync-setup").addEventListener("click", () => openCloudSyncModal());
   }
+  if ($("btn-cloud-sync-top")) {
+    $("btn-cloud-sync-top").addEventListener("click", () => openCloudSyncModal());
+  }
 
   async function openCloudSyncModal() {
-    let status = { enabled: false, cloud_url: "", pin_set: false, interval_sec: 10, state: "disabled", pulled_count: 0, pushed_count: 0 };
+    let status = { enabled: false, cloud_url: "https://agry-pos.agridrivethru.workers.dev", pin_set: false, interval_sec: 8, state: "disabled", pulled_count: 0, pushed_count: 0 };
     try {
       status = await api.cloudSyncStatus();
     } catch (err) {
@@ -7139,17 +7196,17 @@ function bindEvents() {
     }
 
     const enabledCb = el("input", { type: "checkbox" });
-    enabledCb.checked = Boolean(status.enabled);
+    enabledCb.checked = Boolean(status.enabled) || !status.pin_set;
     const urlInput = el("input", {
       class: "input",
       type: "url",
-      placeholder: "https://agry-pos.your-subdomain.workers.dev",
-      value: status.cloud_url || "",
+      placeholder: "https://agry-pos.agridrivethru.workers.dev",
+      value: status.cloud_url || "https://agry-pos.agridrivethru.workers.dev",
     });
     const pinInput = el("input", {
       class: "input",
       type: "password",
-      placeholder: status.pin_set ? "PIN saved (leave blank to keep)" : "Cloudflare AGRY_STAFF_PIN (optional)",
+      placeholder: status.pin_set ? "PIN saved (leave blank to keep)" : "Enter Cloudflare Staff Sync PIN (e.g. 6 digits)",
       value: "",
     });
     const intervalInput = el("input", {
@@ -7158,17 +7215,17 @@ function bindEvents() {
       min: "5",
       max: "120",
       step: "1",
-      value: String(status.interval_sec || 10),
+      value: String(status.interval_sec || 8),
     });
 
     const stateLabel =
       status.state === "online"
-        ? "ONLINE — Pulling 4G pre-orders & updating customer trackers"
+        ? "ONLINE — Pulling 4G pre-orders & updating customer trackers live"
         : status.state === "offline_retrying"
         ? "OFFLINE RETRYING — Local LAN booth continues normally"
         : status.state === "auth_error"
         ? "AUTH ERROR — Check Cloudflare Staff PIN"
-        : "DISABLED — On-site LAN Wi-Fi pre-orders only";
+        : "DISABLED — Enter your Staff Sync PIN below and click Save to receive Online Orders";
 
     const lanIPs = (state.health && state.health.lan_ips) || [];
     const baseLan = lanIPs.length ? `http://${lanIPs[0]}:8787` : "http://192.168.1.10:8787";
@@ -7181,27 +7238,29 @@ function bindEvents() {
           text: `Status: ${stateLabel} (Pulled: ${status.pulled_count || 0}, Pushed: ${status.pushed_count || 0})${status.last_error ? " • " + status.last_error : ""}`,
         }),
         el("div", { style: "font-size: 12px; color: var(--ui-ink-secondary); margin-top: 8px;" }, [
-          `Local Booth Router LAN URLs for your 5 tablets: `,
+          `Local Booth Router LAN URLs for your booth tablets: `,
+          el("code", { text: `${baseLan}/kiosk` }),
+          " (Order Kiosk) · ",
           el("code", { text: `${baseLan}/packing` }),
           " (Packing 1 & 2) · ",
           el("code", { text: `${baseLan}/pickup` }),
-          " (Pickup Lane 1, Lane 2, Walk-up)",
+          " (Pickup Lanes)",
         ]),
         el("label", { style: "display: flex; align-items: center; gap: 8px; margin-top: 10px; font-weight: 700;" }, [
           enabledCb,
-          "Enable automatic 4G/5G Pre-Order Sync from Cloudflare Worker",
+          "Enable automatic 4G/5G Online Order Sync from Cloudflare Worker",
         ]),
         el("div", { style: "display: grid; gap: 8px; margin-top: 8px;" }, [
-          el("label", { style: "font-size: 12px; font-weight: 700;" }, ["Cloudflare Worker URL", urlInput]),
-          el("label", { style: "font-size: 12px; font-weight: 700;" }, ["Cloudflare Staff PIN (X-Agry-Pin)", pinInput]),
-          el("label", { style: "font-size: 12px; font-weight: 700;" }, ["Poll Interval (seconds, 5–120)", intervalInput]),
+          el("label", { style: "font-size: 12px; font-weight: 700;" }, ["Cloudflare Store URL", urlInput]),
+          el("label", { style: "font-size: 12px; font-weight: 700;" }, ["Cloudflare Staff Sync PIN (X-Agry-Pin)", pinInput]),
+          el("label", { style: "font-size: 12px; font-weight: 700;" }, ["Auto-Sync Interval (seconds, 5–120)", intervalInput]),
         ]),
       ],
       [
         el("button", {
           type: "button",
           class: "btn btn-sm",
-          text: "Sync Now",
+          text: "Pull Orders Now",
           onClick: async () => {
             try {
               const snap = await api.triggerCloudSync();
@@ -7215,18 +7274,33 @@ function bindEvents() {
         }),
         el("button", {
           type: "button",
+          class: "btn btn-sm",
+          text: "Push Catalog & QR",
+          onClick: async () => {
+            requireAdminAction(async () => {
+              try {
+                const res = await api.pushCloudCatalogAndQR();
+                toast(`Synced ${res.products_synced || 0} products & GCash QR to Cloudflare!`);
+              } catch (err) {
+                toast(err.message || "Cloud push failed", true);
+              }
+            }, ["ADMIN", "MANAGER"]);
+          },
+        }),
+        el("button", {
+          type: "button",
           class: "btn btn-sm btn-primary",
-          text: "Save Bridge Config",
+          text: "Save & Sync Now",
           onClick: async () => {
             requireAdminAction(async () => {
               try {
                 const snap = await api.updateCloudSyncConfig({
                   enabled: enabledCb.checked,
-                  cloud_url: urlInput.value.trim(),
+                  cloud_url: urlInput.value.trim() || "https://agry-pos.agridrivethru.workers.dev",
                   cloud_pin: pinInput.value.trim(),
-                  interval_sec: Math.max(5, Math.min(120, Number(intervalInput.value) || 10)),
+                  interval_sec: Math.max(5, Math.min(120, Number(intervalInput.value) || 8)),
                 });
-                toast(`Cloud Pre-Order Bridge saved (${snap.state})`);
+                toast(`Cloud Sync saved (${snap.state} · pulled ${snap.pulled_count || 0})`);
                 await syncAll();
                 closeModal();
               } catch (err) {
