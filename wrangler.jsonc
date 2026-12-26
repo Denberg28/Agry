@@ -21,7 +21,7 @@
     {
       "binding": "DB",
       "database_name": "agry-db",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "database_id": "59960e32-b055-4592-b9f1-090d332071ac",
       "migrations_dir": "./migrations"
     }
   ],
