@@ -1,6 +1,7 @@
 import { makeIdempotencyKey } from "./api.js";
 import { computeLineTotalCents, computeTicketTotals, el, formatMilli, formatMoney } from "./format.js";
 import { categoryBadgeEmoji, productArtUrl } from "./product-art.js";
+import { initLaunchSplash, showSplashOverlay } from "./splash.js";
 
 // ==========================================================================
 // Android Mobile Customer Preorder Storefront & Live Order Tracker
@@ -673,6 +674,19 @@ try {
 } catch (_) {}
 
 loadCatalog();
+let latestSplash = null;
+initLaunchSplash("online").then((sp) => {
+  latestSplash = sp;
+});
+if ($("btn-show-splash")) {
+  $("btn-show-splash").addEventListener("click", async () => {
+    try {
+      const fresh = await fetchJSON("/api/v1/splash");
+      latestSplash = fresh;
+    } catch (_) {}
+    showSplashOverlay(latestSplash, { force: true, surface: "online" });
+  });
+}
 // Lightweight background refresh when customer is watching an active (non-terminal) order
 setInterval(() => {
   if (state.view !== "tracker" || !state.activeTrack) return;

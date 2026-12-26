@@ -55,13 +55,16 @@ import {
   getOrder,
   getPaymentQRConfig,
   getPreorderByToken,
+  getSplashConfig,
   listAudit,
   listDisplayQueue,
   listOrders,
   markPreorderTestPaid,
   payOrder,
   resetPaymentQRImage,
+  resetSplashConfig,
   savePaymentQRConfig,
+  saveSplashConfig,
   transitionOrderStatus,
   updateOrderItemWeight,
   voidOrder,
@@ -149,6 +152,7 @@ function isPublicApiRoute(method: string, pathname: string): boolean {
   if (/^\/api\/v1\/preorder\/orders\/\d+$/.test(pathname) && method === "GET") return true;
   if (/^\/api\/v1\/preorder\/orders\/\d+\/test-pay$/.test(pathname) && method === "POST") return true;
   if (pathname === "/api/v1/payment-qr" && method === "GET") return true;
+  if (pathname === "/api/v1/splash" && method === "GET") return true;
   if (pathname === "/api/v1/interop/preorder-qr.svg" && method === "GET") return true;
   if (pathname.startsWith("/api/v1/webhooks/payments/") && method === "POST") return true;
   return false;
@@ -1256,6 +1260,40 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     });
     return jsonResponse(saved);
   }
+  if (pathname === "/api/v1/splash" && method === "GET") {
+    return jsonResponse(await getSplashConfig(env.DB));
+  }
+  if (pathname === "/api/v1/splash" && method === "PUT") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const body = (await readJsonBody(req)) as Record<string, unknown>;
+    const saved = await saveSplashConfig(env.DB, body as never);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "SPLASH_CONFIG_UPDATED",
+      target_type: "splash",
+      target_id: "launch",
+      detail: `enabled=${saved.enabled} title=${saved.title} duration=${saved.duration_sec}s custom_img=${saved.has_custom_image}`,
+      ip_addr: clientIPFromRequest(req),
+    });
+    return jsonResponse(saved);
+  }
+  if (pathname === "/api/v1/splash/reset" && method === "POST") {
+    const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");
+    const saved = await resetSplashConfig(env.DB);
+    await logSystemAudit(env.DB, {
+      actor_user_id: actor.id,
+      actor_username: actor.username,
+      actor_role: actor.role,
+      action: "SPLASH_CONFIG_RESET",
+      target_type: "splash",
+      target_id: "launch",
+      detail: "restored default splash ad & reminders",
+      ip_addr: clientIPFromRequest(req),
+    });
+    return jsonResponse(saved);
+  }
   if (pathname === "/api/v1/sync/cloud-push" && method === "POST") {
     // Authorized by AGRY_STAFF_PIN (already verified by router when set), else requires Admin/Manager session.
     if (!(env.AGRY_STAFF_PIN || "").trim()) {
@@ -1276,6 +1314,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
         active?: boolean;
       }>;
       payment_qr?: Record<string, unknown>;
+      splash?: Record<string, unknown>;
     };
     const now = nowUTC();
     let syncedProducts = 0;
@@ -1323,7 +1362,12 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
       await savePaymentQRConfig(env.DB, body.payment_qr as never);
       qrSynced = true;
     }
-    return jsonResponse({ status: "ok", products_synced: syncedProducts, payment_qr_synced: qrSynced, synced_at: now });
+    let splashSynced = false;
+    if (body.splash && typeof body.splash === "object") {
+      await saveSplashConfig(env.DB, body.splash as never);
+      splashSynced = true;
+    }
+    return jsonResponse({ status: "ok", products_synced: syncedProducts, payment_qr_synced: qrSynced, splash_synced: splashSynced, synced_at: now });
   }
 
   // Interop CSV / QR / Backup

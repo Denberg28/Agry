@@ -1,0 +1,245 @@
+/* ==========================================================================
+   Agri Drive Thru — Unified Lazada/Shopee Launch Splash Screen Overlay
+   Shared across Online Order APK, Kiosk APK, Packing/Pickup APKs & Cashier POS.
+   Inherits Soft Sage & Eucalyptus palette tokens from /css/tokens.css.
+   ========================================================================== */
+
+.agry-splash-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9990;
+  background: radial-gradient(circle at 50% 18%, #366550 0%, #264638 52%, #193126 100%);
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(14px + env(safe-area-inset-top, 0px)) 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  animation: agrySplashFadeIn 0.22s ease-out;
+}
+
+.agry-splash-overlay.agry-splash-closing {
+  opacity: 0;
+  transition: opacity 0.2s ease-in;
+  pointer-events: none;
+}
+
+@keyframes agrySplashFadeIn {
+  from { opacity: 0; transform: scale(1.015); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.agry-splash-top {
+  width: 100%;
+  max-width: 520px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.agry-splash-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.agry-splash-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--green-600, #4a8b6e);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 14px;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+}
+
+.agry-splash-brand-name {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.agry-splash-brand-sub {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.agry-splash-skip {
+  min-height: 34px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(15, 36, 27, 0.52);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.agry-splash-card {
+  width: 100%;
+  max-width: 480px;
+  margin: auto 0;
+  background: #ffffff;
+  color: var(--ui-ink, #1d3329);
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 20px 50px rgba(8, 22, 16, 0.42);
+  border: 1px solid rgba(200, 221, 209, 0.65);
+  display: flex;
+  flex-direction: column;
+}
+
+.agry-splash-media {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 240px;
+  background: linear-gradient(135deg, #ebf5ef 0%, #cfe8da 100%);
+  overflow: hidden;
+}
+
+.agry-splash-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.agry-splash-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(25, 53, 40, 0.9);
+  color: #d7f5e5;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.agry-splash-body {
+  padding: 15px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.agry-splash-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--green-950, #1f3b2e);
+  line-height: 1.25;
+}
+
+.agry-splash-sub {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ui-ink-secondary, #3d584b);
+  line-height: 1.42;
+}
+
+.agry-splash-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: #fef9e7;
+  border: 1px solid #f7dc88;
+  color: #784c00;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.38;
+}
+
+.agry-splash-reminders {
+  background: #f2f8f5;
+  border: 1px solid #cce2d5;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.agry-splash-rem-head {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #2f6b50;
+  margin-bottom: 6px;
+}
+
+.agry-splash-rem-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.agry-splash-rem-list li {
+  font-size: 12.5px;
+  color: #1f3b2e;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  line-height: 1.35;
+}
+
+.agry-splash-rem-check {
+  color: #2f7d5b;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.agry-splash-cta {
+  width: 100%;
+  min-height: 46px;
+  border: 0;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #264638 0%, #3b765b 100%);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(38, 70, 56, 0.25);
+}
+
+.agry-splash-foot {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.7);
+  text-align: center;
+  padding-top: 8px;
+}
+
+/* Landscape compact layout so splash fits cleanly without excessive scroll */
+@media (orientation: landscape) and (max-height: 520px) {
+  .agry-splash-card {
+    max-width: 720px;
+    flex-direction: row;
+  }
+  .agry-splash-media {
+    width: 44%;
+    aspect-ratio: auto;
+    max-height: none;
+  }
+  .agry-splash-body {
+    width: 56%;
+    padding: 12px 14px;
+    gap: 7px;
+  }
+  .agry-splash-title {
+    font-size: 16.5px;
+  }
+}

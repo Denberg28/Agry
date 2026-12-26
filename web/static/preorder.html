@@ -9,6 +9,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="stylesheet" href="/css/tokens.css" />
   <link rel="stylesheet" href="/css/preorder.css" />
+  <link rel="stylesheet" href="/css/splash.css" />
 </head>
 <body>
   <header class="m-header">
@@ -20,7 +21,10 @@
           <div id="m-store-sub" class="m-store-sub">Fresh Farm-to-Car • Online Order</div>
         </div>
       </div>
-      <button id="btn-view-tracker" class="m-pill-btn hidden" type="button">Track Order</button>
+      <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+        <button id="btn-show-splash" class="m-pill-btn" type="button" title="Promos &amp; Store Reminders">📣 Promo</button>
+        <button id="btn-view-tracker" class="m-pill-btn hidden" type="button">Track Order</button>
+      </div>
     </div>
     <div id="m-search-wrap" class="m-search-wrap">
       <input id="m-search" class="m-search" type="search" placeholder="Search vegetables, meat, rice, eggs..." autocomplete="off" />

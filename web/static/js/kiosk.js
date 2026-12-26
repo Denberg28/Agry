@@ -3,6 +3,8 @@
 // to the Windows Cashier Hub via POST /api/v1/preorder/orders, then pay at Cashier.
 
 import { computeLineTotalCents, el, formatMilli, formatMoney } from "./format.js";
+import { categoryBadgeEmoji, productArtUrl } from "./product-art.js";
+import { initLaunchSplash, showSplashOverlay } from "./splash.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -151,7 +153,7 @@ function renderCategories() {
       el("button", {
         type: "button",
         class: `k-cat-btn${state.selectedCategory === cat ? " active" : ""}`,
-        text: cat,
+        text: `${categoryBadgeEmoji(cat)} ${cat}`,
         onClick: () => {
           state.selectedCategory = cat;
           renderCategories();
@@ -252,10 +254,23 @@ function renderGrid() {
             }),
           ]);
 
+      const artWrap = el("div", { class: "k-card-art-wrap" }, [
+        el("img", {
+          class: "k-card-art",
+          src: productArtUrl(p),
+          alt: p.name,
+          loading: "lazy",
+        }),
+        inCartQty > 0
+          ? el("span", { class: "k-card-qty-badge num", text: `${formatMilli(inCartQty)} ${p.unit}` })
+          : null,
+      ]);
+
       return el("article", { class: `k-card${inCartQty > 0 ? " in-cart" : ""}${soldOut ? " sold-out" : ""}` }, [
+        artWrap,
         el("div", { class: "k-card-top" }, [
           el("div", {}, [
-            el("div", { class: "k-card-cat", text: p.category }),
+            el("div", { class: "k-card-cat", text: `${categoryBadgeEmoji(p.category)} ${p.category}` }),
             el("div", { class: "k-card-name", text: p.name }),
           ]),
           el("div", { style: "text-align:right;" }, [
@@ -453,5 +468,18 @@ initKioskIdentity();
 bindEvents();
 loadCatalog();
 sendKioskHeartbeat();
+let latestKioskSplash = null;
+initLaunchSplash("kiosk").then((sp) => {
+  latestKioskSplash = sp;
+});
+if ($("btn-kiosk-splash")) {
+  $("btn-kiosk-splash").addEventListener("click", async () => {
+    try {
+      const res = await fetch("/api/v1/splash", { cache: "no-store" });
+      if (res.ok) latestKioskSplash = await res.json();
+    } catch (_) {}
+    showSplashOverlay(latestKioskSplash, { force: true, surface: "kiosk" });
+  });
+}
 setInterval(() => loadCatalog(), 15000);
 setInterval(() => sendKioskHeartbeat(), 15000);

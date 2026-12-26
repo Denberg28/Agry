@@ -277,9 +277,14 @@ func (b *Bridge) PushCatalogAndQR(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	splashCfg, err := b.store.GetSplashConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
 	payload := map[string]any{
 		"products":   prods,
 		"payment_qr": qrCfg,
+		"splash":     splashCfg,
 	}
 	rawBody, err := json.Marshal(payload)
 	if err != nil {

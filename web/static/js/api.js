@@ -296,6 +296,11 @@ export const api = {
   updatePaymentQR: (payload) => request("/api/v1/payment-qr", { method: "PUT", body: payload }),
   resetPaymentQR: () => request("/api/v1/payment-qr/reset", { method: "POST" }),
 
+  // Customizable Launch Splash Screen (Ads, Notifications & Reminders)
+  getSplash: () => request("/api/v1/splash"),
+  updateSplash: (payload) => request("/api/v1/splash", { method: "PUT", body: payload }),
+  resetSplash: () => request("/api/v1/splash/reset", { method: "POST" }),
+
   // Receipt Control Barcode / SI / Queue Lookup
   lookupOrderByControlCode: (code) => request(`/api/v1/orders/lookup?code=${encodeURIComponent(String(code || "").trim())}`),
 };

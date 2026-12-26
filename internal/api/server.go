@@ -312,6 +312,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PUT /api/v1/payment-qr", s.handleUpdatePaymentQR)
 	s.mux.HandleFunc("POST /api/v1/payment-qr/reset", s.handleResetPaymentQR)
 
+	// API — Customizable Launch Splash Screen (Ads, Notifications & Reminders)
+	s.mux.HandleFunc("GET /api/v1/splash", s.handleGetSplash)
+	s.mux.HandleFunc("PUT /api/v1/splash", s.handleUpdateSplash)
+	s.mux.HandleFunc("POST /api/v1/splash/reset", s.handleResetSplash)
+
 	// API — Optional Cloud Pre-Order Sync Bridge (Option 1 Router: Local LAN + Online 4G Preorders)
 	s.mux.HandleFunc("GET /api/v1/cloud-sync/status", s.handleGetCloudSyncStatus)
 	s.mux.HandleFunc("PUT /api/v1/cloud-sync/config", s.handleUpdateCloudSyncConfig)

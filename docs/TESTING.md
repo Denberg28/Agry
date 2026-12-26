@@ -211,6 +211,12 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
   - `node --check web/static/js/{preorder,product-art}.js web/static/sw.js`, `npm run typecheck`, `npm test` (14/14 Vitest PASS), and live Cloudflare Worker deployment (`1c40033b-b88e-4bc0-b954-8881c5062b09` to `https://agry-pos.agridrivethru.workers.dev`) — **PASS**.
   - `VERSION=1.0.0-rc.16 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for all 4 APKs with Android 15 `WindowInsets` padding + `com.globe.gcash.android` `<queries>` + native `openGCash` / `MediaStore` QR save bridge).
   - Physical Android 15 visual re-check of top/bottom bar clearances and live GCash app popup on customer phone remain **PENDING FIELD VALIDATION** (`-rc.16` prerelease tier retained until physical sign-off).
+- **2026-12-26 (`v1.0.0-rc.17`, Unified Theme, Lazada/Shopee Launch Splash Ads & Reminders Editor & APK Auto-Links):**
+  - `gofmt -l .` (clean), `go vet ./...`, `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...`, and `go test -race -count=1 ./...` — **PASS** across all 9 tested Go packages, including new `TestSplashConfigAndEditorLifecycle` (public `GET /api/v1/splash`, unauth `401` on `PUT`, Admin custom banner/ads/reminders/toggles update, and `POST /api/v1/splash/reset`).
+  - `node --check web/static/js/{app,api,customer,preorder,product-art,splash,tablet-station,kiosk}.js web/static/sw.js scripts/contract-parity.mjs`, `npm run typecheck`, `npm test` (14/14 Vitest PASS), `npm run db:migrate:local`, `npm run build` (`337.98 KiB` / `69.90 KiB` gzipped, 31 static assets), and live dual-runtime `npm run test:contract` — **PASS**.
+  - Live Cloudflare Worker deployment (`npx wrangler deploy`) to `https://agry-pos.agridrivethru.workers.dev` (Version `266bf862-f85e-4e9a-9125-90948072aa51`) — **PASS**.
+  - `VERSION=1.0.0-rc.17 VERSION_CODE=10017 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for all 4 APKs with native branded launch splash, first-launch Booth Wi-Fi auto-link, and `agridrivethru://open` deep-link intent filter).
+  - Physical Android device visual verification of launch splash ads, Booth Wi-Fi first-launch auto-scan on Kiosk/Packing/Pickup tablets, and Windows booth HIL remain **PENDING FIELD VALIDATION** (`-rc.17` prerelease tier retained until physical sign-off).
 
 
 

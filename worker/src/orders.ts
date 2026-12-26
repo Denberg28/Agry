@@ -1343,11 +1343,219 @@ export async function markPreorderTestPaid(
     throw new HttpError(409, "order was modified by another station");
   }
   await db
-    .prepare("INSERT INTO order_audit (order_id, action, actor, detail, created_at) VALUES (?, ?, ?, ?, ?);")
+    .prepare("INSERT INTO audit_events (order_id, action, actor, detail, created_at) VALUES (?, ?, ?, ?, ?);")
     .bind(ord.id, "PREORDER_TEST_PAID", "online-test-pay", `method=GCASH ref=${cleanRef} amount_cents=${ord.total_cents} (SANDBOX TEST PAYMENT)`, now)
     .run();
   const saved = await getOrder(db, ord.id, true);
   return toPreorderTrackView(saved, false);
+}
+
+// ==========================================================================
+// Customizable Launch Splash Screen (Ads, Notifications & Reminders)
+// ==========================================================================
+export interface SplashConfig {
+  enabled: boolean;
+  badge: string;
+  title: string;
+  subtitle: string;
+  notification_text: string;
+  reminders: string[];
+  cta_label: string;
+  duration_sec: number;
+  show_on_online: boolean;
+  show_on_kiosk: boolean;
+  show_on_staff: boolean;
+  image_url: string;
+  has_custom_image: boolean;
+  updated_at: string;
+}
+
+const DEFAULT_SPLASH_REMINDERS = [
+  "Keep your Pickup Code (AG-XXXX) ready at the Drive-Thru Window",
+  "Weighted produce & meat (kg) adjust to exact packed scale weight",
+  "Tap Open GCash App to save our QR to Gallery & copy exact order total",
+];
+
+export async function getSplashConfig(db: D1Database): Promise<SplashConfig> {
+  const cfg = {
+    enabled: true,
+    badge: "FRESH HARVEST PROMO",
+    title: "Welcome to Agri Drive Thru!",
+    subtitle: "Fresh farm produce, Benguet veggies, rice & quality meat — packed fast for your drive-thru pickup.",
+    notification_text: "Same-day Drive-Thru Pickup open daily · Pay via GCash QR or Cash at Window",
+    reminders: [...DEFAULT_SPLASH_REMINDERS],
+    cta_label: "Start Ordering →",
+    duration_sec: 5,
+    show_on_online: true,
+    show_on_kiosk: true,
+    show_on_staff: true,
+    custom_image: "",
+    updated_at: "",
+  };
+  const rows = await db
+    .prepare("SELECT key, value FROM settings WHERE key LIKE 'splash_%';")
+    .all<{ key: string; value: string }>();
+  for (const r of rows.results || []) {
+    switch (r.key) {
+      case "splash_enabled":
+        cfg.enabled = r.value === "1" || r.value.toLowerCase() === "true";
+        break;
+      case "splash_badge":
+        if (r.value.trim()) cfg.badge = r.value;
+        break;
+      case "splash_title":
+        if (r.value.trim()) cfg.title = r.value;
+        break;
+      case "splash_subtitle":
+        cfg.subtitle = r.value;
+        break;
+      case "splash_notification":
+        cfg.notification_text = r.value;
+        break;
+      case "splash_reminders_json":
+        try {
+          const parsed = JSON.parse(r.value);
+          if (Array.isArray(parsed)) cfg.reminders = parsed.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 6);
+        } catch {}
+        break;
+      case "splash_cta_label":
+        if (r.value.trim()) cfg.cta_label = r.value;
+        break;
+      case "splash_duration_sec": {
+        const n = parseInt(r.value, 10);
+        if (Number.isFinite(n) && n > 0) cfg.duration_sec = Math.max(2, Math.min(20, n));
+        break;
+      }
+      case "splash_show_online":
+        cfg.show_on_online = r.value === "1" || r.value.toLowerCase() === "true";
+        break;
+      case "splash_show_kiosk":
+        cfg.show_on_kiosk = r.value === "1" || r.value.toLowerCase() === "true";
+        break;
+      case "splash_show_staff":
+        cfg.show_on_staff = r.value === "1" || r.value.toLowerCase() === "true";
+        break;
+      case "splash_custom_image":
+        cfg.custom_image = r.value;
+        break;
+      case "splash_updated_at":
+        cfg.updated_at = r.value;
+        break;
+    }
+  }
+  const custom = cfg.custom_image.trim();
+  return {
+    enabled: cfg.enabled,
+    badge: cfg.badge,
+    title: cfg.title,
+    subtitle: cfg.subtitle,
+    notification_text: cfg.notification_text,
+    reminders: cfg.reminders,
+    cta_label: cfg.cta_label,
+    duration_sec: cfg.duration_sec,
+    show_on_online: cfg.show_on_online,
+    show_on_kiosk: cfg.show_on_kiosk,
+    show_on_staff: cfg.show_on_staff,
+    image_url: custom,
+    has_custom_image: Boolean(custom),
+    updated_at: cfg.updated_at,
+  };
+}
+
+export async function saveSplashConfig(
+  db: D1Database,
+  inCfg: {
+    enabled?: boolean;
+    badge?: string;
+    title?: string;
+    subtitle?: string;
+    notification_text?: string;
+    reminders?: string[];
+    cta_label?: string;
+    duration_sec?: number;
+    show_on_online?: boolean;
+    show_on_kiosk?: boolean;
+    show_on_staff?: boolean;
+    custom_image_data_url?: string;
+    clear_custom_image?: boolean;
+  }
+): Promise<SplashConfig> {
+  const prev = await getSplashConfig(db);
+  const enabled = inCfg.enabled !== undefined ? Boolean(inCfg.enabled) : prev.enabled;
+  const badge = String(inCfg.badge ?? prev.badge).trim().slice(0, 36) || "ANNOUNCEMENT";
+  const title = String(inCfg.title ?? prev.title).trim().slice(0, 90) || "Welcome to Agri Drive Thru!";
+  const subtitle = String(inCfg.subtitle ?? prev.subtitle).trim().slice(0, 240);
+  const notification_text = String(inCfg.notification_text ?? prev.notification_text).trim().slice(0, 180);
+  const cta_label = String(inCfg.cta_label ?? prev.cta_label).trim().slice(0, 32) || "Continue →";
+  const duration_sec = Math.max(2, Math.min(20, Math.round(Number(inCfg.duration_sec ?? prev.duration_sec) || 5)));
+  const show_on_online = inCfg.show_on_online !== undefined ? Boolean(inCfg.show_on_online) : prev.show_on_online;
+  const show_on_kiosk = inCfg.show_on_kiosk !== undefined ? Boolean(inCfg.show_on_kiosk) : prev.show_on_kiosk;
+  const show_on_staff = inCfg.show_on_staff !== undefined ? Boolean(inCfg.show_on_staff) : prev.show_on_staff;
+  const reminders = Array.isArray(inCfg.reminders)
+    ? inCfg.reminders.map((r) => String(r || "").trim().slice(0, 140)).filter(Boolean).slice(0, 6)
+    : prev.reminders;
+
+  let custom = "";
+  if (!inCfg.clear_custom_image) {
+    const incoming = String(inCfg.custom_image_data_url || "").trim();
+    if (incoming) {
+      if (incoming.length > MAX_PAYMENT_QR_DATA_LEN) {
+        throw new HttpError(400, "uploaded splash banner image is too large (max ~450 KB)");
+      }
+      const valid =
+        incoming.startsWith("data:image/png;base64,") ||
+        incoming.startsWith("data:image/jpeg;base64,") ||
+        incoming.startsWith("data:image/webp;base64,");
+      if (!valid) {
+        throw new HttpError(400, "splash banner image must be PNG, JPEG, or WebP data URL");
+      }
+      custom = incoming;
+    } else if (prev.has_custom_image) {
+      custom = prev.image_url;
+    }
+  }
+
+  const now = nowUTC();
+  const pairs: Array<[string, string]> = [
+    ["splash_enabled", String(enabled)],
+    ["splash_badge", badge],
+    ["splash_title", title],
+    ["splash_subtitle", subtitle],
+    ["splash_notification", notification_text],
+    ["splash_reminders_json", JSON.stringify(reminders)],
+    ["splash_cta_label", cta_label],
+    ["splash_duration_sec", String(duration_sec)],
+    ["splash_show_online", String(show_on_online)],
+    ["splash_show_kiosk", String(show_on_kiosk)],
+    ["splash_show_staff", String(show_on_staff)],
+    ["splash_custom_image", custom],
+    ["splash_updated_at", now],
+  ];
+  await db.batch(
+    pairs.map(([k, v]) =>
+      db
+        .prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;")
+        .bind(k, v)
+    )
+  );
+  return getSplashConfig(db);
+}
+
+export async function resetSplashConfig(db: D1Database): Promise<SplashConfig> {
+  return saveSplashConfig(db, {
+    enabled: true,
+    badge: "FRESH HARVEST PROMO",
+    title: "Welcome to Agri Drive Thru!",
+    subtitle: "Fresh farm produce, Benguet veggies, rice & quality meat — packed fast for your drive-thru pickup.",
+    notification_text: "Same-day Drive-Thru Pickup open daily · Pay via GCash QR or Cash at Window",
+    reminders: [...DEFAULT_SPLASH_REMINDERS],
+    cta_label: "Start Ordering →",
+    duration_sec: 5,
+    show_on_online: true,
+    show_on_kiosk: true,
+    show_on_staff: true,
+    clear_custom_image: true,
+  });
 }
 
 // Least-privilege customer queue display projection (zero PII / financials)

@@ -2,6 +2,7 @@
 // Syncs live with the Windows Cashier Hub (agry.exe) via SSE (/api/v1/events) + polling fallback.
 
 import { api, connectEvents, getStoredPin, setStoredPin, setAdminToken } from "./api.js";
+import { initLaunchSplash, showSplashOverlay } from "./splash.js";
 
 (() => {
   const station = document.body.dataset.station === "pickup" ? "pickup" : "packing";
@@ -1120,6 +1121,18 @@ import { api, connectEvents, getStoredPin, setStoredPin, setAdminToken } from ".
 
   initTheme();
   bindEvents();
+  let latestTabletSplash = null;
+  initLaunchSplash(station).then((sp) => {
+    latestTabletSplash = sp;
+  });
+  if ($("btn-tablet-splash")) {
+    $("btn-tablet-splash").addEventListener("click", async () => {
+      try {
+        latestTabletSplash = await api.getSplash();
+      } catch (_) {}
+      showSplashOverlay(latestTabletSplash, { force: true, surface: station });
+    });
+  }
   syncAll().then(() => sendHeartbeat());
   setInterval(() => sendHeartbeat(), 15000);
 

@@ -2,6 +2,23 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.17] — 2026-12-26 (Commercial Release Candidate — Unified Soft Sage Theme, Lazada/Shopee Launch Splash Ads & Reminders Editor & Auto-Link Across All 4 APKs)
+
+### Added
+- **Customizable Lazada / Shopee Style Launch Splash Screen — Ads, Notifications & Reminders (`internal/store/splash.go`, `internal/api/splash.go`, `internal/syncbridge/bridge.go`, `worker/src/orders.ts`, `worker/src/index.ts`, `web/static/css/splash.css`, `web/static/js/splash.js`, `web/static/js/app.js`, `web/static/index.html`)**:
+  - Added full-screen responsive (Portrait & Landscape) launch splash screen featuring a customizable promo poster banner (upload + auto-resize up to 960px / < 480 KB or built-in Farm-to-Car SVG hero), top badge, headline, promo copy, 🔔 notification strip, up to 6 bulleted reminders, CTA button, and live `Skip (Ns)` countdown (`2–20s`).
+  - Added Admin **`Splash / Ads`** Editor modal (in Preorders toolbar and Settings & System) with live banner preview, custom ad image upload, per-surface visibility toggles (`Online Order APK`, `In-Store Kiosk`, `Cashier / Packing / Pickup`), **`Preview Fullscreen`**, **`Reset Default`**, and **`Save Splash`** (`GET/PUT /api/v1/splash`, `POST /api/v1/splash/reset`), stored in existing `settings` KV (`splash_*`, zero schema migration) and pushed to Cloudflare D1 via **`Online 4G Sync → Push Catalog, QR & Splash`**.
+  - Added `📣 Promo` / `📣 Notice` buttons on `/preorder`, `/kiosk`, `/packing`, and `/pickup` so customers and staff can reopen active announcements anytime.
+- **Unified UI Theme & Visual Product Artwork Across All Surfaces (`web/static/kiosk.html`, `web/static/css/kiosk.css`, `web/static/js/kiosk.js`, `web/static/packing.html`, `web/static/pickup.html`, `web/static/css/tablet.css`, `web/static/customer.html`, `web/static/sw.js`)**:
+  - Upgraded the in-store Self-Order Kiosk (`/kiosk`) with the same offline 24-SKU SVG product artwork and category emoji badges (`product-art.js`) as the Online Order Storefront (`/preorder`), plus unified Soft Sage & Eucalyptus `#264638`/`#F2F7F4` tokens, `viewport-fit=cover`, and `env(safe-area-inset-*)` padding across all 6 surfaces (`sw.js` cache bumped to `agry-shell-v4`).
+- **Native Launch Splash & Zero-Typing Auto-Links Across ALL 4 APKs (`android/template/AndroidManifest.xml`, `android/template/src/StationActivity.java`, `web/static/js/app.js`)**:
+  - Added a branded dark-forest native launch splash overlay across all 4 APKs (`Agri Order`, `Agri Order Kiosk`, `Agri Packing`, `Agri Pickup`), eliminating blank white WebView startup flashes.
+  - Added **First-Launch Booth Wi-Fi Auto-Link** on `Agri Order Kiosk`, `Agri Packing`, and `Agri Pickup`: probes `192.168.1.10:8787` and auto-scans the local `/24` Booth Wi-Fi subnet automatically on first launch before ever showing manual IP setup.
+  - Added Android deep-link auto-linking (`agridrivethru://open?hub=...&station=...&lane=...&pin=...`) in `AndroidManifest.xml` / `StationActivity.java` (`onCreate` + `onNewIntent`) and exposed one-click **`Copy APK Link`** inside the Cashier Booth Wi-Fi station pairing modal.
+
+### Fixed
+- **Cloudflare D1 Test-Payment Audit Table Name (`worker/src/orders.ts`)**: Corrected `markPreorderTestPaid` to insert into `audit_events` instead of `order_audit`.
+
 ## [1.0.0-rc.16] — 2026-12-26 (Commercial Release Candidate — Android 15 System Bar Insets Fix & Native GCash App Popup)
 
 ### Fixed

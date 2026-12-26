@@ -690,3 +690,79 @@ func TestPaymentQREditorAndOnlineTestPaymentLifecycle(t *testing.T) {
 		t.Fatalf("expected default QR image after reset, got %+v", resetQR)
 	}
 }
+
+func TestSplashConfigAndEditorLifecycle(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "agry-splash.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	staticFS, err := web.StaticFS()
+	if err != nil {
+		t.Fatalf("web.StaticFS: %v", err)
+	}
+	srv := NewServer(config.Config{ListenAddr: "127.0.0.1:0", DBPath: dbPath}, st, events.NewBroker(), staticFS)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	adminToken := loginAndRotateAdminForTest(t, ts.URL, "", "Harvest2026!")
+
+	// 1. Public GET /api/v1/splash returns defaults without auth.
+	resp, err := http.Get(ts.URL + "/api/v1/splash")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/splash failed: status=%v err=%v", resp, err)
+	}
+	var sp map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&sp)
+	resp.Body.Close()
+	if sp["enabled"] != true || sp["has_custom_image"] != false {
+		t.Fatalf("unexpected default splash config: %+v", sp)
+	}
+	if rems, ok := sp["reminders"].([]any); !ok || len(rems) < 2 {
+		t.Fatalf("expected default reminders slice, got %+v", sp["reminders"])
+	}
+
+	// 2. Unauthenticated PUT /api/v1/splash MUST fail with 401.
+	unauthReq, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/splash", strings.NewReader(`{"title":"Hacked"}`))
+	unauthReq.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(unauthReq)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauth splash update, got status=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
+
+	// 3. Authenticated Admin PUT updates ads, notifications, reminders, and custom PNG banner.
+	tinyPNG := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	updateBody := `{"enabled":true,"badge":"WEEKEND HARVEST","title":"20% Off Benguet Veggies","subtitle":"Fresh morning drop until 5 PM","notification_text":"Lane 2 Express open for GCash orders","reminders":["Bring insulated bag","Check final scale weight at window"],"cta_label":"Shop Promo Now","duration_sec":7,"show_on_online":true,"show_on_kiosk":true,"show_on_staff":false,"custom_image_data_url":"` + tinyPNG + `"}`
+	putReq, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/splash", strings.NewReader(updateBody))
+	putReq.Header.Set("Content-Type", "application/json")
+	putReq.Header.Set("X-Agry-Auth-Token", adminToken)
+	resp, err = http.DefaultClient.Do(putReq)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /api/v1/splash failed: status=%v err=%v", resp, err)
+	}
+	var updated map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&updated)
+	resp.Body.Close()
+	if updated["badge"] != "WEEKEND HARVEST" || updated["has_custom_image"] != true || updated["show_on_staff"] != false {
+		t.Fatalf("unexpected updated splash response: %+v", updated)
+	}
+	if int(updated["duration_sec"].(float64)) != 7 {
+		t.Fatalf("expected duration_sec=7, got %v", updated["duration_sec"])
+	}
+
+	// 4. POST /api/v1/splash/reset restores defaults and clears custom banner.
+	resetReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/splash/reset", nil)
+	resetReq.Header.Set("X-Agry-Auth-Token", adminToken)
+	resp, err = http.DefaultClient.Do(resetReq)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/v1/splash/reset failed: status=%v err=%v", resp, err)
+	}
+	var resetSp map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&resetSp)
+	resp.Body.Close()
+	if resetSp["has_custom_image"] != false || resetSp["badge"] != "FRESH HARVEST PROMO" {
+		t.Fatalf("expected default splash after reset, got %+v", resetSp)
+	}
+}

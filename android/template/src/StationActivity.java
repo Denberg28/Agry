@@ -106,6 +106,8 @@ public class StationActivity extends Activity {
     private LinearLayout setupCard;
     private View offlineOverlay;
     private TextView offlineDetailText;
+    private View launchSplashView;
+    private TextView launchSplashStatusText;
 
     private EditText hubUrlInput;
     private EditText stationNameInput;
@@ -142,7 +144,7 @@ public class StationActivity extends Activity {
         return "pickup".equals(STATION_KEY) ? "Lane 1" : "All";
     }
 
-    // Android — Activity lifecycle, Edge-to-Edge System Bar Insets & WebView setup
+    // Android — Activity lifecycle, Edge-to-Edge System Bar Insets, Auto-Link & Native Splash
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -152,6 +154,9 @@ public class StationActivity extends Activity {
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         activeHubUrl = prefs.getString(KEY_HUB_URL, "").trim();
+
+        // Check incoming agridrivethru://open?hub=...&station=...&lane=...&pin=... deep link
+        applyAutoLinkIntent(getIntent());
 
         // Online Order APK: skip manual HTTPS setup completely and open the live store automatically.
         if (isOrderApp() && activeHubUrl.isEmpty() && !DEFAULT_ONLINE_URL.isEmpty()) {
@@ -182,6 +187,7 @@ public class StationActivity extends Activity {
         webView = buildWebView();
         setupPanel = buildSetupPanel();
         offlineOverlay = buildOfflineOverlay();
+        launchSplashView = buildLaunchSplashView();
 
         rootContainer.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -189,18 +195,166 @@ public class StationActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         rootContainer.addView(setupPanel, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        rootContainer.addView(launchSplashView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(rootContainer);
         configureSystemBarAppearance();
         rootContainer.requestApplyInsets();
 
-        if (activeHubUrl.isEmpty()) {
-            showSetupPanel(isOrderApp()
-                    ? "Tap Open Store to connect automatically, or scan Booth Wi-Fi."
-                    : "Pick this tablet's station role, then tap Auto-Scan Wi-Fi Hub or enter the Windows PC IP.");
-        } else {
+        if (!activeHubUrl.isEmpty()) {
             hideSetupPanel();
+            showLaunchSplash(isOrderApp() ? "Opening Agri Drive Thru Store..." : "Connecting to Cashier Hub...");
             loadStationUrl(activeHubUrl);
+        } else if (isOrderApp()) {
+            hideLaunchSplash();
+            showSetupPanel("Tap Open Store to connect automatically, or scan Booth Wi-Fi.");
+        } else {
+            // Booth tablets (Kiosk, Packing, Pickup): auto-discover Cashier PC on Booth Wi-Fi before prompting!
+            hideSetupPanel();
+            autoLinkBoothHub();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (applyAutoLinkIntent(intent) && !activeHubUrl.isEmpty()) {
+            hideSetupPanel();
+            showLaunchSplash("Auto-linking station...");
+            loadStationUrl(activeHubUrl);
+        }
+    }
+
+    private boolean applyAutoLinkIntent(Intent intent) {
+        if (intent == null || intent.getData() == null) return false;
+        Uri data = intent.getData();
+        String scheme = data.getScheme() == null ? "" : data.getScheme().toLowerCase();
+        if (!"agridrivethru".equals(scheme)) return false;
+
+        String rawHub = data.getQueryParameter("hub");
+        String station = data.getQueryParameter("station");
+        String lane = data.getQueryParameter("lane");
+        String pin = data.getQueryParameter("pin");
+
+        SharedPreferences.Editor ed = prefs.edit();
+        boolean changed = false;
+        if (rawHub != null && !rawHub.trim().isEmpty()) {
+            String normalized = normalizeHubUrl(rawHub);
+            if (!normalized.isEmpty()) {
+                activeHubUrl = normalized;
+                ed.putString(KEY_HUB_URL, normalized);
+                changed = true;
+            }
+        }
+        if (station != null && !station.trim().isEmpty()) {
+            ed.putString(KEY_STATION_NAME, station.trim());
+            changed = true;
+        }
+        if (lane != null && !lane.trim().isEmpty()) {
+            ed.putString(KEY_DEFAULT_LANE, lane.trim());
+            changed = true;
+        }
+        if (pin != null) {
+            ed.putString(KEY_LAN_PIN, pin.trim());
+            changed = true;
+        }
+        if (changed) {
+            ed.apply();
+        }
+        return changed;
+    }
+
+    private void autoLinkBoothHub() {
+        showLaunchSplash("Auto-linking to Booth Cashier Hub (:8787)...");
+        bgExecutor.execute(() -> {
+            String found = null;
+            if (probeHubHealth(DEFAULT_HUB_URL, 700)) {
+                found = DEFAULT_HUB_URL;
+            } else {
+                found = discoverLanHub();
+            }
+            final String matched = found;
+            mainHandler.post(() -> {
+                if (matched != null && !matched.isEmpty()) {
+                    activeHubUrl = matched;
+                    prefs.edit().putString(KEY_HUB_URL, matched).apply();
+                    showLaunchSplash("Found Cashier Hub (" + matched + ") — Loading...");
+                    loadStationUrl(matched);
+                } else {
+                    hideLaunchSplash();
+                    showSetupPanel("Auto-scan could not find Cashier Hub on Booth Wi-Fi. Confirm launch-agry-lan.bat is running, then tap Auto-Scan or enter IP.");
+                }
+            });
+        });
+    }
+
+    private View buildLaunchSplashView() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setGravity(Gravity.CENTER);
+        wrap.setBackgroundColor(COLOR_FOREST);
+        wrap.setPadding(dp(24), dp(24), dp(24), dp(24));
+
+        TextView mark = new TextView(this);
+        mark.setText("AD");
+        mark.setTextColor(Color.WHITE);
+        mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        mark.setTypeface(Typeface.DEFAULT_BOLD);
+        mark.setGravity(Gravity.CENTER);
+        mark.setBackground(roundedRect(COLOR_SAGE, Color.parseColor("#7FC4A2"), dp(2), dp(18)));
+        LinearLayout.LayoutParams markLp = new LinearLayout.LayoutParams(dp(74), dp(74));
+        markLp.bottomMargin = dp(16);
+        wrap.addView(mark, markLp);
+
+        TextView name = new TextView(this);
+        name.setText("Agri Drive Thru");
+        name.setTextColor(Color.WHITE);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setGravity(Gravity.CENTER);
+        wrap.addView(name);
+
+        TextView role = new TextView(this);
+        role.setText(isOrderApp() ? "Fresh Farm-to-Car • Online Order" : (STATION_LABEL + " • Booth Station"));
+        role.setTextColor(Color.parseColor("#CBE4D7"));
+        role.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        role.setGravity(Gravity.CENTER);
+        role.setPadding(0, dp(4), 0, dp(20));
+        wrap.addView(role);
+
+        launchSplashStatusText = new TextView(this);
+        launchSplashStatusText.setText("Loading...");
+        launchSplashStatusText.setTextColor(Color.parseColor("#E3F5EB"));
+        launchSplashStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        launchSplashStatusText.setGravity(Gravity.CENTER);
+        launchSplashStatusText.setPadding(dp(16), dp(8), dp(16), dp(8));
+        launchSplashStatusText.setBackground(roundedRect(Color.parseColor("#1D382C"), Color.parseColor("#4A8B6E"), dp(1), dp(999)));
+        wrap.addView(launchSplashStatusText);
+
+        TextView ver = new TextView(this);
+        ver.setText("v" + VERSION_NAME);
+        ver.setTextColor(Color.parseColor("#98BFB0"));
+        ver.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        ver.setPadding(0, dp(22), 0, 0);
+        wrap.addView(ver);
+
+        return wrap;
+    }
+
+    private void showLaunchSplash(String status) {
+        if (launchSplashStatusText != null && status != null) {
+            launchSplashStatusText.setText(status);
+        }
+        if (launchSplashView != null) {
+            launchSplashView.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void hideLaunchSplash() {
+        if (launchSplashView != null) {
+            launchSplashView.setVisibility(View.GONE);
         }
     }
 
@@ -289,6 +443,7 @@ public class StationActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                hideLaunchSplash();
                 if (url != null && url.startsWith("http")) {
                     hideOfflineOverlay();
                 }
@@ -298,6 +453,7 @@ public class StationActivity extends Activity {
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 super.onReceivedError(view, request, error);
                 if (request != null && request.isForMainFrame()) {
+                    hideLaunchSplash();
                     CharSequence desc = error != null ? error.getDescription() : "Connection lost";
                     showOfflineOverlay((isOrderApp() ? "Cannot reach Agri Drive Thru Store (" : "Cannot reach Cashier Hub (") + activeHubUrl + "): " + desc);
                 }
@@ -506,6 +662,7 @@ public class StationActivity extends Activity {
 
     private void showSetupPanel(String statusMsg) {
         mainHandler.removeCallbacks(autoRetryRunnable);
+        hideLaunchSplash();
         offlineOverlay.setVisibility(View.GONE);
         setupPanel.setVisibility(View.VISIBLE);
         updateSetupCardWidth();

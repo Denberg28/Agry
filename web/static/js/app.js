@@ -11,6 +11,7 @@ import {
   parseDecimalToMilli,
   todayLocalISO,
 } from "./format.js";
+import { getDefaultSplashData, initLaunchSplash, showSplashOverlay, splashHeroImageUrl } from "./splash.js";
 
 // ==========================================================================
 // State — Single owner of client POS state
@@ -80,6 +81,7 @@ const state = {
     has_custom_image: false,
     updated_at: "",
   },
+  splash: getDefaultSplashData(),
 };
 
 const $ = (id) => document.getElementById(id);
@@ -565,7 +567,7 @@ async function syncAll() {
     }
 
     const today = todayLocalISO();
-    const [settings, prodRes, activeRes, preorderRes, todayRes, payProv, shiftRes, paymentQR, cloudSync] = await Promise.all([
+    const [settings, prodRes, activeRes, preorderRes, todayRes, payProv, shiftRes, paymentQR, cloudSync, splashCfg] = await Promise.all([
       api.getSettings(),
       api.listProducts(true),
       api.listOrders({ active: true }),
@@ -575,6 +577,7 @@ async function syncAll() {
       api.currentShift().catch(() => ({ shift: null })),
       api.getPaymentQR().catch(() => state.paymentQR),
       api.cloudSyncStatus().catch(() => null),
+      api.getSplash().catch(() => state.splash),
     ]);
 
     state.settings = settings;
@@ -582,6 +585,7 @@ async function syncAll() {
     state.currentShift = shiftRes && shiftRes.shift ? shiftRes.shift : null;
     if (paymentQR && paymentQR.image_url) state.paymentQR = paymentQR;
     if (cloudSync) state.cloudSync = cloudSync;
+    if (splashCfg && typeof splashCfg.title === "string") state.splash = splashCfg;
     state.allProducts = prodRes.products || [];
     state.products = state.allProducts.filter((p) => p.active);
     state.activeOrders = activeRes.orders || [];
@@ -7275,12 +7279,12 @@ function bindEvents() {
         el("button", {
           type: "button",
           class: "btn btn-sm",
-          text: "Push Catalog & QR",
+          text: "Push Catalog, QR & Splash",
           onClick: async () => {
             requireAdminAction(async () => {
               try {
                 const res = await api.pushCloudCatalogAndQR();
-                toast(`Synced ${res.products_synced || 0} products & GCash QR to Cloudflare!`);
+                toast(`Synced ${res.products_synced || 0} products, GCash QR & Splash Ads to Cloudflare!`);
               } catch (err) {
                 toast(err.message || "Cloud push failed", true);
               }
@@ -7351,6 +7355,9 @@ function bindEvents() {
         ? { station: st.station_name, lane: st.lane }
         : { station: st.station_name }
     ).toString()}`;
+    const autoLinkParams = new URLSearchParams({ hub: hubUrl, station: st.station_name });
+    if ((role === "pickup" || role === "kiosk") && st.lane && st.lane !== "All") autoLinkParams.set("lane", st.lane);
+    const apkAutoLink = `agridrivethru://open?${autoLinkParams.toString()}`;
 
     const qrBox = el("div", {
       style: "display:flex; justify-content:center; align-items:center; min-height:200px; background:var(--ui-surface-2); border:1px solid var(--ui-border); border-radius:10px; padding:12px;",
@@ -7362,15 +7369,32 @@ function bindEvents() {
       [
         el("div", {
           style: "font-size:12.5px; color:var(--ui-ink-secondary); margin-bottom:8px;",
-          text: "1) Connect this Android tablet to the Booth Wi-Fi first. 2) Scan this QR with the tablet camera (or enter the Hub URL in the Agri Packing / Pickup APK).",
+          text: "1) Connect this Android tablet to Booth Wi-Fi — the Agri Kiosk / Packing / Pickup APK auto-links to this PC automatically on open! 2) Or scan this QR / tap the APK auto-link below.",
         }),
         qrBox,
         el("div", {
           style: "margin-top:8px; padding:8px 10px; border-radius:8px; background:var(--ui-surface-2); border:1px solid var(--ui-border); font-family:var(--font-mono); font-size:12px; word-break:break-all;",
           text: directUrl,
         }),
+        el("div", {
+          style: "margin-top:6px; padding:6px 10px; border-radius:8px; background:var(--ui-primary-soft); border:1px solid var(--ui-border); font-family:var(--font-mono); font-size:11.5px; color:var(--ui-primary); word-break:break-all;",
+          text: `APK Auto-Link: ${apkAutoLink}`,
+        }),
       ],
       [
+        el("button", {
+          type: "button",
+          class: "btn btn-sm",
+          text: "Copy APK Link",
+          onClick: async () => {
+            try {
+              await navigator.clipboard.writeText(apkAutoLink);
+              toast(`Copied APK Auto-Link for ${st.station_name}`);
+            } catch (_) {
+              toast(apkAutoLink);
+            }
+          },
+        }),
         el("button", {
           type: "button",
           class: "btn btn-sm",
@@ -7945,10 +7969,272 @@ function bindEvents() {
     );
   }
 
+  function readAndResizeSplashImage(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !file.type || !file.type.startsWith("image/")) {
+        reject(new Error("Please choose a PNG, JPEG, or WebP promo banner image."));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Failed to read selected banner image."));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Selected file is not a valid image."));
+        img.onload = () => {
+          const maxDim = 960;
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            const ratio = Math.min(maxDim / w, maxDim / h);
+            w = Math.max(1, Math.round(w * ratio));
+            h = Math.max(1, Math.round(h * ratio));
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#264638";
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          let out = canvas.toDataURL("image/jpeg", 0.84);
+          if (out.length > 460 * 1024) {
+            out = canvas.toDataURL("image/jpeg", 0.68);
+          }
+          if (out.length > 475 * 1024) {
+            reject(new Error("Banner image is still too large after compression. Try a smaller poster image."));
+            return;
+          }
+          resolve(out);
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function openSplashEditorModal() {
+    let sp = { ...getDefaultSplashData(), ...(state.splash || {}) };
+    try {
+      sp = await api.getSplash();
+      state.splash = sp;
+    } catch (_) {}
+
+    let pendingImageDataURL = "";
+    let clearCustomImage = false;
+
+    const previewImg = el("img", {
+      src: splashHeroImageUrl(sp),
+      alt: "Launch Splash Banner Preview",
+      style: "width: 100%; max-height: 170px; object-fit: cover; border-radius: 10px; background: #264638; border: 1.5px solid var(--ui-border-strong); display: block;",
+    });
+    const imgStatusText = el("div", {
+      style: "font-size: 11.5px; color: var(--ui-ink-muted);",
+      text: sp.has_custom_image
+        ? "Using custom uploaded ad/promo poster"
+        : "Using built-in Farm-to-Car Drive-Thru promo poster",
+    });
+
+    const fileInput = el("input", {
+      type: "file",
+      accept: "image/png,image/jpeg,image/webp",
+      class: "input",
+    });
+    fileInput.addEventListener("change", async () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (!f) return;
+      try {
+        const resized = await readAndResizeSplashImage(f);
+        pendingImageDataURL = resized;
+        clearCustomImage = false;
+        previewImg.src = resized;
+        imgStatusText.textContent = `New promo banner staged (${Math.round(resized.length / 1024)} KB) — click Save Splash`;
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+
+    const enabledCb = el("input", { type: "checkbox" });
+    enabledCb.checked = sp.enabled !== false;
+
+    const showOnlineCb = el("input", { type: "checkbox" });
+    showOnlineCb.checked = sp.show_on_online !== false;
+    const showKioskCb = el("input", { type: "checkbox" });
+    showKioskCb.checked = sp.show_on_kiosk !== false;
+    const showStaffCb = el("input", { type: "checkbox" });
+    showStaffCb.checked = sp.show_on_staff !== false;
+
+    const badgeIn = el("input", {
+      class: "input",
+      type: "text",
+      maxlength: "40",
+      value: sp.badge || "",
+      placeholder: "e.g. FRESH HARVEST PROMO",
+    });
+    const titleIn = el("input", {
+      class: "input",
+      type: "text",
+      maxlength: "96",
+      value: sp.title || "",
+      placeholder: "Welcome to Agri Drive Thru!",
+    });
+    const subtitleIn = el("textarea", {
+      class: "input",
+      rows: "2",
+      maxlength: "260",
+      style: "resize: vertical;",
+      placeholder: "Short advertisement or daily fresh harvest highlight...",
+    });
+    subtitleIn.value = sp.subtitle || "";
+
+    const noticeIn = el("input", {
+      class: "input",
+      type: "text",
+      maxlength: "200",
+      value: sp.notification_text || "",
+      placeholder: "Store hours, cut-off times, or payment notice...",
+    });
+
+    const remindersIn = el("textarea", {
+      class: "input",
+      rows: "4",
+      maxlength: "900",
+      style: "resize: vertical;",
+      placeholder: "One reminder per line (up to 6 bullets)...",
+    });
+    remindersIn.value = Array.isArray(sp.reminders) ? sp.reminders.join("\n") : "";
+
+    const ctaIn = el("input", {
+      class: "input",
+      type: "text",
+      maxlength: "36",
+      value: sp.cta_label || "Start Ordering →",
+      placeholder: "Start Ordering →",
+    });
+    const durIn = el("input", {
+      class: "input num",
+      type: "number",
+      min: "2",
+      max: "20",
+      value: String(sp.duration_sec || 5),
+    });
+
+    const collectDraft = () => ({
+      enabled: enabledCb.checked,
+      badge: badgeIn.value.trim(),
+      title: titleIn.value.trim(),
+      subtitle: subtitleIn.value.trim(),
+      notification_text: noticeIn.value.trim(),
+      reminders: remindersIn.value
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 6),
+      cta_label: ctaIn.value.trim() || "Start Ordering →",
+      duration_sec: Math.max(2, Math.min(20, Number(durIn.value) || 5)),
+      show_on_online: showOnlineCb.checked,
+      show_on_kiosk: showKioskCb.checked,
+      show_on_staff: showStaffCb.checked,
+      image_url: clearCustomImage ? "" : pendingImageDataURL || sp.image_url || "",
+      custom_image_data_url: pendingImageDataURL,
+      clear_custom_image: clearCustomImage,
+    });
+
+    openModal(
+      "Launch Splash Screen Editor — Ads, Notifications & Reminders",
+      [
+        el("div", { style: "display:grid; grid-template-columns:minmax(220px, 270px) 1fr; gap:14px; align-items:start;" }, [
+          el("div", { style: "display:grid; gap:8px;" }, [
+            previewImg,
+            imgStatusText,
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Upload Ad / Promo Poster Image", fileInput]),
+            el("div", { style: "padding:10px; border-radius:10px; background:var(--ui-surface-2); border:1px solid var(--ui-border); display:grid; gap:6px;" }, [
+              el("div", { style: "font-size:11.5px; font-weight:800; color:var(--ui-ink);" }, ["Show Splash When Opening:"]),
+              el("label", { style: "display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600;" }, [showOnlineCb, "Agri Order (Online APK / Web)"]),
+              el("label", { style: "display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600;" }, [showKioskCb, "Agri Order Kiosk Tablet"]),
+              el("label", { style: "display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600;" }, [showStaffCb, "Cashier PC, Packing & Pickup"]),
+            ]),
+            el("div", { style: "font-size:11.5px; color:var(--ui-ink-muted); line-height:1.4;" }, [
+              "Tip: After saving here, click Online 4G Sync → Push Catalog, QR & Splash to update all customer phones immediately.",
+            ]),
+          ]),
+          el("div", { style: "display:grid; gap:8px;" }, [
+            el("label", { style: "display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700; color:var(--ui-primary);" }, [
+              enabledCb,
+              "Enable Lazada / Shopee Style Launch Splash Screen",
+            ]),
+            el("div", { style: "display:grid; grid-template-columns:1fr 110px; gap:8px;" }, [
+              el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Top Promo Badge", badgeIn]),
+              el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Auto-Skip (sec)", durIn]),
+            ]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Headline / Campaign Title", titleIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Advertisement / Promo Message", subtitleIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["🔔 Notification Banner Strip", noticeIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["✓ Reminders (one per line, max 6)", remindersIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Button Text", ctaIn]),
+          ]),
+        ]),
+      ],
+      [
+        el("button", {
+          type: "button",
+          class: "btn btn-sm",
+          text: "Preview Fullscreen",
+          onClick: () => {
+            showSplashOverlay(collectDraft(), { force: true, surface: "online" });
+          },
+        }),
+        el("button", {
+          type: "button",
+          class: "btn btn-sm",
+          text: "Reset Default",
+          onClick: () => {
+            requireAdminAction(async () => {
+              try {
+                const reset = await api.resetSplash();
+                state.splash = reset;
+                pendingImageDataURL = "";
+                clearCustomImage = false;
+                toast("Restored default launch splash screen");
+                closeModal();
+                openSplashEditorModal();
+              } catch (err) {
+                toast(err.message, true);
+              }
+            }, ["ADMIN", "MANAGER"]);
+          },
+        }),
+        el("button", {
+          type: "button",
+          class: "btn btn-sm btn-primary",
+          text: "Save Splash",
+          onClick: () => {
+            requireAdminAction(async () => {
+              try {
+                const draft = collectDraft();
+                const saved = await api.updateSplash(draft);
+                state.splash = saved;
+                try {
+                  localStorage.setItem("agry_launch_splash_cache_v1", JSON.stringify(saved));
+                } catch (_) {}
+                toast("Splash Ads & Reminders saved across local stations!");
+                closeModal();
+              } catch (err) {
+                toast(err.message, true);
+              }
+            }, ["ADMIN", "MANAGER"]);
+          },
+        }),
+      ],
+      { wide: true }
+    );
+  }
+
   if ($("btn-hardware-setup")) $("btn-hardware-setup").addEventListener("click", () => openHardwareModal());
   if ($("btn-receipt-editor")) $("btn-receipt-editor").addEventListener("click", () => openReceiptEditorModal());
   if ($("btn-gcash-qr-editor")) $("btn-gcash-qr-editor").addEventListener("click", () => openPaymentQREditorModal());
   if ($("btn-preorders-gcash-qr")) $("btn-preorders-gcash-qr").addEventListener("click", () => openPaymentQREditorModal());
+  if ($("btn-splash-editor")) $("btn-splash-editor").addEventListener("click", () => openSplashEditorModal());
+  if ($("btn-preorders-splash-editor")) $("btn-preorders-splash-editor").addEventListener("click", () => openSplashEditorModal());
   if ($("btn-manage-staff")) $("btn-manage-staff").addEventListener("click", () => requireAdminAction(() => openStaffManagementModal(), ["ADMIN"]));
   if ($("btn-security-audit")) $("btn-security-audit").addEventListener("click", () => requireAdminAction(() => openSecurityAuditModal(), ["ADMIN", "MANAGER"]));
   if ($("btn-sync-backups")) $("btn-sync-backups").addEventListener("click", () => openSyncAndBackupsModal());
@@ -8131,6 +8417,9 @@ restoreCachedCatalog();
 restoreDraftFromStorage();
 restoreCashRegisterState();
 bindEvents();
+initLaunchSplash("cashier").then((sp) => {
+  if (sp && typeof sp.title === "string") state.splash = sp;
+});
 
 window.addEventListener("online", async () => {
   toast("Connection restored — syncing hub & queued orders");
