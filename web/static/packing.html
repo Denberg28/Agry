@@ -16,27 +16,22 @@
         <div class="tablet-mark" aria-hidden="true">AD</div>
         <div>
           <div class="tablet-title" id="station-title">Agri Packing</div>
-          <div class="tablet-sub" id="station-sub">Touchscreen Packing Bay · Live LAN Sync</div>
+          <div class="tablet-sub" id="station-sub">Packing Bay</div>
         </div>
       </div>
       <div class="tablet-tools">
-        <span id="sync-pill" class="t-pill t-pill-live"><span class="t-dot"></span><span id="sync-pill-text">Live</span></span>
+        <button id="sync-pill" class="t-pill t-pill-live" type="button" title="Tap to refresh or reconnect"><span class="t-dot"></span><span id="sync-pill-text">Live</span></button>
         <button id="btn-tablet-station" class="t-pill t-pill-station" type="button">Packing 1</button>
-        <button id="btn-tablet-splash" class="t-pill" type="button" title="Store Announcements &amp; Reminders">📣 Notice</button>
-        <button id="btn-sound" class="t-pill" type="button">Sound: ON</button>
-        <button id="btn-tablet-auth" class="t-pill" type="button">Staff</button>
-        <button id="btn-tablet-pin" class="t-pill" type="button" style="display:none;">PIN</button>
-        <button id="btn-tablet-hub" class="t-pill" type="button" style="display:none;">Hub</button>
-        <button id="btn-tablet-refresh" class="t-pill" type="button">Refresh</button>
-        <button id="btn-tablet-theme" class="t-pill" type="button">Night</button>
+        <button id="btn-tablet-splash" class="t-pill" type="button" title="Announcements &amp; Reminders">📣</button>
+        <button id="btn-tablet-menu" class="t-pill" type="button" title="Station Settings &amp; Staff">⚙ Menu</button>
       </div>
     </header>
 
     <div class="tablet-filter-bar">
       <div id="tablet-lane-chips" class="lane-chips"></div>
       <div style="display: flex; align-items: center; gap: 10px;">
-        <button id="btn-my-orders" class="lane-chip" type="button">Mine Only</button>
-        <div style="font-size: 13px; font-weight: 700; color: var(--ui-ink-muted);" id="packing-summary">0 active orders</div>
+        <button id="btn-my-orders" class="lane-chip" type="button">Mine</button>
+        <div style="font-size: 13px; font-weight: 700; color: var(--ui-ink-muted);" id="packing-summary">0 active</div>
       </div>
     </div>
 

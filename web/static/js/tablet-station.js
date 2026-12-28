@@ -1002,6 +1002,121 @@ import { initLaunchSplash, showSplashOverlay } from "./splash.js";
     ]);
   }
 
+  let consecutiveSyncFailures = 0;
+
+  function openStationMenuModal() {
+    const isDark = (document.documentElement.getAttribute("data-theme") || "light") === "dark";
+    const needPin = Boolean(state.health && state.health.lan_pin_required);
+    const hasNativeBridge = Boolean(window.AgriTablet && typeof window.AgriTablet.openHubConfig === "function");
+
+    const rows = [
+      el("button", {
+        type: "button",
+        class: "t-btn t-btn-primary",
+        style: "width:100%; justify-content:space-between;",
+        text: state.admin.authenticated
+          ? `Staff: ${state.admin.username} (${state.admin.role})`
+          : "Staff Sign-In",
+        onClick: () => {
+          closeModal();
+          openStaffModal();
+        },
+      }),
+      el("button", {
+        type: "button",
+        class: "t-btn",
+        style: "width:100%;",
+        text: `Station Role: ${state.stationName}`,
+        onClick: () => {
+          closeModal();
+          openStationConfigModal();
+        },
+      }),
+      el("button", {
+        type: "button",
+        class: "t-btn",
+        style: "width:100%;",
+        text: state.soundOn ? "🔔 Alert Sound: ON" : "🔕 Alert Sound: OFF",
+        onClick: () => {
+          state.soundOn = !state.soundOn;
+          if (state.soundOn) playAlertTone();
+          closeModal();
+          openStationMenuModal();
+        },
+      }),
+      el("button", {
+        type: "button",
+        class: "t-btn",
+        style: "width:100%;",
+        text: isDark ? "☀ Switch to Daylight Theme" : "🌙 Switch to Night Theme",
+        onClick: () => {
+          const next = isDark ? "light" : "dark";
+          document.documentElement.setAttribute("data-theme", next);
+          localStorage.setItem("agry_theme", next);
+          closeModal();
+          openStationMenuModal();
+        },
+      }),
+    ];
+
+    if (needPin) {
+      rows.push(
+        el("button", {
+          type: "button",
+          class: "t-btn",
+          style: "width:100%;",
+          text: (getStoredPin() || localStorage.getItem("agry_lan_pin")) ? "🔑 LAN PIN: Saved (Edit)" : "🔑 Set LAN Write PIN",
+          onClick: () => {
+            closeModal();
+            openPinModal();
+          },
+        })
+      );
+    }
+
+    if (hasNativeBridge) {
+      rows.push(
+        el("button", {
+          type: "button",
+          class: "t-btn",
+          style: "width:100%;",
+          text: "📡 Scan & Reconnect Cashier PC",
+          onClick: () => {
+            closeModal();
+            if (typeof window.AgriTablet.requestReconnect === "function") {
+              window.AgriTablet.requestReconnect();
+            } else {
+              window.AgriTablet.openHubConfig();
+            }
+          },
+        }),
+        el("button", {
+          type: "button",
+          class: "t-btn",
+          style: "width:100%;",
+          text: "⚙ Hub IP & Setup",
+          onClick: () => {
+            closeModal();
+            window.AgriTablet.openHubConfig();
+          },
+        })
+      );
+    }
+
+    openModal("Station Menu", [el("div", { style: "display:grid; gap:10px;" }, rows)], [
+      el("button", {
+        type: "button",
+        class: "t-btn t-btn-grow",
+        text: "Refresh Now",
+        onClick: () => {
+          closeModal();
+          syncAll();
+          sendHeartbeat();
+        },
+      }),
+    ]);
+  }
+
   async function syncAll() {
     try {
       const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
@@ -1016,6 +1131,7 @@ import { initLaunchSplash, showSplashOverlay } from "./splash.js";
         calls.push(api.currentShift().catch(() => ({ shift: null })));
       }
       const res = await Promise.all(calls);
+      consecutiveSyncFailures = 0;
       state.health = res[0];
       if (res[1]) state.settings = res[1];
       state.orders = (res[2] && res[2].orders) || [];
@@ -1042,7 +1158,15 @@ import { initLaunchSplash, showSplashOverlay } from "./splash.js";
       renderLaneChips();
       renderStation();
     } catch (err) {
+      consecutiveSyncFailures += 1;
       setSyncState(false, "Reconnecting...");
+      // If Cashier PC restarted with a new DHCP IP, ask native APK bridge to auto-discover and reconnect!
+      if (consecutiveSyncFailures >= 3 && window.AgriTablet && typeof window.AgriTablet.requestReconnect === "function") {
+        consecutiveSyncFailures = 0;
+        try {
+          window.AgriTablet.requestReconnect();
+        } catch (_) {}
+      }
     }
   }
 
@@ -1070,6 +1194,15 @@ import { initLaunchSplash, showSplashOverlay } from "./splash.js";
     if ($("btn-tablet-station")) {
       $("btn-tablet-station").addEventListener("click", openStationConfigModal);
     }
+    if ($("btn-tablet-menu")) {
+      $("btn-tablet-menu").addEventListener("click", openStationMenuModal);
+    }
+    if ($("sync-pill")) {
+      $("sync-pill").addEventListener("click", () => {
+        syncAll();
+        sendHeartbeat();
+      });
+    }
     if ($("btn-my-orders")) {
       $("btn-my-orders").addEventListener("click", () => {
         state.mineOnly = !state.mineOnly;
@@ -1077,29 +1210,37 @@ import { initLaunchSplash, showSplashOverlay } from "./splash.js";
       });
     }
 
-    $("btn-sound").addEventListener("click", () => {
-      state.soundOn = !state.soundOn;
-      $("btn-sound").textContent = state.soundOn ? "Sound: ON" : "Sound: OFF";
-      if (state.soundOn) playAlertTone();
-    });
-    $("btn-tablet-auth").addEventListener("click", openStaffModal);
-    $("btn-tablet-pin").addEventListener("click", openPinModal);
-    $("btn-tablet-hub").addEventListener("click", () => {
-      if (window.AgriTablet && typeof window.AgriTablet.openHubConfig === "function") {
-        window.AgriTablet.openHubConfig();
-      }
-    });
-    $("btn-tablet-refresh").addEventListener("click", () => {
-      syncAll();
-      sendHeartbeat();
-    });
-    $("btn-tablet-theme").addEventListener("click", () => {
-      const cur = document.documentElement.getAttribute("data-theme") || "light";
-      const next = cur === "dark" ? "light" : "dark";
-      document.documentElement.setAttribute("data-theme", next);
-      localStorage.setItem("agry_theme", next);
-      $("btn-tablet-theme").textContent = next === "dark" ? "Light" : "Night";
-    });
+    if ($("btn-sound")) {
+      $("btn-sound").addEventListener("click", () => {
+        state.soundOn = !state.soundOn;
+        $("btn-sound").textContent = state.soundOn ? "Sound: ON" : "Sound: OFF";
+        if (state.soundOn) playAlertTone();
+      });
+    }
+    if ($("btn-tablet-auth")) $("btn-tablet-auth").addEventListener("click", openStaffModal);
+    if ($("btn-tablet-pin")) $("btn-tablet-pin").addEventListener("click", openPinModal);
+    if ($("btn-tablet-hub")) {
+      $("btn-tablet-hub").addEventListener("click", () => {
+        if (window.AgriTablet && typeof window.AgriTablet.openHubConfig === "function") {
+          window.AgriTablet.openHubConfig();
+        }
+      });
+    }
+    if ($("btn-tablet-refresh")) {
+      $("btn-tablet-refresh").addEventListener("click", () => {
+        syncAll();
+        sendHeartbeat();
+      });
+    }
+    if ($("btn-tablet-theme")) {
+      $("btn-tablet-theme").addEventListener("click", () => {
+        const cur = document.documentElement.getAttribute("data-theme") || "light";
+        const next = cur === "dark" ? "light" : "dark";
+        document.documentElement.setAttribute("data-theme", next);
+        localStorage.setItem("agry_theme", next);
+        $("btn-tablet-theme").textContent = next === "dark" ? "Light" : "Night";
+      });
+    }
     if ($("pickup-search")) {
       $("pickup-search").addEventListener("input", (e) => {
         state.searchQuery = e.target.value;
@@ -1142,7 +1283,20 @@ import { initLaunchSplash, showSplashOverlay } from "./splash.js";
       clearTimeout(state.syncTimer);
       state.syncTimer = setTimeout(() => syncAll(), 150);
     },
-    onStatus: (connected) => setSyncState(connected, connected ? "Live" : "Reconnecting..."),
+    onStatus: (connected) => {
+      setSyncState(connected, connected ? "Live" : "Reconnecting...");
+      if (!connected) {
+        consecutiveSyncFailures += 1;
+        if (consecutiveSyncFailures >= 3 && window.AgriTablet && typeof window.AgriTablet.requestReconnect === "function") {
+          consecutiveSyncFailures = 0;
+          try {
+            window.AgriTablet.requestReconnect();
+          } catch (_) {}
+        }
+      } else {
+        consecutiveSyncFailures = 0;
+      }
+    },
     syncMode: "sse",
     pollIntervalMs: 4000,
   });

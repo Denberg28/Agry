@@ -2,6 +2,24 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.18] — 2026-12-28 (Commercial Release Candidate — Auto-Heal Restart Reconnect UDP Beacon, Shopee-Style Splash Presets & Minimal Role-Focused UI)
+
+### Added
+- **Zero-Config UDP LAN Discovery Beacon (`internal/network/beacon.go`, `internal/network/beacon_test.go`, `cmd/agry/main.go`, `internal/network/firewall_windows.go`, `scripts/setup-booth-network.bat`)**:
+  - When `agry.exe` runs in LAN mode (`0.0.0.0:8787`), starts a lightweight pure-Go UDP `:8788` discovery responder replying to `AGRY_DISCOVER` with the Cashier PC's active LAN IP & port in `< 200ms`, and adds Windows Firewall inbound UDP `8788` rules alongside TCP `8787`.
+- **3-Layer Auto-Heal Reconnect Across Restarts & DHCP IP Changes (`android/template/src/StationActivity.java`, `web/static/js/tablet-station.js`, `web/static/js/kiosk.js`)**:
+  - Booth APKs (`Agri Order Kiosk`, `Agri Packing`, `Agri Pickup`) now run 3-layer auto-heal on every launch, resume, and disconnect: **(1)** fast saved-IP check (`< 0.4s`), **(2)** instant UDP `:8788` beacon discovery (`< 0.25s`), and **(3)** parallel `/24` HTTP `:8787` subnet scan fallback — silently updating to the Cashier PC's new IP after any PC or router restart with zero IP typing.
+  - Added `window.AgriTablet.requestReconnect()` bridge hook triggered automatically if 3 consecutive live sync/catalog calls fail mid-shift.
+- **Shopee-Style Splash Quick Presets, Auto-Cloud Sync & Idle Resume (`web/static/js/splash.js`, `web/static/js/app.js`, `android/template/src/StationActivity.java`)**:
+  - Added 4 one-click Splash Editor presets (**🌿 Harvest Promo**, **🕒 Store Notice**, **📱 GCash Notice**, **📋 Staff Reminder**) and automatic **`Save & Sync`** cloud push when Online 4G Sync is enabled.
+  - Exposed `window.AgriShowSplash()` so returning to any APK after extended idle (`15 min`) smoothly refreshes and replays the Shopee-style promo splash.
+
+### Changed
+- **Role-Tailored Minimal UI & Button Reduction (`web/static/packing.html`, `web/static/pickup.html`, `web/static/js/tablet-station.js`, `web/static/kiosk.html`, `web/static/js/kiosk.js`, `web/static/preorder.html`, `web/static/index.html`, `web/static/sw.js`)**:
+  - **Packing & Pickup Tablets:** Reduced cluttered 9–10 button topbars down to **4–5 crisp controls** (`Shift` [Pickup], tappable `Live` pill, Station Role, `📣`, and **`⚙ Menu`** modal holding Sound, Staff, Role, Theme, PIN, Scan & Reconnect, and Hub Setup).
+  - **Self-Order Kiosk & Online Order App:** Trimmed redundant badges and shortened form/banner wording for fast scanning; bumped Service Worker shell cache to `agry-shell-v5`.
+  - **Cashier POS:** Shortened shift/register banners and Preorders/Settings toolbar button labels for a calmer desktop workspace.
+
 ## [1.0.0-rc.17] — 2026-12-26 (Commercial Release Candidate — Unified Soft Sage Theme, Lazada/Shopee Launch Splash Ads & Reminders Editor & Auto-Link Across All 4 APKs)
 
 ### Added

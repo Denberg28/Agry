@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/Denberg28/Agry/internal/api"
 	"github.com/Denberg28/Agry/internal/config"
 	"github.com/Denberg28/Agry/internal/events"
+	"github.com/Denberg28/Agry/internal/network"
 	"github.com/Denberg28/Agry/internal/store"
 	"github.com/Denberg28/Agry/internal/syncbridge"
 	"github.com/Denberg28/Agry/web"
@@ -121,10 +123,23 @@ func run(args []string) error {
 		"lan_mode", cfg.IsLANExposed(),
 		"db", cfg.DBPath,
 	)
+	var lanBeacon *network.DiscoveryBeacon
 	if cfg.IsLANExposed() {
 		p := portSuffix(ln.Addr().String())
+		httpPort := 8787
+		if _, portStr, err := net.SplitHostPort(ln.Addr().String()); err == nil {
+			if parsed, err := strconv.Atoi(portStr); err == nil && parsed > 0 {
+				httpPort = parsed
+			}
+		}
+		if b, err := network.StartDiscoveryBeacon(bridgeCtx, httpPort, buildVersion, logger); err == nil {
+			lanBeacon = b
+		} else {
+			logger.Warn("LAN UDP discovery beacon unavailable; tablets will use HTTP subnet scan", "err", err)
+		}
 		logger.Info("LAN multi-station URLs",
 			"pos", "http://<this-pc-ip>"+p+"/",
+			"kiosk_tablet", "http://<this-pc-ip>"+p+"/kiosk",
 			"packing_tablet", "http://<this-pc-ip>"+p+"/packing",
 			"pickup_tablet", "http://<this-pc-ip>"+p+"/pickup",
 			"customer_display", "http://<this-pc-ip>"+p+"/customer",
@@ -154,10 +169,16 @@ func run(args []string) error {
 
 	select {
 	case err := <-errCh:
+		if lanBeacon != nil {
+			lanBeacon.Stop()
+		}
 		return err
 	case <-sigCtx.Done():
 		logger.Info("shutting down Agry POS cleanly...")
 		cancelBridge()
+		if lanBeacon != nil {
+			lanBeacon.Stop()
+		}
 		bridge.Stop()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

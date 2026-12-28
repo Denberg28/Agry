@@ -50,11 +50,15 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -62,12 +66,16 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+
+import org.json.JSONObject;
 
 /**
  * Dedicated touchscreen activity for Agri Drive Thru Android apps.
  * - Online Order APK auto-opens the live Cloudflare HTTPS storefront (/preorder) with zero setup screen.
- * - Kiosk / Packing / Pickup tablet APKs connect over local Booth Wi-Fi LAN to agry.exe.
+ * - Kiosk / Packing / Pickup tablet APKs connect over local Booth Wi-Fi LAN to agry.exe with
+ *   3-layer auto-heal discovery (saved IP -> UDP :8788 beacon -> /24 HTTP :8787 scan) across restarts.
  */
 public class StationActivity extends Activity {
 
@@ -84,7 +92,10 @@ public class StationActivity extends Activity {
     private static final String KEY_STATION_NAME = "station_name";
     private static final String KEY_DEFAULT_LANE = "default_lane";
     private static final String DEFAULT_HUB_URL = "http://192.168.1.10:8787";
+    private static final int DISCOVERY_UDP_PORT = 8788;
+    private static final String DISCOVERY_MAGIC = "AGRY_DISCOVER";
     private static final String GCASH_PACKAGE = "com.globe.gcash.android";
+    private static final long RESUME_SPLASH_IDLE_MS = 15L * 60L * 1000L;
 
     // Soft Sage & Eucalyptus palette matching tokens.css
     private static final int COLOR_BG = Color.parseColor("#F2F7F4");
@@ -98,6 +109,7 @@ public class StationActivity extends Activity {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean discoveryRunning = new AtomicBoolean(false);
 
     private SharedPreferences prefs;
     private FrameLayout rootContainer;
@@ -119,11 +131,18 @@ public class StationActivity extends Activity {
 
     private String activeHubUrl = "";
     private long lastBackPressMs = 0L;
+    private long lastPausedMs = 0L;
     private final Runnable autoRetryRunnable = new Runnable() {
         @Override
         public void run() {
-            if (offlineOverlay != null && offlineOverlay.getVisibility() == View.VISIBLE && !activeHubUrl.isEmpty()) {
-                loadStationUrl(activeHubUrl);
+            if (offlineOverlay == null || offlineOverlay.getVisibility() != View.VISIBLE) return;
+            if (isOrderApp()) {
+                if (!activeHubUrl.isEmpty()) {
+                    loadStationUrl(activeHubUrl);
+                }
+            } else {
+                // Booth tablets auto-heal even if the Windows PC restarted with a new DHCP IP!
+                autoHealBoothConnection(true);
             }
         }
     };
@@ -202,17 +221,37 @@ public class StationActivity extends Activity {
         configureSystemBarAppearance();
         rootContainer.requestApplyInsets();
 
-        if (!activeHubUrl.isEmpty()) {
-            hideSetupPanel();
-            showLaunchSplash(isOrderApp() ? "Opening Agri Drive Thru Store..." : "Connecting to Cashier Hub...");
-            loadStationUrl(activeHubUrl);
-        } else if (isOrderApp()) {
-            hideLaunchSplash();
-            showSetupPanel("Tap Open Store to connect automatically, or scan Booth Wi-Fi.");
+        if (isOrderApp()) {
+            if (!activeHubUrl.isEmpty()) {
+                hideSetupPanel();
+                showLaunchSplash("Opening Agri Drive Thru...");
+                loadStationUrl(activeHubUrl);
+            } else {
+                hideLaunchSplash();
+                showSetupPanel("Tap Open Store or scan Booth Wi-Fi.");
+            }
         } else {
-            // Booth tablets (Kiosk, Packing, Pickup): auto-discover Cashier PC on Booth Wi-Fi before prompting!
+            // Booth tablets (Kiosk, Packing, Pickup): verify saved IP quickly, or auto-heal via UDP/LAN scan!
             hideSetupPanel();
-            autoLinkBoothHub();
+            autoHealBoothConnection(false);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        lastPausedMs = System.currentTimeMillis();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        long idleMs = lastPausedMs > 0 ? (System.currentTimeMillis() - lastPausedMs) : 0L;
+        if (!isOrderApp() && offlineOverlay != null && offlineOverlay.getVisibility() == View.VISIBLE) {
+            autoHealBoothConnection(true);
+        } else if (idleMs >= RESUME_SPLASH_IDLE_MS && webView != null && setupPanel.getVisibility() != View.VISIBLE) {
+            // Re-show Shopee-style launch promo splash after returning from extended idle
+            webView.evaluateJavascript("window.AgriShowSplash && window.AgriShowSplash();", null);
         }
     }
 
@@ -266,25 +305,59 @@ public class StationActivity extends Activity {
         return changed;
     }
 
-    private void autoLinkBoothHub() {
-        showLaunchSplash("Auto-linking to Booth Cashier Hub (:8787)...");
+    /**
+     * 3-Layer Auto-Heal Reconnect for Booth Tablets (Kiosk / Packing / Pickup):
+     * 1) Fast probe of saved IP (< 0.4s when PC IP is unchanged)
+     * 2) Instant UDP :8788 discovery beacon (< 0.25s even after PC/router restart changes DHCP IP)
+     * 3) Parallel /24 HTTP :8787 subnet scan fallback
+     */
+    private void autoHealBoothConnection(boolean fromOfflineOverlay) {
+        if (!discoveryRunning.compareAndSet(false, true)) {
+            return;
+        }
+        final String savedUrl = activeHubUrl;
+        if (!fromOfflineOverlay) {
+            showLaunchSplash(savedUrl.isEmpty()
+                    ? "Scanning Booth Wi-Fi for Cashier PC..."
+                    : "Connecting to Cashier PC...");
+        } else if (offlineDetailText != null) {
+            offlineDetailText.setText("Scanning Booth Wi-Fi for Cashier PC...");
+        }
+
         bgExecutor.execute(() -> {
             String found = null;
-            if (probeHubHealth(DEFAULT_HUB_URL, 700)) {
-                found = DEFAULT_HUB_URL;
-            } else {
-                found = discoverLanHub();
+            try {
+                if (!savedUrl.isEmpty() && probeHubHealth(savedUrl, 650)) {
+                    found = savedUrl;
+                } else {
+                    if (!fromOfflineOverlay) {
+                        mainHandler.post(() -> showLaunchSplash("Finding Cashier PC on Booth Wi-Fi..."));
+                    }
+                    found = discoverLanHub();
+                }
+            } finally {
+                discoveryRunning.set(false);
             }
+
             final String matched = found;
             mainHandler.post(() -> {
                 if (matched != null && !matched.isEmpty()) {
+                    boolean ipChanged = !matched.equals(activeHubUrl);
                     activeHubUrl = matched;
                     prefs.edit().putString(KEY_HUB_URL, matched).apply();
-                    showLaunchSplash("Found Cashier Hub (" + matched + ") — Loading...");
+                    if (ipChanged) {
+                        Toast.makeText(StationActivity.this, "Auto-connected to Cashier PC (" + matched + ")", Toast.LENGTH_SHORT).show();
+                    }
+                    if (!fromOfflineOverlay) {
+                        showLaunchSplash("Connected — Opening " + STATION_LABEL + "...");
+                    }
                     loadStationUrl(matched);
+                } else if (!savedUrl.isEmpty() || fromOfflineOverlay) {
+                    hideLaunchSplash();
+                    showOfflineOverlay("Waiting for Cashier PC on Booth Wi-Fi...");
                 } else {
                     hideLaunchSplash();
-                    showSetupPanel("Auto-scan could not find Cashier Hub on Booth Wi-Fi. Confirm launch-agry-lan.bat is running, then tap Auto-Scan or enter IP.");
+                    showSetupPanel("Cashier PC not found on Booth Wi-Fi. Start launch-agry-lan.bat on Windows, then tap Scan.");
                 }
             });
         });
@@ -643,17 +716,23 @@ public class StationActivity extends Activity {
         LinearLayout.LayoutParams rowWrapLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 
-        Button retryBtn = makeButton("Retry Now", COLOR_FOREST, Color.WHITE, COLOR_FOREST);
+        Button retryBtn = makeButton(isOrderApp() ? "Retry" : "Scan & Reconnect", COLOR_FOREST, Color.WHITE, COLOR_FOREST);
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, dp(50), 1f);
         rLp.rightMargin = dp(10);
-        retryBtn.setOnClickListener(v -> loadStationUrl(activeHubUrl));
+        retryBtn.setOnClickListener(v -> {
+            if (isOrderApp()) {
+                loadStationUrl(activeHubUrl);
+            } else {
+                autoHealBoothConnection(true);
+            }
+        });
         row.addView(retryBtn, rLp);
 
-        Button hubBtn = makeButton(isOrderApp() ? "Change Store" : "Change Hub", COLOR_BG, COLOR_FOREST, COLOR_MINT_BORDER);
+        Button hubBtn = makeButton(isOrderApp() ? "Store Setup" : "Hub Setup", COLOR_BG, COLOR_FOREST, COLOR_MINT_BORDER);
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(0, dp(50), 1f);
         hubBtn.setOnClickListener(v -> showSetupPanel(isOrderApp()
-                ? "Tap Open Store to open the online store, or tap Scan Booth Wi-Fi."
-                : "Update Cashier Hub IP or tap Auto-Scan Wi-Fi Hub."));
+                ? "Tap Open Store or scan Booth Wi-Fi."
+                : "Tap Auto-Scan or enter Cashier PC IP."));
         row.addView(hubBtn, hLp);
 
         wrap.addView(row, rowWrapLp);
@@ -791,6 +870,16 @@ public class StationActivity extends Activity {
     }
 
     private String discoverLanHub() {
+        // Layer 1: Instant UDP :8788 beacon (< 250ms, works immediately even if PC got a new DHCP IP)
+        String viaUdp = discoverViaUdpBeacon();
+        if (viaUdp != null && !viaUdp.isEmpty()) {
+            return viaUdp;
+        }
+        // Layer 2: Fast check of common booth static IP
+        if (probeHubHealth(DEFAULT_HUB_URL, 450)) {
+            return DEFAULT_HUB_URL;
+        }
+        // Layer 3: Parallel /24 HTTP :8787 subnet scan fallback
         String prefix = detectIpv4SubnetPrefix();
         if (prefix == null) {
             return null;
@@ -816,6 +905,58 @@ public class StationActivity extends Activity {
         }
         pool.shutdownNow();
         return match.get();
+    }
+
+    private String discoverViaUdpBeacon() {
+        DatagramSocket socket = null;
+        try {
+            socket = new DatagramSocket();
+            socket.setBroadcast(true);
+            socket.setSoTimeout(350);
+            byte[] probe = DISCOVERY_MAGIC.getBytes(StandardCharsets.UTF_8);
+
+            List<String> targets = new ArrayList<>(2);
+            String prefix = detectIpv4SubnetPrefix();
+            if (prefix != null) {
+                targets.add(prefix + "255");
+            }
+            targets.add("255.255.255.255");
+
+            byte[] recvBuf = new byte[512];
+            for (int attempt = 0; attempt < 2; attempt++) {
+                for (String target : targets) {
+                    try {
+                        InetAddress addr = InetAddress.getByName(target);
+                        socket.send(new DatagramPacket(probe, probe.length, addr, DISCOVERY_UDP_PORT));
+                    } catch (Exception ignored) {
+                    }
+                }
+                try {
+                    DatagramPacket pkt = new DatagramPacket(recvBuf, recvBuf.length);
+                    socket.receive(pkt);
+                    String body = new String(pkt.getData(), pkt.getOffset(), pkt.getLength(), StandardCharsets.UTF_8).trim();
+                    JSONObject obj = new JSONObject(body);
+                    if ("agry".equalsIgnoreCase(obj.optString("app"))) {
+                        String hub = normalizeHubUrl(obj.optString("hub"));
+                        if (hub.isEmpty() && pkt.getAddress() != null) {
+                            int port = obj.optInt("port", 8787);
+                            hub = "http://" + pkt.getAddress().getHostAddress() + ":" + port;
+                        }
+                        if (!hub.isEmpty() && probeHubHealth(hub, 1000)) {
+                            return hub;
+                        }
+                    }
+                } catch (SocketTimeoutException ignored) {
+                } catch (Exception ignored) {
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (socket != null) {
+                socket.close();
+            }
+        }
+        return null;
     }
 
     private String detectIpv4SubnetPrefix() {
@@ -915,8 +1056,19 @@ public class StationActivity extends Activity {
         @JavascriptInterface
         public void openHubConfig() {
             mainHandler.post(() -> showSetupPanel(isOrderApp()
-                    ? "Update Online Store URL or tap Scan Booth Wi-Fi."
-                    : "Update Station Role, Cashier Hub IP, or LAN PIN."));
+                    ? "Update Store URL or scan Booth Wi-Fi."
+                    : "Update Station, Cashier PC IP, or PIN."));
+        }
+
+        @JavascriptInterface
+        public void requestReconnect() {
+            mainHandler.post(() -> {
+                if (!isOrderApp()) {
+                    autoHealBoothConnection(true);
+                } else if (!activeHubUrl.isEmpty()) {
+                    loadStationUrl(activeHubUrl);
+                }
+            });
         }
 
         @JavascriptInterface

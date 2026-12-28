@@ -217,6 +217,12 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
   - Live Cloudflare Worker deployment (`npx wrangler deploy`) to `https://agry-pos.agridrivethru.workers.dev` (Version `266bf862-f85e-4e9a-9125-90948072aa51`) — **PASS**.
   - `VERSION=1.0.0-rc.17 VERSION_CODE=10017 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for all 4 APKs with native branded launch splash, first-launch Booth Wi-Fi auto-link, and `agridrivethru://open` deep-link intent filter).
   - Physical Android device visual verification of launch splash ads, Booth Wi-Fi first-launch auto-scan on Kiosk/Packing/Pickup tablets, and Windows booth HIL remain **PENDING FIELD VALIDATION** (`-rc.17` prerelease tier retained until physical sign-off).
+- **2026-12-28 (`v1.0.0-rc.18`, UDP :8788 Auto-Heal Restart Reconnect, Shopee Splash Presets & Minimal Role-Focused UI):**
+  - `gofmt -l .` (clean), `go vet ./...`, `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...`, and `go test -race -count=1 ./...` — **PASS** across all 9 tested Go packages, including new `TestUDPBeaconDiscoveryRoundTrip` (`internal/network/beacon_test.go`).
+  - `node --check` (all 10 JS files), `npm run typecheck`, `npm test` (14/14 Vitest PASS), `npm run db:migrate:local`, `npm run build`, and live dual-runtime `npm run test:contract` — **PASS**.
+  - Live Cloudflare Worker deployment (`npx wrangler deploy`) to `https://agry-pos.agridrivethru.workers.dev` — **PASS**.
+  - `VERSION=1.0.0-rc.18 VERSION_CODE=10018 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for all 4 APKs with 3-layer UDP+LAN auto-heal reconnect, idle resume splash hook, and minimal Station Menu UI).
+  - Physical Android restart/DHCP IP-change field test, Shopee splash visual verification on phone/tablets, and Windows booth HIL remain **PENDING FIELD VALIDATION** (`-rc.18` prerelease tier retained until physical sign-off).
 
 
 

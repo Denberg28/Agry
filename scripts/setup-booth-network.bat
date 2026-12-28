@@ -22,11 +22,13 @@ echo  Agri Drive Thru — Booth Wi-Fi Modem LAN Setup (Port %AGRY_PORT%)
 echo ============================================================================
 echo.
 
-echo [1/3] Opening Windows Defender Firewall for Local Booth Tablets (TCP %AGRY_PORT%)...
+echo [1/3] Opening Windows Defender Firewall for Local Booth Tablets (TCP %AGRY_PORT% + UDP 8788)...
 netsh advfirewall firewall delete rule name="Agri Drive Thru LAN Hub (TCP %AGRY_PORT%)" >nul 2>&1
 netsh advfirewall firewall add rule name="Agri Drive Thru LAN Hub (TCP %AGRY_PORT%)" dir=in action=allow protocol=TCP localport=%AGRY_PORT% profile=private,domain >nul 2>&1
+netsh advfirewall firewall delete rule name="Agri Drive Thru LAN Discovery (UDP 8788)" >nul 2>&1
+netsh advfirewall firewall add rule name="Agri Drive Thru LAN Discovery (UDP 8788)" dir=in action=allow protocol=UDP localport=8788 profile=private,domain >nul 2>&1
 if %errorlevel% equ 0 (
-    echo       OK: Private/Domain LAN inbound TCP %AGRY_PORT% allowed.
+    echo       OK: Private/Domain LAN inbound TCP %AGRY_PORT% + UDP 8788 allowed.
 ) else (
     echo       WARNING: Could not apply firewall rule automatically. Check Windows Security.
 )

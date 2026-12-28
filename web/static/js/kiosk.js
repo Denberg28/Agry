@@ -81,11 +81,14 @@ async function sendKioskHeartbeat() {
   } catch (_) {}
 }
 
+let kioskFailCount = 0;
+
 async function loadCatalog() {
   try {
     const res = await fetch("/api/v1/preorder/catalog", { cache: "no-store" });
     if (!res.ok) throw new Error(`Catalog unavailable (${res.status})`);
     const data = await res.json();
+    kioskFailCount = 0;
     state.storeName = data.store_name || "Agri Drive Thru";
     state.currencySymbol = data.currency_symbol || "₱";
     state.taxRateBps = Number(data.tax_rate_bps) || 0;
@@ -104,6 +107,13 @@ async function loadCatalog() {
     renderCart();
   } catch (_) {
     setOnline(false);
+    kioskFailCount += 1;
+    if (kioskFailCount >= 3 && window.AgriTablet && typeof window.AgriTablet.requestReconnect === "function") {
+      kioskFailCount = 0;
+      try {
+        window.AgriTablet.requestReconnect();
+      } catch (_) {}
+    }
   }
 }
 
@@ -280,7 +290,7 @@ function renderGrid() {
         ]),
         el("span", {
           class: `k-stock-pill${soldOut ? " out" : lowStock ? " low" : ""}`,
-          text: soldOut ? "Sold Out" : lowStock ? `Low Stock · ${formatMilli(avail)} ${p.unit}` : `Available · ${formatMilli(avail)} ${p.unit}`,
+          text: soldOut ? "Sold Out" : lowStock ? `Low · ${formatMilli(avail)} ${p.unit}` : `In Stock · ${formatMilli(avail)} ${p.unit}`,
         }),
         quickWeights,
         qtyRow,
@@ -310,7 +320,7 @@ function renderCart() {
     list.replaceChildren(
       el("div", {
         class: "k-cart-empty",
-        text: "Tap any fresh agricultural product on the left to start your order. Pay at the Cashier window after placing.",
+        text: "Tap items on the left to add to your order.",
       })
     );
   } else {

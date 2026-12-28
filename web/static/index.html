@@ -38,7 +38,7 @@
     <div id="shift-closed-banner" class="shift-closed-banner hidden" role="status">
       <div class="shift-closed-banner-text">
         <span class="tb-dot" aria-hidden="true"></span>
-        <span>Shift is Closed — All transactions are disabled until a cashier shift is opened.</span>
+        <span>Shift Closed — Open Shift (F8) to transact.</span>
       </div>
       <button id="btn-banner-open-shift" class="btn btn-sm btn-primary" type="button">Open Shift (F8)</button>
     </div>
@@ -46,11 +46,11 @@
     <div id="cash-register-banner" class="cash-register-banner hidden" role="alert">
       <div class="cash-register-banner-text">
         <span class="tb-dot" aria-hidden="true"></span>
-        <span id="cash-register-banner-label">Cash Register is OPEN — Close cash register to confirm next transaction.</span>
+        <span id="cash-register-banner-label">Cash Register OPEN — Close to confirm next order.</span>
       </div>
       <div class="pill-row">
         <button id="btn-banner-reopen-receipt" class="btn btn-sm" type="button">Receipt</button>
-        <button id="btn-banner-close-register" class="btn btn-sm btn-primary" type="button">Close Cash Register — Next Transaction</button>
+        <button id="btn-banner-close-register" class="btn btn-sm btn-primary" type="button">Close Register</button>
       </div>
     </div>
 
@@ -198,15 +198,15 @@
                 <span id="preorder-mode-badge" class="badge badge-paid">Open</span>
               </div>
               <p style="margin: 0 0 8px 0; font-size: 13px; color: var(--ui-ink-secondary);">
-                Customers scan this QR on booth Wi-Fi to order and track their pickup code.
+                Scan QR on Booth Wi-Fi or use Online 4G Sync.
               </p>
               <div class="pill-row" style="gap: 8px;">
                 <code id="preorder-url-text" class="preorder-url-code">http://127.0.0.1:8787/preorder</code>
-                <button id="btn-copy-preorder-url" class="btn btn-sm" type="button">Copy Link</button>
-                <a class="btn btn-sm btn-info" href="/preorder" target="_blank" rel="noopener">Open Store</a>
-                <button id="btn-cloud-sync-setup" class="btn btn-sm btn-primary" type="button">Online 4G Sync</button>
-                <button id="btn-preorders-gcash-qr" class="btn btn-sm" type="button">GCash QR Editor</button>
-                <button id="btn-preorders-splash-editor" class="btn btn-sm" type="button">Splash / Ads</button>
+                <button id="btn-copy-preorder-url" class="btn btn-sm" type="button">Copy</button>
+                <a class="btn btn-sm btn-info" href="/preorder" target="_blank" rel="noopener">Store</a>
+                <button id="btn-cloud-sync-setup" class="btn btn-sm btn-primary" type="button">Cloud Sync</button>
+                <button id="btn-preorders-gcash-qr" class="btn btn-sm" type="button">GCash QR</button>
+                <button id="btn-preorders-splash-editor" class="btn btn-sm" type="button">Splash Ads</button>
                 <button id="btn-refresh-preorders" class="btn btn-sm" type="button">Refresh</button>
               </div>
               <div id="preorder-lan-hint" style="margin-top: 6px; font-size: 11.5px; color: var(--ui-ink-muted);"></div>
@@ -354,14 +354,14 @@
               <h2>Settings &amp; System</h2>
               <div class="pill-row">
                 <button id="btn-hardware-setup" class="btn btn-sm btn-primary" type="button">Hardware</button>
-                <button id="btn-receipt-editor" class="btn btn-sm" type="button">Receipt Editor</button>
-                <button id="btn-gcash-qr-editor" class="btn btn-sm" type="button">GCash QR Editor</button>
-                <button id="btn-splash-editor" class="btn btn-sm" type="button">Splash / Ads</button>
+                <button id="btn-receipt-editor" class="btn btn-sm" type="button">Receipt</button>
+                <button id="btn-gcash-qr-editor" class="btn btn-sm" type="button">GCash QR</button>
+                <button id="btn-splash-editor" class="btn btn-sm" type="button">Splash Ads</button>
                 <button id="btn-manage-staff" class="btn btn-sm hidden" type="button">Staff</button>
                 <button id="btn-security-audit" class="btn btn-sm hidden" type="button">Audit</button>
-                <button id="btn-sync-backups" class="btn btn-sm" type="button">Sync &amp; Backups</button>
+                <button id="btn-sync-backups" class="btn btn-sm" type="button">Sync</button>
                 <button id="btn-verify-db" class="btn btn-sm" type="button">Verify DB</button>
-                <button id="btn-download-backup" class="btn btn-sm btn-info" type="button">Backup (.db)</button>
+                <button id="btn-download-backup" class="btn btn-sm btn-info" type="button">Backup</button>
               </div>
             </div>
             <form id="settings-form" class="form-grid">

@@ -199,7 +199,7 @@ export function showSplashOverlay(rawCfg, options = {}) {
 
   const foot = document.createElement("div");
   foot.className = "agry-splash-foot";
-  foot.textContent = "Tap anywhere on the button or Skip to continue";
+  foot.textContent = "Tap button or Skip to continue";
 
   overlay.append(top, card, foot);
   document.body.appendChild(overlay);
@@ -221,21 +221,38 @@ export async function initLaunchSplash(surface = "online") {
     cached = JSON.parse(localStorage.getItem(SPLASH_CACHE_KEY) || "null");
   } catch (_) {}
 
+  let latestCfg = cached || getDefaultSplashData();
+  window.AgriShowSplash = async () => {
+    try {
+      const res = await fetch("/api/v1/splash", { cache: "no-store" });
+      if (res.ok) {
+        latestCfg = await res.json();
+        try {
+          localStorage.setItem(SPLASH_CACHE_KEY, JSON.stringify(latestCfg));
+        } catch (_) {}
+      }
+    } catch (_) {}
+    if (shouldShowForSurface(latestCfg, surface)) {
+      showSplashOverlay(latestCfg, { force: true, surface });
+    }
+  };
+
   let shown = false;
   const alreadySeen = sessionStorage.getItem(sessionKey) === "1";
 
-  // Show cached config immediately on fresh app open for instant 0ms Lazada/Shopee launch feel
+  // Show cached config immediately on fresh app open for instant 0ms Shopee/Lazada launch feel
   if (!alreadySeen && cached && shouldShowForSurface(cached, surface)) {
     sessionStorage.setItem(sessionKey, "1");
     showSplashOverlay(cached, { surface });
     shown = true;
   }
 
-  // Always refresh latest splash config in background so newly edited ads appear promptly
+  // Always refresh latest splash config in background so newly edited promos appear promptly
   try {
     const res = await fetch("/api/v1/splash", { cache: "no-store" });
     if (res.ok) {
       const live = await res.json();
+      latestCfg = live;
       try {
         localStorage.setItem(SPLASH_CACHE_KEY, JSON.stringify(live));
       } catch (_) {}
@@ -250,11 +267,12 @@ export async function initLaunchSplash(surface = "online") {
   // Offline first-ever launch fallback
   if (!alreadySeen && !shown) {
     const def = getDefaultSplashData();
+    latestCfg = def;
     if (shouldShowForSurface(def, surface)) {
       sessionStorage.setItem(sessionKey, "1");
       showSplashOverlay(def, { surface });
     }
     return def;
   }
-  return cached || getDefaultSplashData();
+  return latestCfg;
 }

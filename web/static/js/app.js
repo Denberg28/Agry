@@ -8139,37 +8139,114 @@ function bindEvents() {
       clear_custom_image: clearCustomImage,
     });
 
+    const applyPreset = (preset) => {
+      badgeIn.value = preset.badge;
+      titleIn.value = preset.title;
+      subtitleIn.value = preset.subtitle;
+      noticeIn.value = preset.notice;
+      remindersIn.value = preset.reminders.join("\n");
+      ctaIn.value = preset.cta;
+      durIn.value = String(preset.dur);
+      toast(`Loaded "${preset.label}" preset — edit or click Save`);
+    };
+
+    const presets = [
+      {
+        label: "🌿 Harvest Promo",
+        badge: "FRESH HARVEST PROMO",
+        title: "Fresh Morning Harvest Now Ready!",
+        subtitle: "Farm-fresh Benguet veggies, rice, eggs & quality meat — packed fast for your drive-thru pickup.",
+        notice: "Open Daily 6:00 AM – 7:00 PM · GCash QR & Cash accepted",
+        reminders: [
+          "Keep your Pickup Code (AG-XXXX) ready at the window",
+          "Weighted items (kg) adjust to exact packed scale weight",
+        ],
+        cta: "Shop Now →",
+        dur: 5,
+      },
+      {
+        label: "🕒 Store Notice",
+        badge: "STORE ADVISORY",
+        title: "Today's Drive-Thru Schedule",
+        subtitle: "Pre-order ahead on your phone and pick up at Lane 1 or Lane 2 without waiting in line.",
+        notice: "Cut-off for same-day pre-orders: 6:30 PM",
+        reminders: [
+          "Show your Claim Code at the Pickup Window",
+          "For bulk sack orders, allow 5–10 mins packing time",
+        ],
+        cta: "Got It →",
+        dur: 5,
+      },
+      {
+        label: "📱 GCash Notice",
+        badge: "FAST GCASH PICKUP",
+        title: "Pay Easily with GCash QR",
+        subtitle: "Skip cash change — tap Open GCash App at checkout to save our QR & copy your exact total.",
+        notice: "Paste your GCash Reference # so Cashier verifies faster",
+        reminders: [
+          "Merchant QR auto-saves to Pictures/AgriDriveThru",
+          "Cash payment is always available at the Cashier window",
+        ],
+        cta: "Start Ordering →",
+        dur: 5,
+      },
+      {
+        label: "📋 Staff Reminder",
+        badge: "SHIFT REMINDER",
+        title: "Daily Quality & Packing Checklist",
+        subtitle: "Double-check scale weights, verify Claim Code before release, and keep produce cool.",
+        notice: "Open Shift (F8) before starting cashier transactions",
+        reminders: [
+          "Verify actual scale weight on all kg items",
+          "Confirm PAID status before handing over bags",
+        ],
+        cta: "Start Shift →",
+        dur: 4,
+      },
+    ];
+
+    const presetRow = el(
+      "div",
+      { style: "display:flex; flex-wrap:wrap; gap:6px; margin-bottom:2px;" },
+      presets.map((pr) =>
+        el("button", {
+          type: "button",
+          class: "btn btn-sm",
+          text: pr.label,
+          onClick: () => applyPreset(pr),
+        })
+      )
+    );
+
     openModal(
-      "Launch Splash Screen Editor — Ads, Notifications & Reminders",
+      "Splash Screen Editor — Promos, Notifications & Reminders",
       [
-        el("div", { style: "display:grid; grid-template-columns:minmax(220px, 270px) 1fr; gap:14px; align-items:start;" }, [
+        el("div", { style: "display:grid; grid-template-columns:minmax(220px, 260px) 1fr; gap:14px; align-items:start;" }, [
           el("div", { style: "display:grid; gap:8px;" }, [
             previewImg,
             imgStatusText,
-            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Upload Ad / Promo Poster Image", fileInput]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Promo Poster Image", fileInput]),
             el("div", { style: "padding:10px; border-radius:10px; background:var(--ui-surface-2); border:1px solid var(--ui-border); display:grid; gap:6px;" }, [
-              el("div", { style: "font-size:11.5px; font-weight:800; color:var(--ui-ink);" }, ["Show Splash When Opening:"]),
-              el("label", { style: "display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600;" }, [showOnlineCb, "Agri Order (Online APK / Web)"]),
-              el("label", { style: "display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600;" }, [showKioskCb, "Agri Order Kiosk Tablet"]),
-              el("label", { style: "display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600;" }, [showStaffCb, "Cashier PC, Packing & Pickup"]),
-            ]),
-            el("div", { style: "font-size:11.5px; color:var(--ui-ink-muted); line-height:1.4;" }, [
-              "Tip: After saving here, click Online 4G Sync → Push Catalog, QR & Splash to update all customer phones immediately.",
+              el("div", { style: "font-size:11.5px; font-weight:800; color:var(--ui-ink);" }, ["Show When Opening:"]),
+              el("label", { style: "display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600;" }, [showOnlineCb, "Agri Order (Online APK)"]),
+              el("label", { style: "display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600;" }, [showKioskCb, "Agri Order Kiosk"]),
+              el("label", { style: "display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600;" }, [showStaffCb, "Cashier / Packing / Pickup"]),
             ]),
           ]),
           el("div", { style: "display:grid; gap:8px;" }, [
             el("label", { style: "display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700; color:var(--ui-primary);" }, [
               enabledCb,
-              "Enable Lazada / Shopee Style Launch Splash Screen",
+              "Show Launch Splash Screen on App Open",
             ]),
-            el("div", { style: "display:grid; grid-template-columns:1fr 110px; gap:8px;" }, [
-              el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Top Promo Badge", badgeIn]),
-              el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Auto-Skip (sec)", durIn]),
+            presetRow,
+            el("div", { style: "display:grid; grid-template-columns:1fr 100px; gap:8px;" }, [
+              el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Badge", badgeIn]),
+              el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Skip (sec)", durIn]),
             ]),
-            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Headline / Campaign Title", titleIn]),
-            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Advertisement / Promo Message", subtitleIn]),
-            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["🔔 Notification Banner Strip", noticeIn]),
-            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["✓ Reminders (one per line, max 6)", remindersIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Headline", titleIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Promo / Ad Message", subtitleIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["🔔 Notification Strip", noticeIn]),
+            el("label", { style: "font-size:11.5px; font-weight:700;" }, ["✓ Reminders (1 per line, max 6)", remindersIn]),
             el("label", { style: "font-size:11.5px; font-weight:700;" }, ["Button Text", ctaIn]),
           ]),
         ]),
@@ -8178,7 +8255,7 @@ function bindEvents() {
         el("button", {
           type: "button",
           class: "btn btn-sm",
-          text: "Preview Fullscreen",
+          text: "Preview",
           onClick: () => {
             showSplashOverlay(collectDraft(), { force: true, surface: "online" });
           },
@@ -8186,7 +8263,7 @@ function bindEvents() {
         el("button", {
           type: "button",
           class: "btn btn-sm",
-          text: "Reset Default",
+          text: "Reset",
           onClick: () => {
             requireAdminAction(async () => {
               try {
@@ -8194,7 +8271,7 @@ function bindEvents() {
                 state.splash = reset;
                 pendingImageDataURL = "";
                 clearCustomImage = false;
-                toast("Restored default launch splash screen");
+                toast("Restored default splash");
                 closeModal();
                 openSplashEditorModal();
               } catch (err) {
@@ -8206,7 +8283,7 @@ function bindEvents() {
         el("button", {
           type: "button",
           class: "btn btn-sm btn-primary",
-          text: "Save Splash",
+          text: "Save & Sync",
           onClick: () => {
             requireAdminAction(async () => {
               try {
@@ -8216,7 +8293,16 @@ function bindEvents() {
                 try {
                   localStorage.setItem("agry_launch_splash_cache_v1", JSON.stringify(saved));
                 } catch (_) {}
-                toast("Splash Ads & Reminders saved across local stations!");
+                let cloudMsg = "";
+                if (state.cloudSync && state.cloudSync.enabled) {
+                  try {
+                    await api.pushCloudCatalogAndQR();
+                    cloudMsg = " + synced to Online Store!";
+                  } catch (_) {
+                    cloudMsg = " (local saved; push to Cloud in Online Sync when online)";
+                  }
+                }
+                toast(`Splash saved${cloudMsg}`);
                 closeModal();
               } catch (err) {
                 toast(err.message, true);

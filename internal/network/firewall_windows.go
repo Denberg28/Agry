@@ -50,8 +50,21 @@ func ApplyLANFirewallAndConfig(configPath string, port int) FirewallResult {
 		return res
 	}
 
+	// Also allow inbound UDP 8788 for instant booth APK auto-discovery after PC/router restarts.
+	udpRuleName := fmt.Sprintf("Agri Drive Thru POS Discovery (UDP %d)", DiscoveryUDPPort)
+	_ = exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name="+udpRuleName).Run()
+	_ = exec.Command(
+		"netsh", "advfirewall", "firewall", "add", "rule",
+		"name="+udpRuleName,
+		"dir=in",
+		"action=allow",
+		"protocol=UDP",
+		fmt.Sprintf("localport=%d", DiscoveryUDPPort),
+		"profile=private",
+	).Run()
+
 	res.OK = true
 	res.Applied = true
-	res.Message = fmt.Sprintf("Windows Firewall TCP port %d (Private LAN) allowed and %s saved. Restart agry.exe if it was launched in loopback mode.", port, listenAddr)
+	res.Message = fmt.Sprintf("Windows Firewall TCP %d & UDP %d (Private LAN) allowed and %s saved. Restart agry.exe if it was launched in loopback mode.", port, DiscoveryUDPPort, listenAddr)
 	return res
 }

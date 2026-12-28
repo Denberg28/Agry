@@ -16,26 +16,21 @@
         <div class="tablet-mark" aria-hidden="true">AD</div>
         <div>
           <div class="tablet-title" id="station-title">Agri Pickup</div>
-          <div class="tablet-sub" id="station-sub">Touchscreen Pickup Window · Live LAN Sync</div>
+          <div class="tablet-sub" id="station-sub">Pickup Window</div>
         </div>
       </div>
       <div class="tablet-tools">
-        <span id="shift-pill" class="t-pill t-pill-closed"><span class="t-dot"></span><span id="shift-pill-text">Shift: Closed</span></span>
-        <span id="sync-pill" class="t-pill t-pill-live"><span class="t-dot"></span><span id="sync-pill-text">Live</span></span>
+        <span id="shift-pill" class="t-pill t-pill-closed"><span class="t-dot"></span><span id="shift-pill-text">Closed</span></span>
+        <button id="sync-pill" class="t-pill t-pill-live" type="button" title="Tap to refresh or reconnect"><span class="t-dot"></span><span id="sync-pill-text">Live</span></button>
         <button id="btn-tablet-station" class="t-pill t-pill-station" type="button">Pickup Lane 1</button>
-        <button id="btn-tablet-splash" class="t-pill" type="button" title="Store Announcements &amp; Reminders">📣 Notice</button>
-        <button id="btn-sound" class="t-pill" type="button">Sound: ON</button>
-        <button id="btn-tablet-auth" class="t-pill" type="button">Staff</button>
-        <button id="btn-tablet-pin" class="t-pill" type="button" style="display:none;">PIN</button>
-        <button id="btn-tablet-hub" class="t-pill" type="button" style="display:none;">Hub</button>
-        <button id="btn-tablet-refresh" class="t-pill" type="button">Refresh</button>
-        <button id="btn-tablet-theme" class="t-pill" type="button">Night</button>
+        <button id="btn-tablet-splash" class="t-pill" type="button" title="Announcements &amp; Reminders">📣</button>
+        <button id="btn-tablet-menu" class="t-pill" type="button" title="Station Settings &amp; Staff">⚙ Menu</button>
       </div>
     </header>
 
     <div class="tablet-filter-bar">
       <div id="tablet-lane-chips" class="lane-chips"></div>
-      <input id="pickup-search" class="tablet-search" type="search" placeholder="Search Queue #, Plate, Claim..." autocomplete="off" />
+      <input id="pickup-search" class="tablet-search" type="search" placeholder="Search Queue, Plate, Code..." autocomplete="off" />
     </div>
 
     <main class="tablet-main">
