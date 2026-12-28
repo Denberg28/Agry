@@ -72,7 +72,9 @@ import {
 import {
   applyPaymentOutcome,
   createPaymentSession,
+  createPreorderCheckoutSession,
   exportPaymentsCSV,
+  getLiveGatewaySummary,
   getPaymentTransaction,
   handleSandboxWebhookOrSimulate,
   listOrderPayments,
@@ -151,6 +153,7 @@ function isPublicApiRoute(method: string, pathname: string): boolean {
   if (pathname === "/api/v1/preorder/orders" && method === "POST") return true;
   if (/^\/api\/v1\/preorder\/orders\/\d+$/.test(pathname) && method === "GET") return true;
   if (/^\/api\/v1\/preorder\/orders\/\d+\/test-pay$/.test(pathname) && method === "POST") return true;
+  if (/^\/api\/v1\/preorder\/orders\/\d+\/checkout-session$/.test(pathname) && method === "POST") return true;
   if (pathname === "/api/v1/payment-qr" && method === "GET") return true;
   if (pathname === "/api/v1/splash" && method === "GET") return true;
   if (pathname === "/api/v1/interop/preorder-qr.svg" && method === "GET") return true;
@@ -1226,8 +1229,19 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     const token = (req.headers.get("X-Agry-Tracker-Token") || "").trim() || String(body.tracker_token || "").trim();
     return jsonResponse(await markPreorderTestPaid(env.DB, parsePathId(preTestPayMatch[1]), token, body.reference));
   }
+  const preCheckoutMatch = pathname.match(/^\/api\/v1\/preorder\/orders\/(\d+)\/checkout-session$/);
+  if (preCheckoutMatch && method === "POST") {
+    const body = (await readJsonBody(req).catch(() => ({}))) as {
+      tracker_token?: string;
+      wallet?: string;
+      return_url?: string;
+    };
+    const token = (req.headers.get("X-Agry-Tracker-Token") || "").trim() || String(body.tracker_token || "").trim();
+    return jsonResponse(await createPreorderCheckoutSession(env, parsePathId(preCheckoutMatch[1]), token, body));
+  }
   if (pathname === "/api/v1/payment-qr" && method === "GET") {
-    return jsonResponse(await getPaymentQRConfig(env.DB));
+    const [qr, liveGateway] = await Promise.all([getPaymentQRConfig(env.DB), getLiveGatewaySummary(env)]);
+    return jsonResponse({ ...qr, live_gateway: liveGateway });
   }
   if (pathname === "/api/v1/payment-qr" && method === "PUT") {
     const { user: actor } = await requireRoles(req, env, "ADMIN", "MANAGER");

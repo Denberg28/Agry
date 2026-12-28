@@ -91,19 +91,27 @@
         </div>
         <div class="m-field">
           <label for="m-pay-pref">Payment</label>
-          <select id="m-pay-pref" class="m-input">
-            <option value="GCASH">GCash QR (InstaPay)</option>
-            <option value="CASH">Cash at Window</option>
-            <option value="EWALLET">Maya / E-Wallet</option>
-            <option value="CARD">Card</option>
-            <option value="VOUCHER">Voucher</option>
-          </select>
+          <div id="m-wallet-grid" class="m-wallet-grid" role="radiogroup" aria-label="Payment Method">
+            <button type="button" class="m-wallet-btn active" data-wallet="GCASH">
+              <span class="m-wallet-dot gcash"></span><span>GCash</span>
+            </button>
+            <button type="button" class="m-wallet-btn" data-wallet="MAYA">
+              <span class="m-wallet-dot maya"></span><span>Maya</span>
+            </button>
+            <button type="button" class="m-wallet-btn" data-wallet="MARIBANK">
+              <span class="m-wallet-dot maribank"></span><span>MariBank</span>
+            </button>
+            <button type="button" class="m-wallet-btn" data-wallet="CASH">
+              <span class="m-wallet-dot cash"></span><span>Cash</span>
+            </button>
+          </div>
+          <input id="m-pay-pref" type="hidden" value="GCASH" />
         </div>
 
         <div id="m-gcash-qr-box" class="m-qr-card hidden">
           <div class="m-qr-head">
             <div>
-              <div id="m-qr-provider" class="m-qr-title">GCash / InstaPay QR Ph</div>
+              <div id="m-qr-provider" class="m-qr-title">GCash / Maya / MariBank QR Ph</div>
               <div id="m-qr-account" class="m-qr-sub">MA***U D. · +63 945 889 ••••</div>
             </div>
             <div style="display: flex; gap: 6px;">
@@ -112,19 +120,19 @@
             </div>
           </div>
           <div class="m-qr-img-wrap">
-            <img id="m-qr-img" class="m-qr-img" src="/assets/gcash-qr-default.jpg" alt="Merchant GCash Payment QR" />
+            <img id="m-qr-img" class="m-qr-img" src="/assets/gcash-qr-default.jpg" alt="Merchant Payment QR Ph" />
           </div>
           <button id="btn-m-open-gcash" class="m-btn m-btn-gcash" type="button" style="width: 100%; min-height: 44px;">
-            Open GCash App
+            Proceed to GCash Payment Confirm
           </button>
           <div id="m-qr-instructions" class="m-qr-note"></div>
           <div class="m-field" style="margin-top: 4px;">
-            <label for="m-gcash-ref">GCash Ref # (optional)</label>
+            <label for="m-gcash-ref">Payment Ref # (optional)</label>
             <input id="m-gcash-ref" class="m-input" type="text" maxlength="48" placeholder="e.g. 1029 8841 7211" />
           </div>
           <label id="m-test-pay-wrap" class="m-test-pay-toggle hidden">
             <input id="m-test-pay-check" type="checkbox" />
-            <span>Run <strong>Test GCash Payment (Demo)</strong> immediately after submitting order</span>
+            <span>Run <strong>Demo Test Payment</strong> right after placing order</span>
           </label>
         </div>
 
@@ -134,7 +142,7 @@
         </div>
 
         <button id="btn-submit-preorder" class="m-btn m-btn-primary" type="button" style="width: 100%; min-height: 46px; font-size: 15px;">
-          Submit Order
+          Proceed to GCash Payment Confirm
         </button>
       </div>
     </section>
@@ -164,27 +172,32 @@
           <span id="t-total" class="money">₱0.00</span>
         </div>
 
-        <!-- Live GCash QR, Native GCash App Launch & Test Payment Box on Tracker -->
+        <!-- Live GCash / Maya / MariBank Payment Confirm Card on Tracker -->
         <div id="t-gcash-box" class="m-qr-card hidden">
           <div class="m-qr-head">
             <div>
-              <div id="t-qr-provider" class="m-qr-title">Pay via GCash QR</div>
+              <div id="t-qr-provider" class="m-qr-title">Confirm Payment</div>
               <div id="t-qr-account" class="m-qr-sub">MA***U D.</div>
             </div>
             <div style="display: flex; gap: 6px;">
               <button id="btn-t-save-qr" class="m-btn m-btn-soft" type="button" style="min-height: 34px; padding: 4px 10px; font-size: 12px;">Save QR</button>
-              <button id="btn-t-zoom-qr" class="m-btn m-btn-soft" type="button" style="min-height: 34px; padding: 4px 10px; font-size: 12px;">Zoom QR</button>
+              <button id="btn-t-zoom-qr" class="m-btn m-btn-soft" type="button" style="min-height: 34px; padding: 4px 10px; font-size: 12px;">Zoom</button>
             </div>
           </div>
           <div class="m-qr-img-wrap">
-            <img id="t-qr-img" class="m-qr-img" src="/assets/gcash-qr-default.jpg" alt="Merchant GCash Payment QR" />
+            <img id="t-qr-img" class="m-qr-img" src="/assets/gcash-qr-default.jpg" alt="Merchant Payment QR Ph" />
           </div>
           <button id="btn-t-open-gcash" class="m-btn m-btn-gcash" type="button" style="width: 100%; min-height: 46px; font-size: 15px;">
-            Open GCash App to Pay
+            Proceed to GCash Payment Confirm
           </button>
+          <div class="m-tracker-wallet-row">
+            <button id="btn-t-pay-gcash" class="m-btn m-btn-wallet gcash" type="button">GCash</button>
+            <button id="btn-t-pay-maya" class="m-btn m-btn-wallet maya" type="button">Maya</button>
+            <button id="btn-t-pay-maribank" class="m-btn m-btn-wallet maribank" type="button">MariBank</button>
+          </div>
           <div id="t-qr-instructions" class="m-qr-note"></div>
           <button id="btn-t-test-pay" class="m-btn m-btn-primary hidden" type="button" style="width: 100%; min-height: 44px;">
-            Run Test GCash Payment (Demo)
+            Run Demo Test Payment
           </button>
         </div>
 

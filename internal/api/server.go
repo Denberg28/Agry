@@ -163,7 +163,9 @@ func requiresLANPin(r *http.Request) bool {
 	if r.URL.Path == "/api/v1/preorder/orders" && r.Method == http.MethodPost {
 		return false
 	}
-	if strings.HasPrefix(r.URL.Path, "/api/v1/preorder/orders/") && strings.HasSuffix(r.URL.Path, "/test-pay") && r.Method == http.MethodPost {
+	if strings.HasPrefix(r.URL.Path, "/api/v1/preorder/orders/") &&
+		(strings.HasSuffix(r.URL.Path, "/test-pay") || strings.HasSuffix(r.URL.Path, "/checkout-session")) &&
+		r.Method == http.MethodPost {
 		return false
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/webhooks/") && r.Method == http.MethodPost {
@@ -306,6 +308,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/preorder/orders", s.handleCreatePreorder)
 	s.mux.HandleFunc("GET /api/v1/preorder/orders/{id}", s.handleTrackPreorder)
 	s.mux.HandleFunc("POST /api/v1/preorder/orders/{id}/test-pay", s.handlePreorderTestPay)
+	s.mux.HandleFunc("POST /api/v1/preorder/orders/{id}/checkout-session", s.handlePreorderCheckoutSession)
 
 	// API — Editable Merchant GCash / QR Ph Payment QR (synced to Online Ordering APK & Cashier POS)
 	s.mux.HandleFunc("GET /api/v1/payment-qr", s.handleGetPaymentQR)

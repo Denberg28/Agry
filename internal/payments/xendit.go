@@ -80,6 +80,18 @@ func (x *XenditAdapter) CreateSession(ctx context.Context, req CreateSessionRequ
 		"currency":    currency,
 		"description": req.Description,
 	}
+	switch strings.ToUpper(strings.TrimSpace(req.PaymentMethod)) {
+	case domain.MethodGCash:
+		body["payment_methods"] = []string{"GCASH"}
+	case domain.MethodEWallet:
+		body["payment_methods"] = []string{"PAYMAYA", "GCASH"}
+	case domain.MethodQRPh:
+		body["payment_methods"] = []string{"QRPH"}
+	}
+	if ret := strings.TrimSpace(req.ReturnURL); ret != "" {
+		body["success_redirect_url"] = ret
+		body["failure_redirect_url"] = ret
+	}
 	raw, _ := json.Marshal(body)
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, x.apiBase+"/v2/invoices", bytes.NewReader(raw))

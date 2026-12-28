@@ -11,12 +11,34 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Android 11+ (API 30+) package visibility so Agri Order can launch the installed GCash app -->
+    <!-- Android 11+ (API 30+) package visibility for GCash, Maya (PayMaya), and MariBank PH (SeaBank) -->
     <queries>
         <package android:name="com.globe.gcash.android" />
+        <package android:name="com.paymaya" />
+        <package android:name="ph.seabank.seabank" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="gcash" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="paymaya" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="maya" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="seabank" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="maribank" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="image/*" />
         </intent>
     </queries>
 

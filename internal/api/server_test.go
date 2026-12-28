@@ -766,3 +766,76 @@ func TestSplashConfigAndEditorLifecycle(t *testing.T) {
 		t.Fatalf("expected default splash after reset, got %+v", resetSp)
 	}
 }
+
+func TestPreorderWalletCheckoutSessionGCashMayaMariBank(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "agry-wallet-checkout.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	staticFS, err := web.StaticFS()
+	if err != nil {
+		t.Fatalf("web.StaticFS: %v", err)
+	}
+	srv := NewServer(config.Config{ListenAddr: "127.0.0.1:0", DBPath: dbPath}, st, events.NewBroker(), staticFS)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+
+	// 1. GET /api/v1/payment-qr includes live_gateway capability summary with GCASH, MAYA, MARIBANK.
+	resp, err := http.Get(ts.URL + "/api/v1/payment-qr")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/payment-qr failed: status=%v err=%v", resp, err)
+	}
+	var qrResp map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&qrResp)
+	resp.Body.Close()
+	gw, ok := qrResp["live_gateway"].(map[string]any)
+	if !ok || gw["available"] != false {
+		t.Fatalf("expected live_gateway.available=false when no live keys configured, got %+v", qrResp["live_gateway"])
+	}
+
+	// 2. Create a customer preorder and test /checkout-session auth + GCASH/MAYA/MARIBANK static_qr fallback.
+	prods, err := st.ListProducts(t.Context(), false)
+	if err != nil || len(prods) == 0 {
+		t.Fatalf("ListProducts: %v", err)
+	}
+	orderBody := `{"client_request_id":"wallet-chk-01","customer_name":"Ana Buyer","pickup_slot":"ASAP","payment_preferred":"GCASH","items":[{"product_id":` + strconv.FormatInt(prods[0].ID, 10) + `,"qty_milli":1000}]}`
+	resp, err = http.Post(ts.URL+"/api/v1/preorder/orders", "application/json", strings.NewReader(orderBody))
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST preorder failed: status=%v err=%v", resp, err)
+	}
+	var ord map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&ord)
+	resp.Body.Close()
+	oid := int64(ord["id"].(float64))
+	tok := ord["tracker_token"].(string)
+
+	// Bad tracker token MUST be rejected with 403.
+	badReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/preorder/orders/"+strconv.FormatInt(oid, 10)+"/checkout-session", strings.NewReader(`{"wallet":"MAYA"}`))
+	badReq.Header.Set("Content-Type", "application/json")
+	badReq.Header.Set("X-Agry-Tracker-Token", "bad-token")
+	resp, err = http.DefaultClient.Do(badReq)
+	if err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for invalid tracker_token checkout-session, got status=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
+
+	// Valid tracker token returns static_qr fallback for GCASH, MAYA, and MARIBANK when no live gateway keys are set.
+	for _, w := range []string{"GCASH", "MAYA", "MARIBANK"} {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/preorder/orders/"+strconv.FormatInt(oid, 10)+"/checkout-session", strings.NewReader(`{"wallet":"`+w+`","return_url":"https://agry-pos.agridrivethru.workers.dev/preorder?paid=1"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Agry-Tracker-Token", tok)
+		resp, err = http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("checkout-session (%s) failed: status=%v err=%v", w, resp, err)
+		}
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		if out["mode"] != "static_qr" || out["wallet"] != w || out["qr_image_url"] != "/assets/gcash-qr-default.jpg" {
+			t.Fatalf("unexpected checkout-session response for %s: %+v", w, out)
+		}
+	}
+}

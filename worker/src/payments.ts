@@ -4,7 +4,7 @@
 import { constantTimeEqualStrings, logSystemAudit } from "./auth";
 import { normalizeActor, sanitizePlainText, validatePaymentMethod } from "./domain";
 import { generateQRSVG } from "./interop";
-import { getOrder } from "./orders";
+import { getOrder, getPaymentQRConfig, getPreorderByToken } from "./orders";
 import { getSettings } from "./products";
 import { businessDateUTC, Env, HttpError, nowUTC } from "./types";
 
@@ -809,3 +809,278 @@ export function exportPaymentsCSV(txs: PaymentTransaction[]): string {
   }
   return lines.join("\n") + "\n";
 }
+
+function normalizePreorderWallet(raw?: string): { wallet: "GCASH" | "MAYA" | "MARIBANK"; method: "GCASH" | "EWALLET" | "QRPH" } {
+  const up = String(raw || "").trim().toUpperCase();
+  if (up === "MAYA" || up === "PAYMAYA" || up === "EWALLET") {
+    return { wallet: "MAYA", method: "EWALLET" };
+  }
+  if (up === "MARIBANK" || up === "SEABANK" || up === "QRPH") {
+    return { wallet: "MARIBANK", method: "QRPH" };
+  }
+  return { wallet: "GCASH", method: "GCASH" };
+}
+
+export async function getLiveGatewaySummary(env: Env): Promise<{
+  available: boolean;
+  primary_provider: string;
+  providers: string[];
+  supported_wallets: string[];
+}> {
+  const { providers } = await listPaymentProviders(env);
+  const configuredLive = providers.filter((p) => p.online && p.name !== "sandbox" && p.configured && p.available);
+  return {
+    available: configuredLive.length > 0,
+    primary_provider: configuredLive[0]?.name || "",
+    providers: configuredLive.map((p) => p.name),
+    supported_wallets: ["GCASH", "MAYA", "MARIBANK"],
+  };
+}
+
+async function createLiveGatewayCheckoutURL(
+  env: Env,
+  providerName: string,
+  wallet: "GCASH" | "MAYA" | "MARIBANK",
+  ord: { id: number; queue_number: string; claim_code?: string; total_cents: number },
+  currency: string,
+  returnUrl: string
+): Promise<{ sessionId: string; ref: string; checkoutUrl: string; qrPayload: string } | null> {
+  const desc = `Agri Drive Thru Order ${ord.claim_code || ord.queue_number} (${wallet})`;
+  const safeReturn = returnUrl && (returnUrl.startsWith("http://") || returnUrl.startsWith("https://")) ? returnUrl : "";
+
+  if (providerName === "paymongo") {
+    const key = (env.AGRY_PAYMONGO_SECRET_KEY || "").trim();
+    if (!key) return null;
+    const ref = `AGRY-PM-${ord.id}-${randomHex(4)}`;
+    const pmTypes = wallet === "GCASH" ? ["gcash"] : wallet === "MAYA" ? ["paymaya"] : ["qrph"];
+    const attrs: Record<string, unknown> = {
+      send_email_receipt: false,
+      show_description: true,
+      show_line_items: true,
+      description: desc,
+      reference_number: ref,
+      payment_method_types: pmTypes,
+      line_items: [{ currency, amount: ord.total_cents, name: desc, quantity: 1 }],
+    };
+    if (safeReturn) {
+      attrs.success_url = safeReturn;
+      attrs.cancel_url = safeReturn;
+    }
+    const resp = await fetch("https://api.paymongo.com/v1/checkout_sessions", {
+      method: "POST",
+      headers: {
+        Authorization: "Basic " + btoa(`${key}:`),
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ data: { attributes: attrs } }),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json().catch(() => ({}))) as {
+      data?: { id?: string; attributes?: { checkout_url?: string; reference_number?: string } };
+    };
+    const checkoutUrl = String(data?.data?.attributes?.checkout_url || "").trim();
+    if (!data?.data?.id || !checkoutUrl) return null;
+    return {
+      sessionId: data.data.id,
+      ref: data.data.attributes?.reference_number || ref,
+      checkoutUrl,
+      qrPayload: checkoutUrl,
+    };
+  }
+
+  if (providerName === "maya") {
+    const pub = (env.AGRY_MAYA_PUBLIC_KEY || "").trim();
+    if (!pub) return null;
+    const ref = `AGRY-MY-${ord.id}-${randomHex(4)}`;
+    const base = pub.startsWith("pk-") && !pub.includes("sandbox") ? "https://pg.paymaya.com" : "https://pg-sandbox.paymaya.com";
+    const body: Record<string, unknown> = {
+      totalAmount: { value: (ord.total_cents / 100).toFixed(2), currency },
+      requestReferenceNumber: ref,
+    };
+    if (safeReturn) {
+      body.redirectUrl = { success: safeReturn, failure: safeReturn, cancel: safeReturn };
+    }
+    const resp = await fetch(`${base}/checkout/v1/checkouts`, {
+      method: "POST",
+      headers: {
+        Authorization: "Basic " + btoa(`${pub}:`),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) return null;
+    const out = (await resp.json().catch(() => ({}))) as { checkoutId?: string; redirectUrl?: string; qrCode?: string };
+    const checkoutUrl = String(out?.redirectUrl || "").trim();
+    if (!out?.checkoutId || !checkoutUrl) return null;
+    return {
+      sessionId: out.checkoutId,
+      ref,
+      checkoutUrl,
+      qrPayload: String(out.qrCode || checkoutUrl),
+    };
+  }
+
+  if (providerName === "xendit") {
+    const key = (env.AGRY_XENDIT_SECRET_KEY || "").trim();
+    if (!key) return null;
+    const ref = `AGRY-XD-${ord.id}-${randomHex(4)}`;
+    const methods = wallet === "GCASH" ? ["GCASH"] : wallet === "MAYA" ? ["PAYMAYA"] : ["QRPH"];
+    const body: Record<string, unknown> = {
+      external_id: ref,
+      amount: Number((ord.total_cents / 100).toFixed(2)),
+      currency,
+      description: desc,
+      payment_methods: methods,
+    };
+    if (safeReturn) {
+      body.success_redirect_url = safeReturn;
+      body.failure_redirect_url = safeReturn;
+    }
+    const resp = await fetch("https://api.xendit.co/v2/invoices", {
+      method: "POST",
+      headers: {
+        Authorization: "Basic " + btoa(`${key}:`),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) return null;
+    const out = (await resp.json().catch(() => ({}))) as { id?: string; external_id?: string; invoice_url?: string; qr_string?: string };
+    const checkoutUrl = String(out?.invoice_url || "").trim();
+    if (!out?.id || !checkoutUrl) return null;
+    return {
+      sessionId: out.id,
+      ref: out.external_id || ref,
+      checkoutUrl,
+      qrPayload: String(out.qr_string || checkoutUrl),
+    };
+  }
+
+  return null;
+}
+
+export async function createPreorderCheckoutSession(
+  env: Env,
+  orderId: number,
+  trackerToken: string,
+  input: { wallet?: string; return_url?: string }
+): Promise<Record<string, unknown>> {
+  const ord = await getPreorderByToken(env.DB, orderId, trackerToken);
+  if (ord.payment_status === "PAID") {
+    return {
+      mode: "already_paid",
+      order_id: ord.id,
+      amount_cents: ord.total_cents,
+    };
+  }
+  const { wallet, method } = normalizePreorderWallet(input.wallet);
+  const qrCfg = await getPaymentQRConfig(env.DB);
+  const { offline_mode, providers } = await listPaymentProviders(env);
+
+  let chosenName = "";
+  if (!offline_mode) {
+    const orderPref = wallet === "MAYA" ? ["maya", "paymongo", "xendit"] : ["paymongo", "xendit", "maya"];
+    for (const name of orderPref) {
+      const p = providers.find((x) => x.name === name && x.configured && x.available && x.supported_methods.includes(method));
+      if (p) {
+        chosenName = p.name;
+        break;
+      }
+    }
+  }
+
+  if (!chosenName) {
+    return {
+      mode: "static_qr",
+      wallet,
+      order_id: ord.id,
+      claim_code: ord.claim_code,
+      amount_cents: ord.total_cents,
+      qr_image_url: qrCfg.image_url,
+      provider_label: qrCfg.provider_label,
+      account_name: qrCfg.account_name,
+      mobile_mask: qrCfg.mobile_mask,
+      instructions: qrCfg.instructions,
+    };
+  }
+
+  const settings = await getSettings(env.DB);
+  const currency = settings.currency_code || "PHP";
+  const live = await createLiveGatewayCheckoutURL(
+    env,
+    chosenName,
+    wallet,
+    ord,
+    currency,
+    String(input.return_url || "").trim()
+  ).catch(() => null);
+
+  if (!live) {
+    return {
+      mode: "static_qr",
+      wallet,
+      order_id: ord.id,
+      claim_code: ord.claim_code,
+      amount_cents: ord.total_cents,
+      qr_image_url: qrCfg.image_url,
+      provider_label: qrCfg.provider_label,
+      account_name: qrCfg.account_name,
+      mobile_mask: qrCfg.mobile_mask,
+      instructions: qrCfg.instructions,
+      gateway_notice: "Live gateway temporarily unavailable; showing Merchant QR Ph.",
+    };
+  }
+
+  const now = nowUTC();
+  const expStr = new Date(Date.now() + 600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const idemKey = `pre-chk-${ord.id}-${wallet}-${Math.floor(Date.now() / 30000)}`;
+  const ins = await env.DB.prepare(
+    `INSERT INTO payment_transactions (
+       order_id, business_date, idempotency_key, provider, payment_method, status,
+       amount_cents, refunded_cents, currency, amount_tendered_cents, change_cents,
+       provider_session_id, provider_payment_id, provider_reference,
+       checkout_url, qr_payload, failure_reason, expires_at, paid_at,
+       created_by, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, 'AWAITING_PAYMENT', ?, 0, ?, 0, 0, ?, '', ?, ?, ?, '', ?, '', ?, ?, ?);`
+  )
+    .bind(
+      ord.id,
+      businessDateUTC(),
+      idemKey,
+      chosenName,
+      method,
+      ord.total_cents,
+      currency,
+      live.sessionId,
+      live.ref,
+      live.checkoutUrl,
+      live.qrPayload,
+      expStr,
+      `online:${wallet}`,
+      now,
+      now
+    )
+    .run();
+  const newPayId = Number(ins.meta.last_row_id);
+
+  await env.DB.prepare(
+    "INSERT INTO audit_events (order_id, action, actor, detail, created_at) VALUES (?, 'PAYMENT_SESSION_CREATED', ?, ?, ?);"
+  )
+    .bind(ord.id, `online:${wallet}`, `payment_id=${newPayId} provider=${chosenName} wallet=${wallet} ref=${live.ref}`, now)
+    .run();
+
+  return {
+    mode: "gateway",
+    wallet,
+    provider: chosenName,
+    payment_id: newPayId,
+    order_id: ord.id,
+    claim_code: ord.claim_code,
+    amount_cents: ord.total_cents,
+    checkout_url: live.checkoutUrl,
+    qr_payload: live.qrPayload,
+    status: "AWAITING_PAYMENT",
+  };
+}
+

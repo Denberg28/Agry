@@ -8,6 +8,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -95,6 +96,8 @@ public class StationActivity extends Activity {
     private static final int DISCOVERY_UDP_PORT = 8788;
     private static final String DISCOVERY_MAGIC = "AGRY_DISCOVER";
     private static final String GCASH_PACKAGE = "com.globe.gcash.android";
+    private static final String MAYA_PACKAGE = "com.paymaya";
+    private static final String MARIBANK_PACKAGE = "ph.seabank.seabank";
     private static final long RESUME_SPLASH_IDLE_MS = 15L * 60L * 1000L;
 
     // Soft Sage & Eucalyptus palette matching tokens.css
@@ -494,20 +497,22 @@ public class StationActivity extends Activity {
                 if ("http".equals(scheme) || "https".equals(scheme)) {
                     return false;
                 }
-                // Handle gcash://, intent://, market://, tel:, mailto: via native Android Intents
+                // Preserve full payment-confirm deep-link URIs (e.g. PayMongo/Maya/Xendit gcash://... token URLs)
+                // so Android jumps straight to the wallet's Payment Confirm screen instead of only the app home screen!
                 try {
-                    if ("gcash".equals(scheme)) {
-                        launchGCashAppNow();
-                        return true;
-                    }
                     Intent intent = "intent".equals(scheme)
                             ? Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
                             : new Intent(Intent.ACTION_VIEW, uri);
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivity(intent);
+                    return true;
                 } catch (Exception ignored) {
                     if ("gcash".equals(scheme)) {
-                        launchGCashAppNow();
+                        launchWalletAppNow("GCASH");
+                    } else if ("paymaya".equals(scheme) || "maya".equals(scheme)) {
+                        launchWalletAppNow("MAYA");
+                    } else if ("seabank".equals(scheme) || "maribank".equals(scheme)) {
+                        launchWalletAppNow("MARIBANK");
                     }
                 }
                 return true;
@@ -1074,17 +1079,26 @@ public class StationActivity extends Activity {
         @JavascriptInterface
         public void savePaymentQR(String qrSource) {
             bgExecutor.execute(() -> {
-                final boolean saved = saveQrToGallery(qrSource);
+                final Uri savedUri = saveQrToGalleryUri(qrSource);
                 mainHandler.post(() -> Toast.makeText(
                         StationActivity.this,
-                        saved ? "GCash QR saved to Gallery (Pictures/AgriDriveThru)" : "Could not save QR — use Zoom QR & screenshot.",
+                        savedUri != null ? "Payment QR saved to Gallery (Pictures/AgriDriveThru)" : "Could not save QR — use Zoom QR & screenshot.",
                         Toast.LENGTH_LONG).show());
             });
         }
 
         @JavascriptInterface
         public void openGCash(String amountText, String qrSource, String noteText) {
+            openWalletPayment("GCASH", "", amountText, qrSource, noteText);
+        }
+
+        @JavascriptInterface
+        public void openWalletPayment(String walletCode, String checkoutUrl, String amountText, String qrSource, String noteText) {
+            final String wallet = normalizeWalletCode(walletCode);
+            final String label = walletDisplayName(wallet);
             final String cleanAmount = sanitizeAmountForClipboard(amountText);
+            final String liveUrl = checkoutUrl == null ? "" : checkoutUrl.trim();
+
             mainHandler.post(() -> {
                 if (!cleanAmount.isEmpty()) {
                     try {
@@ -1096,35 +1110,110 @@ public class StationActivity extends Activity {
                     }
                 }
             });
-            bgExecutor.execute(() -> {
-                final boolean saved = saveQrToGallery(qrSource);
+
+            // Path A: Live payment gateway checkout URL (PayMongo / Maya / Xendit) —
+            // opens the signed checkout page in WebView so gcash:// / paymaya:// / seabank://
+            // redirects land straight on the wallet's Payment Confirm screen with exact amount locked!
+            if (liveUrl.startsWith("https://") || liveUrl.startsWith("http://")) {
                 mainHandler.post(() -> {
-                    String msg = "Opening GCash app...";
-                    if (!cleanAmount.isEmpty() && saved) {
-                        msg = "Copied PHP " + cleanAmount + " & saved QR to Gallery — Opening GCash!";
+                    Toast.makeText(StationActivity.this, "Proceeding to " + label + " Payment Confirm...", Toast.LENGTH_SHORT).show();
+                    if (webView != null) {
+                        webView.loadUrl(liveUrl);
+                    }
+                });
+                return;
+            }
+
+            // Path B: Free Static Merchant QR Ph mode —
+            // saves QR via zero-permission MediaStore, copies exact amount, then tries direct
+            // Android ACTION_SEND (image/*) into the selected wallet app (GCash / Maya / MariBank)
+            // before falling back to launching the wallet directly.
+            bgExecutor.execute(() -> {
+                final Uri savedUri = saveQrToGalleryUri(qrSource);
+                mainHandler.post(() -> {
+                    String pkg = walletPackageName(wallet);
+                    boolean sharedToWallet = savedUri != null && tryShareQrDirectlyToWallet(pkg, savedUri, cleanAmount, noteText);
+                    if (sharedToWallet) {
+                        String msg = !cleanAmount.isEmpty()
+                                ? "Sent QR to " + label + " & copied PHP " + cleanAmount + " — Confirm payment!"
+                                : "Sent QR to " + label + " — Confirm payment!";
+                        Toast.makeText(StationActivity.this, msg, Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    String msg = "Opening " + label + "...";
+                    if (!cleanAmount.isEmpty() && savedUri != null) {
+                        msg = "Copied PHP " + cleanAmount + " & saved QR — Tap QR Upload in " + label + " to Confirm!";
                     } else if (!cleanAmount.isEmpty()) {
-                        msg = "Copied PHP " + cleanAmount + " — Opening GCash!";
-                    } else if (saved) {
-                        msg = "QR saved to Gallery — Opening GCash!";
+                        msg = "Copied PHP " + cleanAmount + " — Opening " + label + "!";
+                    } else if (savedUri != null) {
+                        msg = "QR saved to Gallery — Tap QR Upload in " + label + " to Confirm!";
                     }
                     Toast.makeText(StationActivity.this, msg, Toast.LENGTH_LONG).show();
-                    launchGCashAppNow();
+                    launchWalletAppNow(wallet);
                 });
             });
         }
     }
 
-    // Android — Native GCash app launcher & zero-permission MediaStore QR save
-    private String sanitizeAmountForClipboard(String raw) {
-        if (raw == null) return "";
-        String cleaned = raw.replaceAll("[^0-9.]", "").trim();
-        return cleaned;
+    // Android — Native GCash / Maya / MariBank wallet launchers & zero-permission MediaStore QR handoff
+    private String normalizeWalletCode(String raw) {
+        if (raw == null) return "GCASH";
+        String up = raw.trim().toUpperCase();
+        if ("MAYA".equals(up) || "PAYMAYA".equals(up) || "EWALLET".equals(up)) return "MAYA";
+        if ("MARIBANK".equals(up) || "SEABANK".equals(up) || "QRPH".equals(up)) return "MARIBANK";
+        return "GCASH";
     }
 
-    private void launchGCashAppNow() {
+    private String walletPackageName(String wallet) {
+        if ("MAYA".equals(wallet)) return MAYA_PACKAGE;
+        if ("MARIBANK".equals(wallet)) return MARIBANK_PACKAGE;
+        return GCASH_PACKAGE;
+    }
+
+    private String walletDisplayName(String wallet) {
+        if ("MAYA".equals(wallet)) return "Maya";
+        if ("MARIBANK".equals(wallet)) return "MariBank";
+        return "GCash";
+    }
+
+    private String walletSchemeUri(String wallet) {
+        if ("MAYA".equals(wallet)) return "paymaya://";
+        if ("MARIBANK".equals(wallet)) return "seabank://";
+        return "gcash://";
+    }
+
+    private String sanitizeAmountForClipboard(String raw) {
+        if (raw == null) return "";
+        return raw.replaceAll("[^0-9.]", "").trim();
+    }
+
+    private boolean tryShareQrDirectlyToWallet(String pkg, Uri qrUri, String cleanAmount, String noteText) {
+        if (pkg == null || pkg.isEmpty() || qrUri == null) return false;
         try {
-            // 1. Most reliable on PH Android devices: direct launch intent for com.globe.gcash.android
-            Intent launch = getPackageManager().getLaunchIntentForPackage(GCASH_PACKAGE);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("image/*");
+            send.putExtra(Intent.EXTRA_STREAM, qrUri);
+            if (cleanAmount != null && !cleanAmount.isEmpty()) {
+                send.putExtra(Intent.EXTRA_TEXT, "Agri Drive Thru PHP " + cleanAmount + (noteText != null && !noteText.isEmpty() ? " (" + noteText + ")" : ""));
+            }
+            send.setPackage(pkg);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            List<ResolveInfo> handlers = getPackageManager().queryIntentActivities(send, 0);
+            if (handlers != null && !handlers.isEmpty()) {
+                startActivity(send);
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private void launchWalletAppNow(String walletCode) {
+        String wallet = normalizeWalletCode(walletCode);
+        String pkg = walletPackageName(wallet);
+        String label = walletDisplayName(wallet);
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
             if (launch != null) {
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(launch);
@@ -1133,23 +1222,21 @@ public class StationActivity extends Activity {
         } catch (Exception ignored) {
         }
         try {
-            // 2. Fallback: gcash:// deep link
-            Intent deep = new Intent(Intent.ACTION_VIEW, Uri.parse("gcash://"));
+            Intent deep = new Intent(Intent.ACTION_VIEW, Uri.parse(walletSchemeUri(wallet)));
             deep.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(deep);
             return;
         } catch (Exception ignored) {
         }
         try {
-            // 3. Not installed: open GCash on Google Play Store
-            Toast.makeText(this, "GCash app not detected — opening Google Play Store.", Toast.LENGTH_LONG).show();
-            Intent market = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + GCASH_PACKAGE));
+            Toast.makeText(this, label + " app not detected — opening Google Play Store.", Toast.LENGTH_LONG).show();
+            Intent market = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg));
             market.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(market);
         } catch (Exception ignored) {
             try {
                 Intent web = new Intent(Intent.ACTION_VIEW,
-                        Uri.parse("https://play.google.com/store/apps/details?id=" + GCASH_PACKAGE));
+                        Uri.parse("https://play.google.com/store/apps/details?id=" + pkg));
                 web.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(web);
             } catch (Exception ignored2) {
@@ -1157,15 +1244,15 @@ public class StationActivity extends Activity {
         }
     }
 
-    private boolean saveQrToGallery(String qrSource) {
-        if (qrSource == null || qrSource.trim().isEmpty()) return false;
+    private Uri saveQrToGalleryUri(String qrSource) {
+        if (qrSource == null || qrSource.trim().isEmpty()) return null;
         if (Build.VERSION.SDK_INT < 29) {
             // Android 10+ (API 29+) supports zero-permission MediaStore gallery writes.
-            return false;
+            return null;
         }
         try {
             byte[] imageBytes = fetchOrDecodeImageBytes(qrSource.trim());
-            if (imageBytes == null || imageBytes.length < 64) return false;
+            if (imageBytes == null || imageBytes.length < 64) return null;
 
             String mime = "image/jpeg";
             String ext = ".jpg";
@@ -1178,24 +1265,24 @@ public class StationActivity extends Activity {
             }
 
             ContentValues values = new ContentValues();
-            values.put(MediaStore.Images.Media.DISPLAY_NAME, "AgriDriveThru-GCash-QR-" + System.currentTimeMillis() + ext);
+            values.put(MediaStore.Images.Media.DISPLAY_NAME, "AgriDriveThru-QR-" + System.currentTimeMillis() + ext);
             values.put(MediaStore.Images.Media.MIME_TYPE, mime);
             values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/AgriDriveThru");
             values.put(MediaStore.Images.Media.IS_PENDING, 1);
 
             Uri itemUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-            if (itemUri == null) return false;
+            if (itemUri == null) return null;
             try (OutputStream out = getContentResolver().openOutputStream(itemUri)) {
-                if (out == null) return false;
+                if (out == null) return null;
                 out.write(imageBytes);
                 out.flush();
             }
             values.clear();
             values.put(MediaStore.Images.Media.IS_PENDING, 0);
             getContentResolver().update(itemUri, values, null, null);
-            return true;
+            return itemUri;
         } catch (Exception ignored) {
-            return false;
+            return null;
         }
     }
 
@@ -1244,6 +1331,14 @@ public class StationActivity extends Activity {
         if (setupPanel.getVisibility() == View.VISIBLE && !activeHubUrl.isEmpty()) {
             hideSetupPanel();
             return;
+        }
+        // If customer is on a PayMongo / Maya / Xendit payment checkout page, Back returns to Agri Order cleanly
+        if (webView != null && webView.canGoBack()) {
+            String curUrl = webView.getUrl();
+            if (curUrl != null && !activeHubUrl.isEmpty() && !curUrl.startsWith(activeHubUrl)) {
+                webView.goBack();
+                return;
+            }
         }
         long now = System.currentTimeMillis();
         if (now - lastBackPressMs < 2000L) {

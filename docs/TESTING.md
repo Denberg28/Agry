@@ -223,6 +223,12 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
   - Live Cloudflare Worker deployment (`npx wrangler deploy`) to `https://agry-pos.agridrivethru.workers.dev` — **PASS**.
   - `VERSION=1.0.0-rc.18 VERSION_CODE=10018 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for all 4 APKs with 3-layer UDP+LAN auto-heal reconnect, idle resume splash hook, and minimal Station Menu UI).
   - Physical Android restart/DHCP IP-change field test, Shopee splash visual verification on phone/tablets, and Windows booth HIL remain **PENDING FIELD VALIDATION** (`-rc.18` prerelease tier retained until physical sign-off).
+- **2026-12-28 (`v1.0.0-rc.19`, GCash, Maya & MariBank Payment Confirm Checkout & Direct QR Handoff):**
+  - `gofmt -l .` (clean), `go vet ./...`, `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...`, and `go test -race -count=1 ./...` — **PASS** across all 9 tested Go packages, including new `TestPreorderWalletCheckoutSessionGCashMayaMariBank` (verifying `live_gateway` status in `GET /api/v1/payment-qr`, `403` rejection on invalid `X-Agry-Tracker-Token`, and `static_qr` fallback for `GCASH`, `MAYA`, `MARIBANK`).
+  - `node --check` (all 10 JS files), `npm run typecheck`, `npm test` (14/14 Vitest PASS), `npm run db:migrate:local`, `npm run build`, and live dual-runtime `npm run test:contract` — **PASS**.
+  - Live Cloudflare Worker deployment (`npx wrangler deploy`) to `https://agry-pos.agridrivethru.workers.dev` — **PASS**.
+  - `VERSION=1.0.0-rc.19 VERSION_CODE=10019 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for all 4 APKs with `com.globe.gcash.android`, `com.paymaya`, `ph.seabank.seabank` queries, payment-token-preserving `shouldOverrideUrlLoading`, and `openWalletPayment` / `ACTION_SEND` `image/*` handoff).
+  - Physical Android phone validation of GCash / Maya / MariBank handoff (and live PayMongo/Maya/Xendit gateway Payment Confirm redirect once merchant API keys are configured via `wrangler secret put`) remains **PENDING FIELD VALIDATION** (`-rc.19` prerelease tier retained until physical sign-off).
 
 
 

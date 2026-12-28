@@ -99,24 +99,29 @@ func (p *PayMongoAdapter) CreateSession(ctx context.Context, req CreateSessionRe
 		desc = fmt.Sprintf("Agry Order %s", req.QueueNumber)
 	}
 
+	attrs := map[string]any{
+		"send_email_receipt":   false,
+		"show_description":     true,
+		"show_line_items":      true,
+		"description":          desc,
+		"reference_number":     ref,
+		"payment_method_types": mapPayMongoMethod(req.PaymentMethod),
+		"line_items": []map[string]any{
+			{
+				"currency": currency,
+				"amount":   req.AmountCents,
+				"name":     desc,
+				"quantity": 1,
+			},
+		},
+	}
+	if ret := strings.TrimSpace(req.ReturnURL); ret != "" {
+		attrs["success_url"] = ret
+		attrs["cancel_url"] = ret
+	}
 	body := map[string]any{
 		"data": map[string]any{
-			"attributes": map[string]any{
-				"send_email_receipt":   false,
-				"show_description":     true,
-				"show_line_items":      true,
-				"description":          desc,
-				"reference_number":     ref,
-				"payment_method_types": mapPayMongoMethod(req.PaymentMethod),
-				"line_items": []map[string]any{
-					{
-						"currency": currency,
-						"amount":   req.AmountCents,
-						"name":     desc,
-						"quantity": 1,
-					},
-				},
-			},
+			"attributes": attrs,
 		},
 	}
 	raw, _ := json.Marshal(body)

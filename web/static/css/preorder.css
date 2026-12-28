@@ -758,3 +758,75 @@ button {
   border-radius: 8px;
 }
 
+/* PH Wallet Selector (GCash, Maya, MariBank, Cash) */
+.m-wallet-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.m-wallet-btn {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--ui-border-strong);
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  font-size: 13.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.m-wallet-btn.active {
+  border-color: var(--green-900);
+  background: var(--green-50);
+  color: var(--green-950);
+  box-shadow: 0 0 0 2px rgba(38, 70, 56, 0.14);
+}
+
+.m-wallet-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.m-wallet-dot.gcash { background: #007dfe; }
+.m-wallet-dot.maya { background: #00b25a; }
+.m-wallet-dot.maribank { background: #ea580c; }
+.m-wallet-dot.cash { background: #264638; }
+
+.m-btn-gcash.wallet-maya {
+  background: #00a854;
+  border-color: #008c45;
+  color: #ffffff;
+}
+
+.m-btn-gcash.wallet-maribank {
+  background: #ea580c;
+  border-color: #c2410c;
+  color: #ffffff;
+}
+
+.m-tracker-wallet-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.m-btn-wallet {
+  min-height: 38px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  font-weight: 800;
+  border-radius: 9px;
+  color: #ffffff;
+  border: 0;
+}
+.m-btn-wallet.gcash { background: #007dfe; }
+.m-btn-wallet.maya { background: #00a854; }
+.m-btn-wallet.maribank { background: #ea580c; }
+
+

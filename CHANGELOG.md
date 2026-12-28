@@ -2,6 +2,18 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.19] — 2026-12-28 (Commercial Release Candidate — GCash, Maya & MariBank Payment Confirm Checkout, Live Gateway Deep-Link Token Preservation & Direct QR Share Handoff)
+
+### Added
+- **GCash, Maya (PayMaya) & MariBank (SeaBank PH) Payment Confirm Checkout (`web/static/preorder.html`, `web/static/css/preorder.css`, `web/static/js/preorder.js`, `internal/api/payment_qr.go`, `internal/api/server.go`, `worker/src/payments.ts`, `worker/src/index.ts`)**:
+  - Upgraded **Agri Order** checkout with dedicated **GCash**, **Maya**, **MariBank**, and **Cash** wallet selector cards plus 3 quick wallet buttons on the live Order Tracker.
+  - Added tracker-token-gated `POST /api/v1/preorder/orders/{id}/checkout-session` across BOTH **Cloudflare Workers + D1** (with live `fetch()` adapters for **PayMongo**, **Maya Business**, and **Xendit**) and **Go/SQLite** (`internal/payments/paymongo.go`, `maya.go`, `xendit.go` updated to forward `return_url` / `success_url` / `cancel_url` back to `/preorder?paid=1`).
+  - When live gateway credentials (`AGRY_PAYMONGO_SECRET_KEY`, `AGRY_MAYA_PUBLIC_KEY` + `AGRY_MAYA_SECRET_KEY`, or `AGRY_XENDIT_SECRET_KEY`) are configured, tapping **Pay with GCash / Maya / MariBank** creates a real signed checkout session and redirects straight to the wallet's **Payment Confirm** screen with the exact ₱ total locked in. When running in free static Merchant QR Ph mode (no gateway API key), smoothly falls back to `mode: "static_qr"` with direct QR handoff.
+- **Android APK Multi-Wallet Deep-Link Preservation & Direct QR Share (`android/template/AndroidManifest.xml`, `android/template/src/StationActivity.java`)**:
+  - Declared Android 11–15 `<queries>` for **GCash** (`com.globe.gcash.android`), **Maya** (`com.paymaya`), **MariBank PH** (`ph.seabank.seabank`), their URI schemes (`gcash://`, `paymaya://`, `maya://`, `seabank://`, `maribank://`), and `ACTION_SEND` `image/*`.
+  - Fixed `shouldOverrideUrlLoading` to dispatch the **exact payment-confirm URI + token** via `Intent.ACTION_VIEW` instead of stripping it to the wallet home screen, and added `WebView.goBack()` handling on external gateway pages.
+  - Added `window.AgriTablet.openWalletPayment(wallet, checkoutUrl, amount, qrSource, note)` supporting both live gateway checkout URLs and direct zero-permission `MediaStore` + `ACTION_SEND` (`image/*`) QR handoff into GCash, Maya, or MariBank with clean package-launch fallback.
+
 ## [1.0.0-rc.18] — 2026-12-28 (Commercial Release Candidate — Auto-Heal Restart Reconnect UDP Beacon, Shopee-Style Splash Presets & Minimal Role-Focused UI)
 
 ### Added

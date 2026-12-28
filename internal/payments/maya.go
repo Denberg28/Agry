@@ -91,6 +91,13 @@ func (m *MayaAdapter) CreateSession(ctx context.Context, req CreateSessionReques
 		},
 		"requestReferenceNumber": ref,
 	}
+	if ret := strings.TrimSpace(req.ReturnURL); ret != "" {
+		body["redirectUrl"] = map[string]string{
+			"success": ret,
+			"failure": ret,
+			"cancel":  ret,
+		}
+	}
 	raw, _ := json.Marshal(body)
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, m.apiBase+"/checkout/v1/checkouts", bytes.NewReader(raw))

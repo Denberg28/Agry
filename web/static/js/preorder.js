@@ -108,54 +108,137 @@ function savePaymentQRImage() {
   showToast("GCash QR downloaded — upload it in the GCash app.");
 }
 
-function openGCashApp(amountText, noteText = "") {
+const WALLET_META = {
+  GCASH: { label: "GCash", pkg: "com.globe.gcash.android", scheme: "gcash", method: "GCASH", btnCls: "" },
+  MAYA: { label: "Maya", pkg: "com.paymaya", scheme: "paymaya", method: "EWALLET", btnCls: "wallet-maya" },
+  MARIBANK: { label: "MariBank", pkg: "ph.seabank.seabank", scheme: "seabank", method: "QRPH", btnCls: "wallet-maribank" },
+};
+
+function getSelectedWallet() {
+  const raw = ($("m-pay-pref") && $("m-pay-pref").value) || "GCASH";
+  const up = String(raw).toUpperCase();
+  if (up === "MAYA" || up === "MARIBANK" || up === "CASH") return up;
+  return "GCASH";
+}
+
+function setSelectedWallet(wallet) {
+  const clean = ["GCASH", "MAYA", "MARIBANK", "CASH"].includes(wallet) ? wallet : "GCASH";
+  if ($("m-pay-pref")) $("m-pay-pref").value = clean;
+  for (const btn of document.querySelectorAll("#m-wallet-grid .m-wallet-btn")) {
+    btn.classList.toggle("active", btn.dataset.wallet === clean);
+  }
+  state.selectedWallet = clean;
+  renderCheckoutGCashQR();
+}
+
+function openWalletPaymentApp(wallet, amountText, noteText = "", checkoutUrl = "") {
+  const code = WALLET_META[wallet] ? wallet : "GCASH";
+  const meta = WALLET_META[code];
   const qr = state.paymentQR || {};
   const src = qr.image_url || "/assets/gcash-qr-default.jpg";
   const cleanAmount = String(amountText || "").replace(/[^0-9.]/g, "");
 
-  // Native Android APK bridge: copies exact amount, saves QR to Gallery, and pops open GCash app!
-  if (window.AgriTablet && typeof window.AgriTablet.openGCash === "function") {
+  // Native Android APK bridge: live gateway checkout_url -> wallet Payment Confirm,
+  // or free Merchant QR Ph -> copy exact amount + save QR + direct ACTION_SEND to GCash/Maya/MariBank!
+  if (window.AgriTablet && typeof window.AgriTablet.openWalletPayment === "function") {
+    window.AgriTablet.openWalletPayment(code, checkoutUrl || "", cleanAmount, src, noteText);
+    return;
+  }
+  if (checkoutUrl && (checkoutUrl.startsWith("https://") || checkoutUrl.startsWith("http://"))) {
+    window.location.href = checkoutUrl;
+    return;
+  }
+  if (code === "GCASH" && window.AgriTablet && typeof window.AgriTablet.openGCash === "function") {
     window.AgriTablet.openGCash(cleanAmount, src, noteText);
     return;
   }
 
-  // Mobile Chrome / Web fallback: copy amount & trigger Android Intent URI for GCash app
+  // Mobile Chrome / Web fallback: copy amount & trigger Android Intent URI for chosen wallet
   if (cleanAmount && navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(cleanAmount).catch(() => {});
   }
-  showToast(cleanAmount ? `Copied ${amountText} — Opening GCash app...` : "Opening GCash app...");
-  const fallback = encodeURIComponent("https://play.google.com/store/apps/details?id=com.globe.gcash.android");
-  window.location.href = `intent://#Intent;scheme=gcash;package=com.globe.gcash.android;S.browser_fallback_url=${fallback};end`;
+  showToast(cleanAmount ? `Copied ${amountText} — Opening ${meta.label}...` : `Opening ${meta.label}...`);
+  const fallback = encodeURIComponent(`https://play.google.com/store/apps/details?id=${meta.pkg}`);
+  window.location.href = `intent://#Intent;scheme=${meta.scheme};package=${meta.pkg};S.browser_fallback_url=${fallback};end`;
+}
+
+async function launchWalletConfirmForOrder(ord, trackerToken, walletCode) {
+  const code = WALLET_META[walletCode] ? walletCode : "GCASH";
+  const meta = WALLET_META[code];
+  const totalText = formatMoney(ord.total_cents, state.symbol);
+  const returnUrl = `${window.location.origin}/preorder?paid=1`;
+
+  try {
+    const sess = await fetchJSON(`/api/v1/preorder/orders/${ord.id}/checkout-session`, {
+      method: "POST",
+      headers: { "X-Agry-Tracker-Token": trackerToken },
+      body: {
+        tracker_token: trackerToken,
+        wallet: code,
+        return_url: returnUrl,
+      },
+    });
+    if (sess && sess.mode === "already_paid") {
+      showToast("This order is already paid!");
+      refreshTracker();
+      return;
+    }
+    if (sess && sess.mode === "gateway" && sess.checkout_url) {
+      showToast(`Opening ${meta.label} Payment Confirm (${totalText})...`);
+      openWalletPaymentApp(code, totalText, ord.claim_code || "", sess.checkout_url);
+      return;
+    }
+    if (sess && sess.gateway_notice) {
+      showToast(sess.gateway_notice);
+    }
+  } catch (_) {
+    // Graceful fallback to local Merchant QR Ph wallet handoff
+  }
+  openWalletPaymentApp(code, totalText, ord.claim_code || "", "");
 }
 
 function renderCheckoutGCashQR() {
   const box = $("m-gcash-qr-box");
   if (!box) return;
   const qr = state.paymentQR || {};
-  const payPref = $("m-pay-pref") ? $("m-pay-pref").value : "GCASH";
-  const show = Boolean(qr.enabled) && (payPref === "GCASH" || payPref === "EWALLET");
+  const wallet = getSelectedWallet();
+  const isWallet = wallet !== "CASH";
+  const show = Boolean(qr.enabled) && isWallet;
   box.classList.toggle("hidden", !show);
 
+  const meta = WALLET_META[wallet] || WALLET_META.GCASH;
+  const hasLiveGw = Boolean(qr.live_gateway && qr.live_gateway.available);
   const submitBtn = $("btn-submit-preorder");
   const testChecked = Boolean($("m-test-pay-check") && $("m-test-pay-check").checked);
+  const totalText = $("m-checkout-total") ? $("m-checkout-total").textContent : "";
+
   if (submitBtn) {
     if (show && !testChecked) {
-      submitBtn.textContent = "Submit Order & Open GCash App";
+      submitBtn.textContent = totalText
+        ? `Pay with ${meta.label} (${totalText}) →`
+        : `Proceed to ${meta.label} Payment Confirm`;
     } else if (show && testChecked) {
-      submitBtn.textContent = "Submit & Run Test GCash Payment";
+      submitBtn.textContent = `Submit & Demo Test Pay (${meta.label})`;
     } else {
-      submitBtn.textContent = "Submit Order";
+      submitBtn.textContent = "Submit Order · Pay Cash at Window";
     }
   }
   if (!show) return;
 
-  const totalText = $("m-checkout-total") ? $("m-checkout-total").textContent : "";
-  $("m-qr-provider").textContent = qr.provider_label || "GCash / InstaPay QR Ph";
+  $("m-qr-provider").textContent = hasLiveGw
+    ? `${meta.label} Direct Payment Confirm (${String(qr.live_gateway.primary_provider || "").toUpperCase()})`
+    : `${meta.label} · ${qr.provider_label || "QR Ph / InstaPay"}`;
   $("m-qr-account").textContent = [qr.account_name, qr.mobile_mask].filter(Boolean).join(" · ");
   $("m-qr-img").src = qr.image_url || "/assets/gcash-qr-default.jpg";
-  $("m-qr-instructions").textContent = qr.instructions || "Tap Open GCash App (saves QR to Gallery & copies exact amount), then pay via QR Upload in GCash.";
-  if ($("btn-m-open-gcash")) {
-    $("btn-m-open-gcash").textContent = totalText ? `Open GCash App to Pay (${totalText})` : "Open GCash App to Pay";
+  $("m-qr-instructions").textContent = hasLiveGw
+    ? `Tap Pay with ${meta.label} below to go straight to ${meta.label} Payment Confirm with exact total pre-filled.`
+    : qr.instructions || `Tap below to send QR Ph & exact total to ${meta.label}, then confirm payment.`;
+  const openBtn = $("btn-m-open-gcash");
+  if (openBtn) {
+    openBtn.className = `m-btn m-btn-gcash ${meta.btnCls}`.trim();
+    openBtn.textContent = totalText
+      ? `Proceed to ${meta.label} Payment Confirm (${totalText})`
+      : `Proceed to ${meta.label} Payment Confirm`;
   }
   const testWrap = $("m-test-pay-wrap");
   if (testWrap) {
@@ -415,10 +498,12 @@ async function submitPreorder() {
   const vehicle = $("m-cust-vehicle").value.trim();
   const rawNotes = $("m-cust-notes").value.trim();
   const gcashRef = $("m-gcash-ref") ? $("m-gcash-ref").value.trim() : "";
-  const payPref = $("m-pay-pref").value;
+  const wallet = getSelectedWallet();
+  const isWallet = wallet !== "CASH";
+  const payPref = isWallet ? (WALLET_META[wallet] ? WALLET_META[wallet].method : "GCASH") : "CASH";
   const runTestAfter =
     Boolean(state.paymentQR && state.paymentQR.test_payment_enabled) &&
-    (payPref === "GCASH" || payPref === "EWALLET") &&
+    isWallet &&
     Boolean($("m-test-pay-check") && $("m-test-pay-check").checked);
 
   if (!name) {
@@ -428,7 +513,8 @@ async function submitPreorder() {
   }
 
   const notesParts = [];
-  if (gcashRef) notesParts.push(`[GCASH REF: ${gcashRef}]`);
+  if (isWallet && wallet !== "GCASH") notesParts.push(`[WALLET: ${wallet}]`);
+  if (gcashRef) notesParts.push(`[${wallet} REF: ${gcashRef}]`);
   if (rawNotes) notesParts.push(rawNotes);
 
   state.submitting = true;
@@ -448,10 +534,10 @@ async function submitPreorder() {
       },
     });
 
-    // Save repeat profile & last basket locally on Android phone
+    // Save repeat profile, preferred wallet & last basket locally on Android phone
     localStorage.setItem(PROFILE_KEY, JSON.stringify({ name, phone, vehicle }));
     localStorage.setItem(LAST_BASKET_KEY, JSON.stringify(state.cart.map((c) => ({ product_id: c.product_id, qty_milli: c.qty_milli }))));
-    state.activeTrack = { id: res.id, token: res.tracker_token };
+    state.activeTrack = { id: res.id, token: res.tracker_token, wallet };
     localStorage.setItem(ACTIVE_TRACK_KEY, JSON.stringify(state.activeTrack));
 
     if (runTestAfter && res.tracker_token) {
@@ -474,18 +560,18 @@ async function submitPreorder() {
     $("btn-view-tracker").classList.remove("hidden");
     renderTracker();
     setView("tracker");
-    showToast(res.payment_status === "PAID" ? `Order ${res.claim_code} paid (Test GCash)!` : `Order ${res.claim_code} sent!`);
+    showToast(res.payment_status === "PAID" ? `Order ${res.claim_code} paid (Demo Test)!` : `Order ${res.claim_code} sent!`);
 
-    // Automatically pop up the GCash app when customer chose GCash online payment (and didn't already pay/test-pay)
-    const shouldAutoOpenGCash =
-      (payPref === "GCASH" || payPref === "EWALLET") &&
+    // Proceed immediately to GCash / Maya / MariBank Payment Confirm (live gateway checkout or direct QR handoff)
+    const shouldAutoProceedWallet =
+      isWallet &&
       res.payment_status !== "PAID" &&
       !gcashRef &&
       Boolean(state.paymentQR && state.paymentQR.enabled);
-    if (shouldAutoOpenGCash) {
+    if (shouldAutoProceedWallet) {
       setTimeout(() => {
-        openGCashApp(formatMoney(res.total_cents, state.symbol), res.claim_code || "");
-      }, 350);
+        launchWalletConfirmForOrder(res, res.tracker_token, wallet);
+      }, 250);
     }
   } catch (err) {
     showToast(err.message, true);
@@ -548,7 +634,7 @@ function renderTracker() {
   );
   const isPaid = ord.payment_status === "PAID";
   const totalFormatted = formatMoney(ord.total_cents, state.symbol);
-  $("t-total-label").textContent = isPaid ? "Paid (GCash / Verified)" : "Total Due";
+  $("t-total-label").textContent = isPaid ? "Paid (Verified)" : "Total Due";
   $("t-total").textContent = totalFormatted;
 
   const tQrBox = $("t-gcash-box");
@@ -558,12 +644,21 @@ function renderTracker() {
     const showQr = !isPaid && !terminal && Boolean(qr.enabled);
     tQrBox.classList.toggle("hidden", !showQr);
     if (showQr) {
-      $("t-qr-provider").textContent = `Pay via ${qr.provider_label || "GCash QR"}`;
+      const activeWallet = (state.activeTrack && WALLET_META[state.activeTrack.wallet]) ? state.activeTrack.wallet : "GCASH";
+      const meta = WALLET_META[activeWallet];
+      const hasLiveGw = Boolean(qr.live_gateway && qr.live_gateway.available);
+      $("t-qr-provider").textContent = hasLiveGw
+        ? `Confirm ${meta.label} Payment`
+        : `Pay via ${qr.provider_label || "GCash / Maya / MariBank QR Ph"}`;
       $("t-qr-account").textContent = [qr.account_name, qr.mobile_mask].filter(Boolean).join(" · ");
       $("t-qr-img").src = qr.image_url || "/assets/gcash-qr-default.jpg";
-      $("t-qr-instructions").textContent = qr.instructions || "Tap Open GCash App (saves QR & copies exact total), then pay via QR Upload in GCash.";
-      if ($("btn-t-open-gcash")) {
-        $("btn-t-open-gcash").textContent = `Open GCash App to Pay (${totalFormatted})`;
+      $("t-qr-instructions").textContent = hasLiveGw
+        ? `Tap ${meta.label} below to jump directly to Payment Confirm (${totalFormatted}).`
+        : qr.instructions || "Tap your wallet below to send the QR & copy exact total, then confirm payment.";
+      const mainBtn = $("btn-t-open-gcash");
+      if (mainBtn) {
+        mainBtn.className = `m-btn m-btn-gcash ${meta.btnCls}`.trim();
+        mainBtn.textContent = `Proceed to ${meta.label} Payment Confirm (${totalFormatted})`;
       }
       $("btn-t-test-pay").classList.toggle("hidden", !qr.test_payment_enabled);
     }
@@ -583,17 +678,50 @@ $("btn-open-checkout").addEventListener("click", () => {
   setView("checkout");
 });
 
-if ($("m-pay-pref")) {
-  $("m-pay-pref").addEventListener("change", renderCheckoutGCashQR);
+for (const btn of document.querySelectorAll("#m-wallet-grid .m-wallet-btn")) {
+  btn.addEventListener("click", () => setSelectedWallet(btn.dataset.wallet));
 }
 if ($("m-test-pay-check")) {
   $("m-test-pay-check").addEventListener("change", renderCheckoutGCashQR);
 }
 if ($("btn-m-open-gcash")) {
-  $("btn-m-open-gcash").addEventListener("click", () => openGCashApp($("m-checkout-total").textContent, "Checkout"));
+  $("btn-m-open-gcash").addEventListener("click", () => {
+    const wallet = getSelectedWallet();
+    if (state.cart.length > 0 && ($("m-cust-name").value || "").trim()) {
+      submitPreorder();
+    } else {
+      openWalletPaymentApp(wallet, $("m-checkout-total").textContent, "Checkout", "");
+    }
+  });
 }
 if ($("btn-t-open-gcash")) {
-  $("btn-t-open-gcash").addEventListener("click", () => openGCashApp($("t-total").textContent, (state.trackedOrder && state.trackedOrder.claim_code) || ""));
+  $("btn-t-open-gcash").addEventListener("click", () => {
+    const wallet = (state.activeTrack && state.activeTrack.wallet) || "GCASH";
+    if (state.trackedOrder && state.activeTrack) {
+      launchWalletConfirmForOrder(state.trackedOrder, state.activeTrack.token, wallet);
+    } else {
+      openWalletPaymentApp(wallet, $("t-total").textContent, "", "");
+    }
+  });
+}
+for (const [btnId, wCode] of [
+  ["btn-t-pay-gcash", "GCASH"],
+  ["btn-t-pay-maya", "MAYA"],
+  ["btn-t-pay-maribank", "MARIBANK"],
+]) {
+  if ($(btnId)) {
+    $(btnId).addEventListener("click", () => {
+      if (state.activeTrack) {
+        state.activeTrack.wallet = wCode;
+        localStorage.setItem(ACTIVE_TRACK_KEY, JSON.stringify(state.activeTrack));
+      }
+      if (state.trackedOrder && state.activeTrack) {
+        launchWalletConfirmForOrder(state.trackedOrder, state.activeTrack.token, wCode);
+      } else {
+        openWalletPaymentApp(wCode, $("t-total").textContent, "", "");
+      }
+    });
+  }
 }
 if ($("btn-m-save-qr")) {
   $("btn-m-save-qr").addEventListener("click", savePaymentQRImage);
@@ -663,13 +791,17 @@ if (brandEl) {
   brandEl.addEventListener("pointercancel", cancelHold);
 }
 
-// Restore saved active tracker on Android reload
+// Restore saved active tracker on Android reload (and open Tracker directly when returning from ?paid=1 gateway redirect)
 try {
   const savedTrack = JSON.parse(localStorage.getItem(ACTIVE_TRACK_KEY) || "null");
   if (savedTrack && savedTrack.id && savedTrack.token) {
     state.activeTrack = savedTrack;
     $("btn-view-tracker").classList.remove("hidden");
     refreshTracker();
+    if (new URLSearchParams(window.location.search).get("paid") === "1") {
+      setView("tracker");
+      showToast("Returned from wallet payment — refreshing order status...");
+    }
   }
 } catch (_) {}
 
