@@ -1,7 +1,7 @@
-# Agry — Commercial Release Readiness, Security & Compliance Package (`v1.0.0-rc.1`)
+# Agri Drive Thru (`Agry`) — Commercial Release Readiness, Security & Compliance Package (`v1.0.0-rc.20`)
 
-**Release Version:** `v1.0.0-rc.1` *(Commercial Release Candidate — Prerelease)*  
-**Architecture Baseline:** Pure-Go Windows Executable (`agry.exe`, `CGO_ENABLED=0`, SQLite `WAL` + `synchronous=FULL`, embedded vanilla UI) + Optional Cloudflare Workers & D1 Cloud Extension (`contract_version: "1.0.0"`, `schema_version: 7`)  
+**Release Version:** `v1.0.0-rc.20` *(Commercial Release Candidate — Prerelease)*  
+**Architecture Baseline:** Pure-Go Windows Executable (`agry.exe`, `CGO_ENABLED=0`, SQLite `WAL` + `synchronous=FULL`, embedded vanilla UI) + 4 Offline-Built Signed Android APKs (`Order`, `Kiosk`, `Packing`, `Pickup`) + Optional Cloudflare Workers & D1 Cloud Extension (`contract_version: "1.0.0"`, `schema_version: 8`)  
 **Release Authority Rule:** Remains labeled **Test Candidate / Release Candidate (`-rc.x`)** until physical Windows 10/11 booth Hardware-in-the-Loop (HIL) gates (`HIL-01`..`HIL-09` in `docs/WINDOWS_HIL_RUNBOOK.md`) are physically executed and signed off on real booth hardware.
 
 ---
@@ -13,13 +13,13 @@ Agry enforces defense-in-depth across local loopback, private booth LAN, and opt
 | Control Area | Implementation | Authoritative Files | Verification |
 |---|---|---|---|
 | **No Default Production Credentials** | Seeded `admin` account has `must_change_password = 1`; all privileged mutations return `403 password_change_required` until rotated. | `internal/store/users.go`, `internal/api/admin.go`, `worker/src/auth.ts` | `TestRBACRolesPasswordPolicyAuditAndGuards`, `scripts/contract-parity.mjs`, `windows-hil-smoke.ps1` |
-| **Strong Password Policy & Hashing** | `8..128` chars, `>= 1` letter + `>= 1` digit, common-password & username blocklist; PBKDF2-HMAC-SHA256 (`100,000` rounds, random salt, constant-time compare). | `internal/domain/state.go`, `worker/src/domain.ts`, `tests/contract/vectors.json` | Shared contract vectors (Go + Vitest) |
+| **Strong Password Policy & Hashing** | `8..128` chars, `>= 1` letter + `>= 1` digit, common-password & username blocklist; PBKDF2-HMAC-SHA256 (`100,000` rounds Go / `60,000` rounds Edge, random salt, constant-time compare). | `internal/domain/state.go`, `worker/src/domain.ts`, `tests/contract/vectors.json` | Shared contract vectors (Go + Vitest) |
 | **Brute-Force Lockout & Rate Limiting** | DB-backed account lockout (`5` failed logins → `5m` lockout → `429`) + per-IP rate limiting on `/api/v1/auth/login` and `/api/v1/preorder/orders`. | `internal/store/users.go`, `internal/api/server.go`, `worker/src/auth.ts` | `TestRBACRolesPasswordPolicyAuditAndGuards`, `TestAdminLoginRateLimit` |
 | **Role-Based Access Control (RBAC)** | Individual accounts with `ADMIN`, `MANAGER`, `CASHIER`, `PACKING`. Live `active` and `password_version` checks revoke sessions immediately on deactivation or password reset. | `internal/api/admin.go`, `internal/api/server.go`, `worker/src/index.ts` | `TestRBACRolesPasswordPolicyAuditAndGuards`, `TestPhase4...`, `TestPhase6...` |
-| **Station & Transport Protection** | Loopback-only default (`127.0.0.1:8787`); optional LAN PIN (`AGRY_LAN_PIN` / `X-Agry-Pin`) protects staff reads/mutations/backups; remote non-private HTTP rejected (`426 Upgrade Required`); HSTS on HTTPS; strict offline CSP (`default-src 'self'`); CSRF `Origin`/`Sec-Fetch-Site` guard. | `internal/api/server.go`, `worker/src/index.ts`, `web/static/_headers` | `TestSecurityGuards`, `TestLANPinProtection`, `TestRBACRolesPasswordPolicyAuditAndGuards` |
+| **Station & Transport Protection** | Loopback-only default (`127.0.0.1:8787`); optional LAN PIN (`AGRY_LAN_PIN` / `X-Agry-Pin`) protects staff reads/mutations/backups/network/payments; remote non-private HTTP rejected (`426 Upgrade Required`); HSTS on HTTPS; strict offline CSP (`default-src 'self'`); CSRF `Origin`/`Sec-Fetch-Site` guard. | `internal/api/server.go`, `worker/src/index.ts`, `web/static/_headers` | `TestSecurityGuards`, `TestLANPinProtection`, `TestAuditHardeningLANPinGuards` |
 | **Zero-PII Customer Display** | `GET /api/v1/display/queue` exposes only queue number, lane, status, and coarse timestamps — never customer names, phones, prices, or totals. | `internal/api/handlers.go`, `worker/src/index.ts` | `TestRBACRolesPasswordPolicyAuditAndGuards`, `scripts/contract-parity.mjs` |
-| **Payment & PCI Posture** | Raw card numbers (PAN), CVVs, and PINs are never accepted, logged, or stored. Online payments settle strictly via server-side verification or cryptographically verified, idempotent webhooks. | `internal/payments/*`, `internal/store/payments.go`, `worker/src/payments.ts` | `internal/payments/payments_test.go`, `internal/api/payments_test.go` |
-| **Immutable Audit & Export Safety** | Payments, refunds, voids, recalls, abandonments, inventory adjustments, hardware config, cash drawer kicks, staff CRUD, and backups log to `system_audit_events`. All CSV exports neutralize Excel/LibreOffice formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`). | `internal/store/users.go`, `internal/interop/csv.go`, `worker/src/interop.ts` | `TestOrdersCSVFormulaInjectionGuard`, `TestSharedContractParityVectors` |
+| **Payment & PCI Posture** | Raw card numbers (PAN), CVVs, and PINs are never accepted, logged, or stored. Online payments settle strictly via server-side verification or cryptographically verified, idempotent webhooks (`PayMongo`, `Maya`, `Xendit`, `Sandbox` across both Go and Cloudflare Workers). | `internal/payments/*`, `internal/store/payments.go`, `worker/src/payments.ts` | `internal/payments/payments_test.go`, `internal/api/payments_test.go`, `worker/test/worker.test.ts` |
+| **Immutable Audit & Export Safety** | Payments, refunds, voids, recalls, abandonments, inventory adjustments, hardware config, cash drawer kicks, staff CRUD, and backups log to `system_audit_events`. All CSV exports neutralize Excel/LibreOffice formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) and validate date filenames. | `internal/store/users.go`, `internal/interop/csv.go`, `worker/src/interop.ts` | `TestOrdersCSVFormulaInjectionGuard`, `TestSharedContractParityVectors` |
 
 ---
 
@@ -32,9 +32,9 @@ Agry decouples POS ordering from payment gateways via [`internal/payments/provid
 - **Supported Adapters & Environment Variables** *(secrets live strictly in env vars / Wrangler secrets, never in SQLite or UI)*:
   - **Offline Cash (`cash`)**: Always available; zero internet requirement.
   - **Local Sandbox (`sandbox`)**: Auto-enabled when no live keys are configured; supports Dynamic QR Ph, GCash, Card, signed webhook simulation (`AGRY_SANDBOX_WEBHOOK_SECRET`), failure/timeout drills, refunds, and daily reconciliation.
-  - **PayMongo (`paymongo`)**: `AGRY_PAYMONGO_SECRET_KEY`, `AGRY_PAYMONGO_WEBHOOK_SECRET` (HMAC-SHA256 `Paymongo-Signature` verification).
-  - **Maya (`maya`)**: `AGRY_MAYA_PUBLIC_KEY`, `AGRY_MAYA_SECRET_KEY`, `AGRY_MAYA_WEBHOOK_SECRET` (HMAC-SHA256 `X-Maya-Signature`).
-  - **Xendit (`xendit`)**: `AGRY_XENDIT_SECRET_KEY`, `AGRY_XENDIT_CALLBACK_TOKEN` (constant-time `X-Callback-Token`).
+  - **PayMongo (`paymongo`)**: `AGRY_PAYMONGO_SECRET_KEY`, `AGRY_PAYMONGO_WEBHOOK_SECRET` (HMAC-SHA256 `Paymongo-Signature` verification in Go & Worker).
+  - **Maya (`maya`)**: `AGRY_MAYA_PUBLIC_KEY`, `AGRY_MAYA_SECRET_KEY`, `AGRY_MAYA_WEBHOOK_SECRET` (HMAC-SHA256 `X-Maya-Signature` in Go & Worker).
+  - **Xendit (`xendit`)**: `AGRY_XENDIT_SECRET_KEY`, `AGRY_XENDIT_CALLBACK_TOKEN` (constant-time `X-Callback-Token` in Go & Worker).
   - **Offline Cash-Only Kill Switch**: `AGRY_OFFLINE_MODE=true` or `POST /api/v1/payments/offline-mode` (`ADMIN`/`MANAGER`) cleanly disables online methods (`503`) during ISP outages while keeping offline Cash 100% functional.
 - **Webhook & Settlement Guarantees**:
   - Every webhook delivery is verified cryptographically, persisted in `payment_webhook_events` keyed by `(provider, event_id)`, and applied transactionally — duplicate deliveries are safe no-ops.
@@ -53,7 +53,8 @@ Agry decouples POS ordering from payment gateways via [`internal/payments/provid
 | `v4` | `0002_rbac_security.sql` | `users` (RBAC, lockout, `password_version`), `system_audit_events` | Additive tables + seeded `admin` (`must_change_password=1`) |
 | `v5` | `0003_payments.sql` | `payment_transactions`, `payment_refunds`, `payment_webhook_events` | Additive tables |
 | `v6` | `0004_operations.sql` | Multi-lane / packer / pickup verification / abandonment columns, `cashier_shifts`, `cash_drawer_movements` | Additive columns + tables + `ordered_qty_milli` backfill |
-| `v7` | `0005_inventory_reporting.sql` | `cost_cents`, `reorder_qty_milli`, `pack_unit`, `pack_size_milli`, `order_items.unit_cost_cents`, `suppliers`, `purchase_orders`, `purchase_order_items`, `inventory_lots`, `inventory_adjustments` | Additive columns + tables; hardware `hw_*` keys stored in `settings` (no v8 bump needed) |
+| `v7` | `0005_inventory_reporting.sql` | `cost_cents`, `reorder_qty_milli`, `pack_unit`, `pack_size_milli`, `order_items.unit_cost_cents`, `suppliers`, `purchase_orders`, `purchase_order_items`, `inventory_lots`, `inventory_adjustments` | Additive columns + tables |
+| `v8` | `0006_stock_hold_and_meat.sql` | `products.hold_milli` stock-hold quarantine + starter Meat catalog (`MT-PRK-BLY`, `MT-PRK-KAS`, `MT-PRK-LPO`, `MT-BEF-SHK`, `MT-BEF-GMD`); hardware/network/QR/splash keys stored in `settings` | Additive column + `INSERT OR IGNORE` seed |
 
 ### Upgrade & Verified Rollback Procedure
 1. **Automatic Pre-Migration Safety Copy**: Whenever `agry.exe` opens a database with `existing < currentSchemaVersion`, it writes an atomic `VACUUM INTO` snapshot to `<dbPath>.pre-v<from>-to-v<to>.bak` **before** executing transactional DDL migrations (proven by `TestLegacyV1ToV7UpgradeAndRollbackCompatibility`).
@@ -71,14 +72,14 @@ Agry decouples POS ordering from payment gateways via [`internal/payments/provid
 
 ## 4. Philippine BIR POS Accreditation & Tax Compliance Review
 
-> **IMPORTANT COMPLIANCE NOTICE:** **Agry (`v1.0.0-rc.1`) is NOT yet BIR-accredited and does NOT hold a Philippine Bureau of Internal Revenue (BIR) Permit to Use (PTU) or CAS/CRM accreditation.**
+> **IMPORTANT COMPLIANCE NOTICE:** **Agry (`v1.0.0-rc.20`) is NOT yet BIR-accredited and does NOT hold a Philippine Bureau of Internal Revenue (BIR) Permit to Use (PTU) or CAS/CRM accreditation.**
 
 Before deploying Agry to issue official tax invoices / receipts in the Philippines, merchants and integrators must address the following statutory requirements (under **Ease of Paying Taxes Act — RA 11976**, **RR No. 7-2024**, **RR No. 11-2004**, and **RMO No. 24-2023**):
 
 | Requirement | Current Agry Status | Action Required for Commercial Philippine Tax Compliance |
 |---|---|---|
 | **BIR Accreditation & PTU (Permit to Use)** | **NOT ACCREDITED** | Register software with BIR National/Regional Accreditation Board and obtain machine-specific PTU & MIN (Machine Identification Number) before issuing official Sales Invoices. |
-| **Receipt Header & Mandatory Statutory Fields** | Operational receipt only (`store_name`, `branch_code`, `store_address`, queue #, items, exact centavo totals, PHT time) | Add taxpayer TIN, VAT/Non-VAT registration label, BIR Accreditation No., PTU No., MIN, Serial No., sequential non-resettable Invoice No., and VAT-Exempt / Zero-Rated / VATable breakdown. |
+| **Receipt Header & Mandatory Statutory Fields** | Operational receipt with customizable SN/MIN/PTU/SI/VAT layout (`ReceiptTemplate`) | Complete formal BIR accreditation, non-resettable sequential SI enforcement, and VAT-Exempt / Zero-Rated / VATable breakdown validation. |
 | **Accumulated Grand Total & Z-Reading Counter** | Daily PHT Z-Report (`GET /api/v1/reports/daily`) + Business Report (`GET /api/v1/reports/business`) | Implement tamper-evident non-resettable Accumulated Grand Total (`AGT`), sequential Z-counter, eSales monthly summary format, and BIR Audit Log / Back-End Report format. |
 | **Receipt Disclaimer** | Footer customizable in Store Settings | **Recommended interim pilot practice**: Set `Receipt Footer` to *"THIS DOCUMENT IS NOT VALID FOR CLAIM OF INPUT TAX — OPERATIONAL PICKUP SLIP"* and issue BIR-registered manual Sales Invoices (ATP booklets) alongside Agry until formal BIR accreditation is completed. |
 
@@ -86,12 +87,12 @@ Before deploying Agry to issue official tax invoices / receipts in the Philippin
 
 ## 5. Operator Windows Installation & First-Run Checklist
 
-1. Download `agry-v1.0.0-rc.1-windows-amd64.zip` and `SHA256SUMS.txt` from the GitHub Release.
+1. Download `agry-v1.0.0-rc.20-windows-amd64.zip`, required Android APKs, and `SHA256SUMS.txt` from the GitHub Release.
 2. Verify archive integrity in PowerShell:
    ```powershell
-   Get-FileHash .\agry-v1.0.0-rc.1-windows-amd64.zip -Algorithm SHA256
+   Get-FileHash .\agry-v1.0.0-rc.20-windows-amd64.zip -Algorithm SHA256
    ```
-   Compare against `SHA256SUMS.txt`.
+   Compare against `SHA256SUMS.txt` (or run `sha256sum -c SHA256SUMS.txt` on Linux/WSL/Git Bash).
 3. Extract to `C:\Agry\` (no Go, Node.js, or administrator privileges required).
 4. *(Recommended Pre-Flight)* Run the bundled smoke harness:
    ```powershell

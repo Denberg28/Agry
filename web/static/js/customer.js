@@ -116,5 +116,7 @@ api
     });
   })
   .catch(() => {
-    setInterval(refresh, 12000);
+    setInterval(() => {
+      if (document.visibilityState === "visible" && navigator.onLine !== false) refresh();
+    }, 12000);
   });

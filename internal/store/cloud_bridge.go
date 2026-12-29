@@ -164,9 +164,9 @@ func ParseCloudPreorderKey(clientReqID string) (int64, bool) {
 // Matches items by SKU (falling back to product name), reserves available local stock cleanly,
 // preserves the customer's remote Claim Code (AG-XXXX), never duplicates on retry, and updates
 // local payment_status if the customer paid remotely (GCash / Test Payment) after initial pull.
-func (s *Store) ImportCloudPreorder(ctx context.Context, remote domain.Order) (domain.Order, bool, error) {
+func (s *Store) ImportCloudPreorder(ctx context.Context, remote domain.Order) (domain.Order, bool, bool, error) {
 	if remote.ID <= 0 {
-		return domain.Order{}, false, fmt.Errorf("%w: remote preorder id required", domain.ErrInvalidInput)
+		return domain.Order{}, false, false, fmt.Errorf("%w: remote preorder id required", domain.ErrInvalidInput)
 	}
 	reqID := CloudPreorderKey(remote.ID)
 	if existing, err := s.getOrderByClientRequestID(ctx, reqID); err == nil {
@@ -179,7 +179,7 @@ func (s *Store) ImportCloudPreorder(ctx context.Context, remote domain.Order) (d
 			payRef := trimMax(remote.PaymentRef, 80)
 			now := s.nowUTC()
 			if tx, terr := s.db.BeginTx(ctx, nil); terr == nil {
-				_, uerr := tx.ExecContext(ctx, `
+				res, uerr := tx.ExecContext(ctx, `
 					UPDATE orders
 					SET payment_status = ?, payment_method = ?, payment_ref = ?,
 					    amount_tendered_cents = total_cents, change_cents = 0,
@@ -187,11 +187,12 @@ func (s *Store) ImportCloudPreorder(ctx context.Context, remote domain.Order) (d
 					WHERE id = ? AND payment_status != ?;
 				`, domain.PaymentPaid, payMethod, payRef, now, existing.ID, domain.PaymentPaid)
 				if uerr == nil {
+					rowsChanged, _ := res.RowsAffected()
 					_ = insertAuditTx(ctx, tx, existing.ID, "CLOUD_PAYMENT_SYNCED", "cloud-bridge",
 						fmt.Sprintf("remote_id=%d method=%s ref=%s", remote.ID, payMethod, payRef), now)
 					if cerr := tx.Commit(); cerr == nil {
 						if updated, gerr := s.GetOrder(ctx, existing.ID); gerr == nil {
-							return updated, false, nil
+							return updated, false, rowsChanged > 0, nil
 						}
 					}
 				} else {
@@ -199,22 +200,22 @@ func (s *Store) ImportCloudPreorder(ctx context.Context, remote domain.Order) (d
 				}
 			}
 		}
-		return existing, false, nil
+		return existing, false, false, nil
 	} else if !errors.Is(err, domain.ErrNotFound) {
-		return domain.Order{}, false, err
+		return domain.Order{}, false, false, err
 	}
 	if len(remote.Items) == 0 {
-		return domain.Order{}, false, fmt.Errorf("%w: remote preorder has no items", domain.ErrInvalidInput)
+		return domain.Order{}, false, false, fmt.Errorf("%w: remote preorder has no items", domain.ErrInvalidInput)
 	}
 
 	settings, err := s.GetSettings(ctx)
 	if err != nil {
-		return domain.Order{}, false, err
+		return domain.Order{}, false, false, err
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return domain.Order{}, false, err
+		return domain.Order{}, false, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -223,9 +224,9 @@ func (s *Store) ImportCloudPreorder(ctx context.Context, remote domain.Order) (d
 	if err := tx.QueryRowContext(ctx, "SELECT id FROM orders WHERE client_request_id = ?;", reqID).Scan(&existingID); err == nil {
 		_ = tx.Rollback()
 		ord, getErr := s.GetOrder(ctx, existingID)
-		return ord, false, getErr
+		return ord, false, false, getErr
 	} else if !errors.Is(err, sql.ErrNoRows) {
-		return domain.Order{}, false, err
+		return domain.Order{}, false, false, err
 	}
 
 	now := s.nowUTC()
@@ -309,18 +310,18 @@ func (s *Store) ImportCloudPreorder(ctx context.Context, remote domain.Order) (d
 		})
 	}
 	if len(localItems) == 0 {
-		return domain.Order{}, false, fmt.Errorf("%w: no valid preorder items to import", domain.ErrInvalidInput)
+		return domain.Order{}, false, false, fmt.Errorf("%w: no valid preorder items to import", domain.ErrInvalidInput)
 	}
 
 	totals, err := domain.ComputeOrderTotals(localItems, domain.DiscountNone, 0, settings.TaxRateBps)
 	if err != nil {
-		return domain.Order{}, false, err
+		return domain.Order{}, false, false, err
 	}
 
 	bizDate := s.businessDate()
 	queueNumber, err := s.nextQueueNumberTx(ctx, tx, bizDate)
 	if err != nil {
-		return domain.Order{}, false, err
+		return domain.Order{}, false, false, err
 	}
 
 	claimCode := trimMax(remote.ClaimCode, 24)
@@ -375,15 +376,13 @@ func (s *Store) ImportCloudPreorder(ctx context.Context, remote domain.Order) (d
 		now, now,
 	)
 	if err != nil {
-		return domain.Order{}, false, err
+		return domain.Order{}, false, false, err
 	}
 	orderID, err := res.LastInsertId()
 	if err != nil {
-		return domain.Order{}, false, err
+		return domain.Order{}, false, false, err
 	}
 
-	// Ensure foreign key validity: if SKU was missing locally, skip FK or use NULL?
-	// Check schema: order_items.product_id references products(id) when > 0; if unmatched, fall back to first active product? No, check schema.
 	itemStmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO order_items (
 			order_id, product_id, sku, product_name, unit, weighted, unit_price_cents, unit_cost_cents,
@@ -391,7 +390,7 @@ func (s *Store) ImportCloudPreorder(ctx context.Context, remote domain.Order) (d
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`)
 	if err != nil {
-		return domain.Order{}, false, err
+		return domain.Order{}, false, false, err
 	}
 	defer itemStmt.Close()
 
@@ -409,23 +408,23 @@ func (s *Store) ImportCloudPreorder(ctx context.Context, remote domain.Order) (d
 			localItems[i].QtyMilli, localItems[i].QtyMilli, boolToInt(!localItems[i].Weighted),
 			localItems[i].LineTotalCents, localItems[i].Notes,
 		); err != nil {
-			return domain.Order{}, false, err
+			return domain.Order{}, false, false, err
 		}
 	}
 
 	detail := fmt.Sprintf("remote_id=%d claim=%s customer=%s total_cents=%d", remote.ID, claimCode, customerName, totals.TotalCents)
 	if err := insertAuditTx(ctx, tx, orderID, "CLOUD_PREORDER_IMPORTED", "cloud-bridge", detail, now); err != nil {
-		return domain.Order{}, false, err
+		return domain.Order{}, false, false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return domain.Order{}, false, err
+		return domain.Order{}, false, false, err
 	}
 
 	ord, err := s.GetOrder(ctx, orderID)
 	if err != nil {
-		return domain.Order{}, false, err
+		return domain.Order{}, false, false, err
 	}
-	return ord, true, nil
+	return ord, true, false, nil
 }
 
 // ListCloudImportedOrders returns recently imported cloud preorders so the bridge

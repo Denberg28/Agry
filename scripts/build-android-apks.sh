@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
-# Build script — Offline-reproducible Android Tablet APKs (Agri Packing & Agri Pickup)
-# Uses Android SDK build-tools directly (aapt2, javac, d8, zipalign, apksigner) with zero
-# Maven/Gradle network dependencies.
+# Packaging script — Offline-reproducible Android APKs
+# Builds & verifies all 4 Agri Drive Thru Android applications:
+#   1. Agri Order Online   (com.agridrivethru.order)   -> /preorder
+#   2. Agri Order Kiosk    (com.agridrivethru.kiosk)   -> /kiosk
+#   3. Agri Packing Tablet (com.agridrivethru.packing) -> /packing
+#   4. Agri Pickup Tablet  (com.agridrivethru.pickup)  -> /pickup
+# Uses Android SDK build-tools directly (aapt2, javac --release 11, d8, zipalign, apksigner)
+# with zero Maven/Gradle network dependencies.
 
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-1.0.0-rc.19}"
-VERSION_CODE="${VERSION_CODE:-10019}"
+DEFAULT_VERSION="$(bash "${ROOT_DIR}/scripts/verify-version-sync.sh" --print-version 2>/dev/null || echo 1.0.0-rc.20)"
+DEFAULT_VERSION_CODE="$(bash "${ROOT_DIR}/scripts/verify-version-sync.sh" --print-version-code 2>/dev/null || echo 10020)"
+VERSION="${VERSION:-${DEFAULT_VERSION}}"
+VERSION_CODE="${VERSION_CODE:-${DEFAULT_VERSION_CODE}}"
 ONLINE_STORE_URL="${ONLINE_STORE_URL:-https://agry-pos.agridrivethru.workers.dev}"
 DIST_DIR="${ROOT_DIR}/dist"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agry-android-build.XXXXXX")"
@@ -48,24 +55,34 @@ APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
 
 mkdir -p "${DIST_DIR}"
 
-# Signing keystore: use AGRY_ANDROID_KEYSTORE if provided, else generate a deterministic
-# local signing keystore (kept outside Git under android/.signing/).
-KEYSTORE_PATH="${AGRY_ANDROID_KEYSTORE:-${ROOT_DIR}/android/.signing/agry-tablet.keystore}"
+# Signing keystore resolution:
+# 1) AGRY_ANDROID_KEYSTORE_B64 (persistent CI release secret, decoded into ephemeral chmod 600 temp file)
+# 2) AGRY_ANDROID_KEYSTORE (explicit local path)
+# 3) android/.signing/agry-tablet.keystore (auto-generated local dev signing key, gitignored)
 KEYSTORE_PASS="${AGRY_ANDROID_KEYSTORE_PASS:-agry-tablet-pos-2026}"
 KEY_ALIAS="${AGRY_ANDROID_KEY_ALIAS:-agry-tablet}"
 
-if [[ ! -f "${KEYSTORE_PATH}" ]]; then
-  mkdir -p "$(dirname "${KEYSTORE_PATH}")"
-  keytool -genkeypair \
-    -keystore "${KEYSTORE_PATH}" \
-    -storetype PKCS12 \
-    -storepass "${KEYSTORE_PASS}" \
-    -keypass "${KEYSTORE_PASS}" \
-    -alias "${KEY_ALIAS}" \
-    -keyalg RSA \
-    -keysize 2048 \
-    -validity 10000 \
-    -dname "CN=Agri Drive Thru POS, OU=Operations, O=Agri Drive Thru, L=Manila, C=PH" >/dev/null 2>&1
+if [[ -n "${AGRY_ANDROID_KEYSTORE_B64:-}" ]]; then
+  KEYSTORE_PATH="${WORK_DIR}/ci-release.keystore"
+  printf '%s' "${AGRY_ANDROID_KEYSTORE_B64}" | base64 -d > "${KEYSTORE_PATH}"
+  chmod 600 "${KEYSTORE_PATH}"
+  echo "Signing APKs with persistent CI release keystore (AGRY_ANDROID_KEYSTORE_B64)."
+else
+  KEYSTORE_PATH="${AGRY_ANDROID_KEYSTORE:-${ROOT_DIR}/android/.signing/agry-tablet.keystore}"
+  if [[ ! -f "${KEYSTORE_PATH}" ]]; then
+    mkdir -p "$(dirname "${KEYSTORE_PATH}")"
+    keytool -genkeypair \
+      -keystore "${KEYSTORE_PATH}" \
+      -storetype PKCS12 \
+      -storepass "${KEYSTORE_PASS}" \
+      -keypass "${KEYSTORE_PASS}" \
+      -alias "${KEY_ALIAS}" \
+      -keyalg RSA \
+      -keysize 2048 \
+      -validity 10000 \
+      -dname "CN=Agri Drive Thru POS, OU=Operations, O=Agri Drive Thru, L=Manila, C=PH" >/dev/null 2>&1
+    echo "NOTICE: Generated local signing keystore at ${KEYSTORE_PATH}. Configure AGRY_ANDROID_KEYSTORE_B64 in GitHub Secrets for persistent production APK upgrade signatures."
+  fi
 fi
 
 build_station_apk() {
@@ -124,7 +141,7 @@ build_station_apk() {
     --output "${stage}/dex" \
     $(find "${stage}/classes" -name '*.class')
 
-  # 4. Pack classes.dex into APK, zipalign, and sign (v1/v2/v3 APK Signature Scheme)
+  # 4. Pack classes.dex into APK, zipalign, sign (v1/v2/v3), and verify signature + manifest badging
   (
     cd "${stage}/dex"
     zip -q -u "${stage}/unsigned-unaligned.apk" classes.dex
@@ -141,10 +158,20 @@ build_station_apk() {
     "${stage}/unsigned-aligned.apk"
 
   "${APKSIGNER}" verify "${out_apk}"
-  echo "Built & verified: ${out_apk}"
+
+  local badging
+  badging="$("${AAPT2}" dump badging "${out_apk}" | head -n 5)"
+  if ! grep -q "name='${app_id}'" <<< "${badging}" ||
+     ! grep -q "versionCode='${VERSION_CODE}'" <<< "${badging}" ||
+     ! grep -q "versionName='${VERSION}'" <<< "${badging}"; then
+    echo "ERROR: APK badging verification failed for ${out_apk}:" >&2
+    echo "${badging}" >&2
+    exit 1
+  fi
+  echo "Built & verified: ${out_apk} (${app_id}, v${VERSION} / code ${VERSION_CODE})"
 }
 
-echo "Building Agri Drive Thru Android APKs (v${VERSION}) using ${BUILD_TOOLS_DIR}..."
+echo "Building Agri Drive Thru Android APKs (v${VERSION}, code ${VERSION_CODE}) using ${BUILD_TOOLS_DIR}..."
 build_station_apk "order"   "com.agridrivethru.order"   "Agri Order"       "/preorder" "ic_launcher_order"   "agri-order-online-v${VERSION}.apk" "user" "${ONLINE_STORE_URL}"
 build_station_apk "kiosk"   "com.agridrivethru.kiosk"   "Agri Order Kiosk" "/kiosk"    "ic_launcher_kiosk"   "agri-kiosk-tablet-v${VERSION}.apk" "fullUser" ""
 build_station_apk "packing" "com.agridrivethru.packing" "Agri Packing"     "/packing"  "ic_launcher_packing" "agri-packing-tablet-v${VERSION}.apk" "fullUser" ""
@@ -157,6 +184,7 @@ build_station_apk "pickup"  "com.agridrivethru.pickup"  "Agri Pickup"      "/pic
     "agri-kiosk-tablet-v${VERSION}.apk" \
     "agri-packing-tablet-v${VERSION}.apk" \
     "agri-pickup-tablet-v${VERSION}.apk" > SHA256SUMS-android.txt
+  sha256sum -c SHA256SUMS-android.txt
 )
 
 echo "Android APK checksums:"

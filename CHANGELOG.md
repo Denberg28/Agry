@@ -2,6 +2,26 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.20] — 2026-12-29 (Commercial Release Candidate — Full System Engineering Audit, Payment Webhook Parity, Security & Packaging/Release Pipeline Hardening)
+
+### Fixed
+- **Cloudflare Worker `/api/v1/events` HTTP 204 Runtime Crash (`worker/src/index.ts`, `worker/src/types.ts`)**: Fixed `jsonResponse` and `withSecurityHeaders` to preserve `null` body on HTTP `204`/`304` responses (preventing Fetch API `TypeError` HTTP 500 on Cloudflare Workers) and announce `X-Agry-Sync-Mode: poll`.
+- **Worker Live PayMongo & Maya Signed Webhooks (`worker/src/payments.ts`)**: Implemented constant-time HMAC-SHA256 verification, 5-minute replay-window checks, and payload parsing for **PayMongo** (`Paymongo-Signature: t=...,te=...,li=...`) and **Maya** (`X-Maya-Signature` / `Maya-Signature`) webhooks with `provider_reference` fallback lookup, achieving full live-gateway settlement parity with the Go server.
+- **Online Wallet Checkout Double-Tap Idempotency (`worker/src/payments.ts`, `internal/api/payment_qr.go`)**: Added pre-gateway `idempotency_key` lookup (plus `UNIQUE` race recovery in Worker) so rapid double-taps on **Pay with GCash / Maya / MariBank** reuse the active checkout session instead of spawning duplicate gateway sessions or throwing HTTP 500.
+- **LAN PIN Enforcement on Operational GET Endpoints (`internal/api/server.go`)**: Added `/api/v1/network/*`, `/api/v1/cloud-sync/*`, and `/api/v1/payments/*` to `requiresLANPin` when `AGRY_LAN_PIN` is set while preserving public `/api/v1/payment-qr`, `/api/v1/preorder/catalog`, and `/api/v1/splash`.
+- **Worker Inventory Hold Enforcement & Export Security (`worker/src/orders.ts`, `worker/src/index.ts`)**: Enforced cumulative per-product `qty_milli` checks across duplicate line items in `createOrder`/`createPreorder`, enforced `requireOperationalRole` on `reports/daily`, `orders.csv`, and `payments.csv`, validated `wastage.csv` `from`/`to` dates to eliminate `Content-Disposition` injection, sanitized uncaught HTTP 500 errors, and aligned Worker favicon SVG with Go's Soft Sage `AD` icon.
+- **Cloud Bridge SSE Storm & Client Background Polling (`internal/store/cloud_bridge.go`, `internal/syncbridge/bridge.go`, `web/static/js/kiosk.js`, `web/static/js/tablet-station.js`, `web/static/js/customer.js`)**: Suppressed redundant 10-second `order.updated` SSE broadcasts on unchanged paid cloud preorders, bounded the bridge `pushed` map to active orders, and paused hidden-tab polling/DOM ticks across Kiosk, Packing/Pickup tablets, and Customer Display.
+
+### Changed
+- **Packaging, Single-Source Version Sync & Release Pipeline Hardening (`scripts/verify-version-sync.sh`, `scripts/build-windows.sh`, `scripts/build-android-apks.sh`, `Makefile`, `.github/workflows/ci.yml`)**:
+  - Added `scripts/verify-version-sync.sh` (`npm run verify:version`) enforcing exact version parity across `internal/config/config.go`, `package.json`, `worker/src/types.ts`, `CHANGELOG.md`, and release tags, and deriving monotonic Android `VERSION_CODE` automatically (`10020` for `1.0.0-rc.20`).
+  - Standardized Windows ZIP archive layout (`agry-v<VER>-windows-amd64/`) across Linux cross-compile and Windows native CI, added ZIP integrity tests and inner `SHA256SUMS-bin.txt`, and fixed top-level `SHA256SUMS.txt` to hash ONLY the exact 5 published GitHub Release assets so `sha256sum -c SHA256SUMS.txt` passes 100%.
+  - Added optional persistent CI signing secret support (`AGRY_ANDROID_KEYSTORE_B64` / `AGRY_ANDROID_KEYSTORE_PASS` / `AGRY_ANDROID_KEY_ALIAS`) and post-sign `aapt2 dump badging` package/version assertions in `build-android-apks.sh`.
+  - Hardened CI `publish-release` to block publication unless tag matches source version, all 5 deliverables exist and are non-empty, and `sha256sum -c SHA256SUMS.txt` passes; release notes now auto-extract from `CHANGELOG.md`.
+
+### Added
+- **Security & Failure-Scenario Regression Tests (`internal/api/audit_hardening_test.go`, `worker/test/worker.test.ts`)**: Added Go `-race` tests for LAN PIN route guards, 8-buyer concurrent preorder oversell protection, 6-way concurrent idempotent order retries, and cloud bridge payment-sync signaling, plus Vitest tests for HTTP `204` null-body responses and PayMongo/Maya webhook HMAC/replay/dedup validation.
+
 ## [1.0.0-rc.19] — 2026-12-28 (Commercial Release Candidate — GCash, Maya & MariBank Payment Confirm Checkout, Live Gateway Deep-Link Token Preservation & Direct QR Share Handoff)
 
 ### Added

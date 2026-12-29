@@ -441,7 +441,7 @@ export class HttpError extends Error {
   }
 }
 
-export const APP_VERSION = "1.0.0-rc.19";
+export const APP_VERSION = "1.0.0-rc.20";
 export const API_CONTRACT_VERSION = "1.0.0";
 export const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 
@@ -464,7 +464,8 @@ export function withSecurityHeaders(res: Response, isHTTPS = false): Response {
   for (const [k, v] of Object.entries(securityHeaders(isHTTPS))) {
     if (!headers.has(k)) headers.set(k, v);
   }
-  return new Response(res.body, {
+  const body = res.status === 204 || res.status === 304 ? null : res.body;
+  return new Response(body, {
     status: res.status,
     statusText: res.statusText,
     headers,
@@ -476,6 +477,16 @@ export function jsonResponse(
   status = 200,
   extraHeaders: Record<string, string> = {}
 ): Response {
+  if (status === 204 || status === 304) {
+    return new Response(null, {
+      status,
+      headers: {
+        "Cache-Control": "no-store",
+        ...securityHeaders(),
+        ...extraHeaders,
+      },
+    });
+  }
   return new Response(JSON.stringify(payload), {
     status,
     headers: {

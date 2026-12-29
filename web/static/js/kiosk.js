@@ -491,5 +491,15 @@ if ($("btn-kiosk-splash")) {
     showSplashOverlay(latestKioskSplash, { force: true, surface: "kiosk" });
   });
 }
-setInterval(() => loadCatalog(), 15000);
-setInterval(() => sendKioskHeartbeat(), 15000);
+setInterval(() => {
+  if (document.visibilityState === "visible" && navigator.onLine !== false) loadCatalog();
+}, 15000);
+setInterval(() => {
+  if (document.visibilityState === "visible" && navigator.onLine !== false) sendKioskHeartbeat();
+}, 15000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && navigator.onLine !== false) {
+    loadCatalog();
+    sendKioskHeartbeat();
+  }
+});

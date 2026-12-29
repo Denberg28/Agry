@@ -12,7 +12,7 @@ import {
 } from "../src/domain";
 import { exportCatalogCSV, formatReceiptText, generateQRSVG, parseCatalogCSV } from "../src/interop";
 import { exportShiftsCSV } from "../src/operations";
-import { exportPaymentsCSV } from "../src/payments";
+import { exportPaymentsCSV, handleSandboxWebhookOrSimulate } from "../src/payments";
 import {
   exportInventoryValuationCSV,
   exportProfitabilityCSV,
@@ -20,6 +20,7 @@ import {
   exportWastageCSV,
 } from "../src/procurement";
 import { defaultSettings } from "../src/domain";
+import { Env, jsonResponse, withSecurityHeaders } from "../src/types";
 
 describe("Worker Exact Integer Pricing & State Machine", () => {
   it("computes exact round-half-up centavo totals without float drift", () => {
@@ -443,3 +444,168 @@ describe("Worker CSV Interop, Receipt & Offline QR", () => {
     expect(poCSV).toContain("'+Highland Coop");
   });
 });
+
+async function signHmacHex(secret: string, msg: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(msg));
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function makeMockWebhookEnv(overrides: Partial<Env> = {}): { env: Env; seenEvents: Set<string> } {
+  const seenEvents = new Set<string>();
+  const mockDB = {
+    prepare(sql: string) {
+      let args: unknown[] = [];
+      const stmt = {
+        bind(...b: unknown[]) {
+          args = b;
+          return stmt;
+        },
+        async first<T>() {
+          if (sql.includes("FROM payment_webhook_events")) {
+            const key = `${args[0]}:${args[1]}`;
+            return seenEvents.has(key) ? ({ id: 1, order_id: 0 } as T) : null;
+          }
+          return null;
+        },
+        async all<T>() {
+          return { results: [] as T[] };
+        },
+        async run() {
+          if (sql.includes("INSERT OR IGNORE INTO payment_webhook_events")) {
+            seenEvents.add(`${args[0]}:${args[1]}`);
+          }
+          return { success: true, meta: { changes: 1, last_row_id: 1 } };
+        },
+      };
+      return stmt;
+    },
+    async batch() {
+      return [];
+    },
+  } as unknown as D1Database;
+
+  return {
+    seenEvents,
+    env: {
+      DB: mockDB,
+      ASSETS: {} as Fetcher,
+      ...overrides,
+    },
+  };
+}
+
+describe("Worker Audit Hardening: HTTP 204 Null-Body & PayMongo/Maya Webhooks", () => {
+  it("returns spec-compliant null-body 204 responses without throwing Fetch TypeError", () => {
+    const res = jsonResponse(null, 204, { "X-Agry-Sync-Mode": "poll" });
+    expect(res.status).toBe(204);
+    expect(res.body).toBeNull();
+    expect(res.headers.get("X-Agry-Sync-Mode")).toBe("poll");
+
+    const wrapped = withSecurityHeaders(res, true);
+    expect(wrapped.status).toBe(204);
+    expect(wrapped.body).toBeNull();
+    expect(wrapped.headers.get("Strict-Transport-Security")).toContain("max-age=");
+  });
+
+  it("verifies PayMongo HMAC-SHA256 webhooks, rejects tampered/replayed headers, and deduplicates events", async () => {
+    const secret = "whsk_test_agry_paymongo_secret";
+    const { env } = makeMockWebhookEnv({ AGRY_PAYMONGO_WEBHOOK_SECRET: secret });
+    const rawBody = JSON.stringify({
+      data: {
+        id: "evt_pm_001",
+        attributes: {
+          type: "checkout_session.payment.paid",
+          data: {
+            id: "cs_test_999",
+            attributes: { reference_number: "AGRY-PM-1", payments: [{ id: "pay_001" }] },
+          },
+        },
+      },
+    });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const sig = await signHmacHex(secret, `${ts}.${rawBody}`);
+
+    // Valid signature succeeds
+    const okRes = await handleSandboxWebhookOrSimulate(
+      env,
+      "paymongo",
+      new Headers({ "Paymongo-Signature": `t=${ts},te=${sig},li=` }),
+      rawBody,
+      "127.0.0.1"
+    );
+    expect(okRes.received).toBe(true);
+    expect(okRes.duplicate).toBe(false);
+    expect(okRes.event_id).toBe("evt_pm_001");
+
+    // Duplicate event replay returns duplicate: true idempotently
+    const dupRes = await handleSandboxWebhookOrSimulate(
+      env,
+      "paymongo",
+      new Headers({ "Paymongo-Signature": `t=${ts},te=${sig},li=` }),
+      rawBody,
+      "127.0.0.1"
+    );
+    expect(dupRes.duplicate).toBe(true);
+
+    // Tampered signature rejected with 401
+    await expect(
+      handleSandboxWebhookOrSimulate(
+        env,
+        "paymongo",
+        new Headers({ "Paymongo-Signature": `t=${ts},te=deadbeef,li=` }),
+        rawBody,
+        "127.0.0.1"
+      )
+    ).rejects.toMatchObject({ status: 401 });
+
+    // Stale timestamp (> 5 minutes old) rejected with 401
+    const oldTs = String(Math.floor(Date.now() / 1000) - 600);
+    const oldSig = await signHmacHex(secret, `${oldTs}.${rawBody}`);
+    await expect(
+      handleSandboxWebhookOrSimulate(
+        env,
+        "paymongo",
+        new Headers({ "Paymongo-Signature": `t=${oldTs},te=${oldSig},li=` }),
+        rawBody,
+        "127.0.0.1"
+      )
+    ).rejects.toMatchObject({ status: 401 });
+  });
+
+  it("verifies Maya HMAC-SHA256 webhooks and rejects tampered signatures", async () => {
+    const secret = "maya_wh_secret_agry";
+    const { env } = makeMockWebhookEnv({ AGRY_MAYA_WEBHOOK_SECRET: secret });
+    const rawBody = JSON.stringify({
+      id: "maya_pay_123",
+      checkoutId: "maya_chk_123",
+      requestReferenceNumber: "AGRY-MY-1",
+      status: "PAYMENT_SUCCESS",
+      isPaid: true,
+    });
+    const sig = await signHmacHex(secret, rawBody);
+
+    const okRes = await handleSandboxWebhookOrSimulate(
+      env,
+      "maya",
+      new Headers({ "X-Maya-Signature": sig }),
+      rawBody,
+      "127.0.0.1"
+    );
+    expect(okRes.received).toBe(true);
+    expect(okRes.duplicate).toBe(false);
+    expect(okRes.event_id).toBe("maya_pay_123:PAYMENT_SUCCESS");
+
+    await expect(
+      handleSandboxWebhookOrSimulate(
+        env,
+        "maya",
+        new Headers({ "X-Maya-Signature": "bad_sig" }),
+        rawBody,
+        "127.0.0.1"
+      )
+    ).rejects.toMatchObject({ status: 401 });
+  });
+});
+

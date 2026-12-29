@@ -335,16 +335,19 @@ export async function createOrder(
     (prodRes.results || []).map((r) => [Number(r.id), r])
   );
 
+  const cumulativeQtyByProd = new Map<number, number>();
   const items: Omit<OrderItem, "id" | "order_id">[] = rawItems.map((spec) => {
     const pid = Math.trunc(Number(spec.product_id));
     const qtyMilli = Math.trunc(Number(spec.qty_milli));
     const prod = prodMap.get(pid);
     if (!prod) throw new HttpError(404, `product ${pid} not found`);
     if (Number(prod.active) === 0) throw new HttpError(400, `product ${prod.sku} is inactive`);
+    const nextTotalQty = (cumulativeQtyByProd.get(pid) || 0) + qtyMilli;
+    cumulativeQtyByProd.set(pid, nextTotalQty);
     const holdMilli = Number(prod.hold_milli || 0);
     if (holdMilli > 0) {
       const avail = Math.max(0, Number(prod.stock_milli) - holdMilli);
-      if (qtyMilli > avail) {
+      if (nextTotalQty > avail) {
         throw new HttpError(
           400,
           `${prod.name} has only ${(avail / 1000).toFixed(3)} ${prod.unit} available (${(holdMilli / 1000).toFixed(3)} ${prod.unit} on hold)`
@@ -996,14 +999,17 @@ export async function createPreorder(
     }>();
 
   const prodMap = new Map((prodRes.results || []).map((r) => [Number(r.id), r]));
+  const cumulativePreQty = new Map<number, number>();
   const items = rawItems.map((spec) => {
     const pid = Math.trunc(Number(spec.product_id));
     const qtyMilli = Math.trunc(Number(spec.qty_milli));
     const prod = prodMap.get(pid);
     if (!prod) throw new HttpError(404, `product ${pid} not found`);
     if (Number(prod.active) === 0) throw new HttpError(400, `${prod.name} is unavailable`);
+    const nextTotalQty = (cumulativePreQty.get(pid) || 0) + qtyMilli;
+    cumulativePreQty.set(pid, nextTotalQty);
     const avail = Number(prod.stock_milli) - Number(prod.hold_milli || 0);
-    if (avail < qtyMilli) {
+    if (avail < nextTotalQty) {
       throw new HttpError(409, `item is currently out of stock: ${prod.name}`);
     }
     const lineTotal = computeLineTotalCents(Number(prod.price_cents), qtyMilli);

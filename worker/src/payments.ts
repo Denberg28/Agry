@@ -522,6 +522,103 @@ export async function handleSandboxWebhookOrSimulate(
     ref = String(body.provider_reference || "");
     status = String(body.status || "PENDING").toUpperCase();
     reason = String(body.failure_reason || "");
+  } else if (p === "paymongo") {
+    const secret = (env.AGRY_PAYMONGO_WEBHOOK_SECRET || "").trim();
+    if (!secret) throw new HttpError(401, "PayMongo webhook secret not configured");
+    const sigHdr = (headers.get("Paymongo-Signature") || "").trim();
+    if (!sigHdr) throw new HttpError(401, "missing Paymongo-Signature header");
+
+    let tsStr = "";
+    let teSig = "";
+    let liSig = "";
+    for (const part of sigHdr.split(",")) {
+      const eq = part.indexOf("=");
+      if (eq < 0) continue;
+      const k = part.slice(0, eq).trim();
+      const v = part.slice(eq + 1).trim();
+      if (k === "t") tsStr = v;
+      else if (k === "te") teSig = v;
+      else if (k === "li") liSig = v;
+    }
+    const ts = parseInt(tsStr, 10);
+    if (!tsStr || (!teSig && !liSig) || !Number.isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > 300) {
+      throw new HttpError(401, "invalid or expired Paymongo-Signature header");
+    }
+    const expected = await hmacSha256Hex(secret, `${tsStr}.${rawBody}`);
+    const matchedSig =
+      (liSig && constantTimeEqualStrings(liSig.toLowerCase(), expected.toLowerCase())) ||
+      (teSig && constantTimeEqualStrings(teSig.toLowerCase(), expected.toLowerCase()));
+    if (!matchedSig) {
+      await logSystemAudit(env.DB, {
+        actor_username: "webhook:paymongo",
+        action: "WEBHOOK_SIGNATURE_INVALID",
+        target_type: "payment_webhook",
+        target_id: p,
+        detail: "PayMongo HMAC mismatch",
+        ip_addr: ip,
+      });
+      throw new HttpError(401, "PayMongo HMAC signature mismatch");
+    }
+    const envPayload = JSON.parse(rawBody) as {
+      data?: {
+        id?: string;
+        attributes?: {
+          type?: string;
+          data?: {
+            id?: string;
+            attributes?: {
+              reference_number?: string;
+              payments?: Array<{ id?: string }>;
+            };
+          };
+        };
+      };
+    };
+    eventId = String(envPayload?.data?.id || "").trim();
+    eventType = String(envPayload?.data?.attributes?.type || "").trim().toLowerCase();
+    sessId = String(envPayload?.data?.attributes?.data?.id || "").trim();
+    ref = String(envPayload?.data?.attributes?.data?.attributes?.reference_number || "").trim();
+    payId = String(envPayload?.data?.attributes?.data?.attributes?.payments?.[0]?.id || sessId).trim();
+    if (eventType === "checkout_session.payment.paid" || eventType === "payment.paid") status = "PAID";
+    else if (eventType === "payment.failed") status = "FAILED";
+    else if (eventType === "checkout_session.expired") status = "EXPIRED";
+    else status = "PENDING";
+  } else if (p === "maya") {
+    const secret = (env.AGRY_MAYA_WEBHOOK_SECRET || "").trim();
+    if (!secret) throw new HttpError(401, "Maya webhook secret not configured");
+    const sig = (headers.get("X-Maya-Signature") || headers.get("Maya-Signature") || "").trim();
+    if (!sig) throw new HttpError(401, "missing X-Maya-Signature header");
+    const expected = await hmacSha256Hex(secret, rawBody);
+    if (!constantTimeEqualStrings(sig.toLowerCase(), expected.toLowerCase())) {
+      await logSystemAudit(env.DB, {
+        actor_username: "webhook:maya",
+        action: "WEBHOOK_SIGNATURE_INVALID",
+        target_type: "payment_webhook",
+        target_id: p,
+        detail: "Maya HMAC mismatch",
+        ip_addr: ip,
+      });
+      throw new HttpError(401, "Maya webhook signature mismatch");
+    }
+    const body = JSON.parse(rawBody) as {
+      id?: string;
+      checkoutId?: string;
+      requestReferenceNumber?: string;
+      status?: string;
+      isPaid?: boolean;
+    };
+    const bodyId = String(body.id || "").trim();
+    const st = String(body.status || "").trim().toUpperCase();
+    if (!bodyId) throw new HttpError(400, "invalid Maya webhook JSON");
+    eventId = `${bodyId}:${st}`;
+    eventType = st;
+    sessId = String(body.checkoutId || bodyId).trim();
+    payId = bodyId;
+    ref = String(body.requestReferenceNumber || "").trim();
+    if (body.isPaid || st === "PAYMENT_SUCCESS" || st === "COMPLETED" || st === "PAID") status = "PAID";
+    else if (st === "PAYMENT_EXPIRED" || st === "EXPIRED") status = "EXPIRED";
+    else if (st === "PAYMENT_FAILED" || st === "FAILED" || st === "CANCELLED") status = "FAILED";
+    else status = "PENDING";
   } else if (p === "xendit") {
     const expected = (env.AGRY_XENDIT_CALLBACK_TOKEN || "").trim();
     const got = (headers.get("X-Callback-Token") || "").trim();
@@ -537,7 +634,7 @@ export async function handleSandboxWebhookOrSimulate(
     eventType = `invoice.${st.toLowerCase()}`;
     status = st === "PAID" || st === "SETTLED" ? "PAID" : st === "EXPIRED" ? "EXPIRED" : st === "FAILED" ? "FAILED" : "PENDING";
   } else {
-    throw new HttpError(401, `${p} webhook secret not configured on this worker`);
+    throw new HttpError(404, "unknown payment provider");
   }
 
   if (!eventId) throw new HttpError(400, "webhook missing event_id");
@@ -551,11 +648,16 @@ export async function handleSandboxWebhookOrSimulate(
     return { received: true, duplicate: true, event_id: eventId, updated_order_id: 0 };
   }
 
-  const matched = sessId
+  let matched = sessId
     ? await env.DB.prepare("SELECT id, order_id FROM payment_transactions WHERE provider = ? AND provider_session_id = ? ORDER BY id DESC LIMIT 1;")
         .bind(p, sessId)
         .first<{ id: number; order_id: number }>()
     : null;
+  if (!matched && ref) {
+    matched = await env.DB.prepare("SELECT id, order_id FROM payment_transactions WHERE provider = ? AND provider_reference = ? ORDER BY id DESC LIMIT 1;")
+      .bind(p, ref)
+      .first<{ id: number; order_id: number }>();
+  }
 
   let updatedOrderId = 0;
   let procStatus = "IGNORED";
@@ -1007,6 +1109,29 @@ export async function createPreorderCheckoutSession(
 
   const settings = await getSettings(env.DB);
   const currency = settings.currency_code || "PHP";
+  const idemKey = `pre-chk-${ord.id}-${wallet}-${Math.floor(Date.now() / 30000)}`;
+
+  // Idempotent short-circuit before calling external payment gateway APIs (prevents duplicate charges/500s on double-tap)
+  const existingTx = await env.DB.prepare(
+    `SELECT id, provider, checkout_url, qr_payload, status FROM payment_transactions WHERE idempotency_key = ? LIMIT 1;`
+  )
+    .bind(idemKey)
+    .first<{ id: number; provider: string; checkout_url: string; qr_payload: string; status: string }>();
+  if (existingTx && existingTx.checkout_url) {
+    return {
+      mode: "gateway",
+      wallet,
+      provider: existingTx.provider,
+      payment_id: Number(existingTx.id),
+      order_id: ord.id,
+      claim_code: ord.claim_code,
+      amount_cents: ord.total_cents,
+      checkout_url: existingTx.checkout_url,
+      qr_payload: existingTx.qr_payload,
+      status: existingTx.status,
+    };
+  }
+
   const live = await createLiveGatewayCheckoutURL(
     env,
     chosenName,
@@ -1034,35 +1159,58 @@ export async function createPreorderCheckoutSession(
 
   const now = nowUTC();
   const expStr = new Date(Date.now() + 600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
-  const idemKey = `pre-chk-${ord.id}-${wallet}-${Math.floor(Date.now() / 30000)}`;
-  const ins = await env.DB.prepare(
-    `INSERT INTO payment_transactions (
-       order_id, business_date, idempotency_key, provider, payment_method, status,
-       amount_cents, refunded_cents, currency, amount_tendered_cents, change_cents,
-       provider_session_id, provider_payment_id, provider_reference,
-       checkout_url, qr_payload, failure_reason, expires_at, paid_at,
-       created_by, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, 'AWAITING_PAYMENT', ?, 0, ?, 0, 0, ?, '', ?, ?, ?, '', ?, '', ?, ?, ?);`
-  )
-    .bind(
-      ord.id,
-      businessDateUTC(),
-      idemKey,
-      chosenName,
-      method,
-      ord.total_cents,
-      currency,
-      live.sessionId,
-      live.ref,
-      live.checkoutUrl,
-      live.qrPayload,
-      expStr,
-      `online:${wallet}`,
-      now,
-      now
+  let newPayId = 0;
+  try {
+    const ins = await env.DB.prepare(
+      `INSERT INTO payment_transactions (
+         order_id, business_date, idempotency_key, provider, payment_method, status,
+         amount_cents, refunded_cents, currency, amount_tendered_cents, change_cents,
+         provider_session_id, provider_payment_id, provider_reference,
+         checkout_url, qr_payload, failure_reason, expires_at, paid_at,
+         created_by, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, 'AWAITING_PAYMENT', ?, 0, ?, 0, 0, ?, '', ?, ?, ?, '', ?, '', ?, ?, ?);`
     )
-    .run();
-  const newPayId = Number(ins.meta.last_row_id);
+      .bind(
+        ord.id,
+        businessDateUTC(),
+        idemKey,
+        chosenName,
+        method,
+        ord.total_cents,
+        currency,
+        live.sessionId,
+        live.ref,
+        live.checkoutUrl,
+        live.qrPayload,
+        expStr,
+        `online:${wallet}`,
+        now,
+        now
+      )
+      .run();
+    newPayId = Number(ins.meta.last_row_id);
+  } catch (err) {
+    const raced = await env.DB.prepare(
+      `SELECT id, provider, checkout_url, qr_payload, status FROM payment_transactions WHERE idempotency_key = ? LIMIT 1;`
+    )
+      .bind(idemKey)
+      .first<{ id: number; provider: string; checkout_url: string; qr_payload: string; status: string }>();
+    if (raced && raced.checkout_url) {
+      return {
+        mode: "gateway",
+        wallet,
+        provider: raced.provider,
+        payment_id: Number(raced.id),
+        order_id: ord.id,
+        claim_code: ord.claim_code,
+        amount_cents: ord.total_cents,
+        checkout_url: raced.checkout_url,
+        qr_payload: raced.qr_payload,
+        status: raced.status,
+      };
+    }
+    throw err;
+  }
 
   await env.DB.prepare(
     "INSERT INTO audit_events (order_id, action, actor, detail, created_at) VALUES (?, 'PAYMENT_SESSION_CREATED', ?, ?, ?);"

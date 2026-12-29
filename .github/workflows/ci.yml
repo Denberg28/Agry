@@ -23,6 +23,15 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Verify single-source version sync across Go, Worker, and CHANGELOG
+        run: |
+          chmod +x scripts/verify-version-sync.sh scripts/build-windows.sh
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            ./scripts/verify-version-sync.sh "${GITHUB_REF_NAME#v}"
+          else
+            ./scripts/verify-version-sync.sh
+          fi
+
       - name: Check Go formatting
         run: |
           test -z "$(gofmt -l .)" || (echo "Unformatted files:" && gofmt -l . && exit 1)
@@ -35,9 +44,8 @@ jobs:
 
       - name: Cross-compile Windows x64 package
         run: |
-          chmod +x scripts/build-windows.sh
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then VERSION="0.1.0"; fi
+          VERSION="$(./scripts/verify-version-sync.sh --print-version)"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then VERSION="${GITHUB_REF_NAME#v}"; fi
           VERSION="$VERSION" ./scripts/build-windows.sh
 
   verify-windows:
@@ -51,13 +59,22 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Resolve package version
+      - name: Resolve authoritative package version
         id: meta
         shell: pwsh
         run: |
-          $ver = "0.1.0"
+          $cfg = Get-Content internal/config/config.go -Raw
+          if ($cfg -match 'AppVersion\s*=\s*"([^"]+)"') {
+            $ver = $Matches[1]
+          } else {
+            throw "Failed to extract AppVersion from internal/config/config.go"
+          }
           if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME.StartsWith("v")) {
-            $ver = $env:GITHUB_REF_NAME.Substring(1)
+            $tagVer = $env:GITHUB_REF_NAME.Substring(1)
+            if ($tagVer -ne $ver) {
+              throw "Tag version ($tagVer) does not match config.go AppVersion ($ver)"
+            }
+            $ver = $tagVer
           }
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
@@ -72,33 +89,36 @@ jobs:
           $env:CGO_ENABLED = "0"
           $ver = "${{ steps.meta.outputs.version }}"
           $commit = (git rev-parse --short HEAD)
-          New-Item -ItemType Directory -Force -Path dist/agry-windows-amd64 | Out-Null
-          go build -trimpath -ldflags "-s -w -X main.buildVersion=$ver -X main.buildCommit=$commit" -o dist/agry-windows-amd64/agry.exe ./cmd/agry
-          Copy-Item scripts/launch-agry.bat, scripts/launch-agry-lan.bat, scripts/setup-booth-network.bat, scripts/windows-hil-smoke.ps1, docs/WINDOWS_HIL_RUNBOOK.md, docs/RELEASE_READINESS.md, agry.config.example.json, README.md, CHANGELOG.md, LICENSE dist/agry-windows-amd64/
+          $stage = "dist/agry-v$ver-windows-amd64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          go build -trimpath -ldflags "-s -w -X main.buildVersion=$ver -X main.buildCommit=$commit" -o "$stage/agry.exe" ./cmd/agry
+          Copy-Item scripts/launch-agry.bat, scripts/launch-agry-lan.bat, scripts/setup-booth-network.bat, scripts/windows-hil-smoke.ps1, docs/WINDOWS_HIL_RUNBOOK.md, docs/RELEASE_READINESS.md, agry.config.example.json, README.md, CHANGELOG.md, LICENSE "$stage/"
 
       - name: Smoke test native Windows binary, hardware APIs, and --restore
         shell: pwsh
         run: |
-          ./dist/agry-windows-amd64/agry.exe --version
-          Push-Location dist/agry-windows-amd64
+          $ver = "${{ steps.meta.outputs.version }}"
+          $stage = "dist/agry-v$ver-windows-amd64"
+          & "./$stage/agry.exe" --version
+          Push-Location $stage
           try {
             ./windows-hil-smoke.ps1 -ExePath .\agry.exe -Port 18787
           } finally {
             Pop-Location
           }
 
-      - name: Package Windows artifact with SHA256
+      - name: Package Windows artifact with verified SHA256
         shell: pwsh
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
+          $stage = "dist/agry-v$ver-windows-amd64"
           $zipName = "agry-v$ver-windows-amd64.zip"
-          Compress-Archive -Path dist/agry-windows-amd64/* -DestinationPath "dist/$zipName" -Force
+          $exeHash = (Get-FileHash "$stage/agry.exe" -Algorithm SHA256).Hash.ToLower()
+          "$exeHash  agry.exe" | Out-File -Encoding ascii "$stage/SHA256SUMS-bin.txt"
+          Compress-Archive -Path $stage -DestinationPath "dist/$zipName" -Force
           $zipHash = (Get-FileHash "dist/$zipName" -Algorithm SHA256).Hash.ToLower()
-          $exeHash = (Get-FileHash "dist/agry-windows-amd64/agry.exe" -Algorithm SHA256).Hash.ToLower()
-          @(
-            "$zipHash  $zipName",
-            "$exeHash  agry.exe"
-          ) | Out-File -Encoding ascii dist/SHA256SUMS.txt
+          # Hash only the top-level published ZIP so `sha256sum -c SHA256SUMS.txt` passes on GitHub Release downloads
+          "$zipHash  $zipName" | Out-File -Encoding ascii dist/SHA256SUMS.txt
 
       - name: Upload Windows Test Candidate Artifact
         uses: actions/upload-artifact@v4
@@ -124,6 +144,7 @@ jobs:
 
       - name: Typecheck & run Worker unit tests
         run: |
+          npm run verify:version
           npm run typecheck
           npm test
 
@@ -161,10 +182,14 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build, zipalign, sign, and verify Android APKs
+        env:
+          AGRY_ANDROID_KEYSTORE_B64: ${{ secrets.AGRY_ANDROID_KEYSTORE_B64 }}
+          AGRY_ANDROID_KEYSTORE_PASS: ${{ secrets.AGRY_ANDROID_KEYSTORE_PASS }}
+          AGRY_ANDROID_KEY_ALIAS: ${{ secrets.AGRY_ANDROID_KEY_ALIAS }}
         run: |
-          chmod +x scripts/build-android-apks.sh
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then VERSION="1.0.0-rc.19"; fi
+          chmod +x scripts/verify-version-sync.sh scripts/build-android-apks.sh
+          VERSION="$(./scripts/verify-version-sync.sh --print-version)"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then VERSION="${GITHUB_REF_NAME#v}"; fi
           VERSION="$VERSION" ./scripts/build-android-apks.sh
 
       - name: Upload Android APKs Artifact
@@ -200,24 +225,68 @@ jobs:
           name: agry-android-apks
           path: release-assets
 
-      - name: Merge SHA256SUMS and publish GitHub Release
+      - name: Validate release completeness, verify SHA256SUMS, and publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          chmod +x scripts/verify-version-sync.sh
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          ./scripts/verify-version-sync.sh "${VER}"
+
+          # 1. Assert all 5 expected release deliverables exist and are non-empty
+          EXPECTED_FILES=(
+            "agry-v${VER}-windows-amd64.zip"
+            "agri-order-online-v${VER}.apk"
+            "agri-kiosk-tablet-v${VER}.apk"
+            "agri-packing-tablet-v${VER}.apk"
+            "agri-pickup-tablet-v${VER}.apk"
+          )
+          for f in "${EXPECTED_FILES[@]}"; do
+            if [[ ! -s "release-assets/${f}" ]]; then
+              echo "ERROR: Missing or empty release artifact: release-assets/${f}" >&2
+              exit 1
+            fi
+          done
+
+          # 2. Merge and independently verify EVERY checksum before publishing
           if [[ -f release-assets/SHA256SUMS-android.txt ]]; then
-            cat release-assets/SHA256SUMS-android.txt >> release-assets/SHA256SUMS.txt
+            # Normalize CRLF from Windows PowerShell Out-File before concatenating
+            tr -d '\r' < release-assets/SHA256SUMS.txt > release-assets/SHA256SUMS.clean.txt
+            cat release-assets/SHA256SUMS-android.txt >> release-assets/SHA256SUMS.clean.txt
+            mv release-assets/SHA256SUMS.clean.txt release-assets/SHA256SUMS.txt
             rm -f release-assets/SHA256SUMS-android.txt
           fi
-          TAG="${GITHUB_REF_NAME}"
+          (
+            cd release-assets
+            sha256sum -c SHA256SUMS.txt
+          )
+
+          # 3. Extract matching release notes section from CHANGELOG.md
+          NOTES_FILE="/tmp/release-notes-${VER}.md"
+          awk -v v1="## [${VER}]" -v v2="## [v${VER}]" '
+            index($0, v1) == 1 || index($0, v2) == 1 { found=1; print; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > "${NOTES_FILE}"
+
           FLAGS=()
           TITLE="Agri Drive Thru ${TAG}"
           if [[ "${TAG}" == *"-"* ]]; then
             FLAGS+=(--prerelease)
             TITLE="Agri Drive Thru ${TAG} (Windows POS + Online Order, Kiosk, Packing & Pickup APKs)"
           fi
-          gh release create "${TAG}" \
-            release-assets/* \
-            --title "${TITLE}" \
-            --generate-notes \
-            "${FLAGS[@]}"
 
+          if [[ -s "${NOTES_FILE}" ]]; then
+            gh release create "${TAG}" \
+              release-assets/* \
+              --title "${TITLE}" \
+              --notes-file "${NOTES_FILE}" \
+              "${FLAGS[@]}"
+          else
+            gh release create "${TAG}" \
+              release-assets/* \
+              --title "${TITLE}" \
+              --generate-notes \
+              "${FLAGS[@]}"
+          fi

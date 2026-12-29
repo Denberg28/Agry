@@ -132,7 +132,7 @@ import {
   withSecurityHeaders,
 } from "./types";
 
-const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#0b3321"/><text x="16" y="22" font-family="Segoe UI,sans-serif" font-size="18" font-weight="700" text-anchor="middle" fill="#86d4ac">A</text></svg>`;
+const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#264638"/><rect x="3" y="3" width="26" height="26" rx="5" fill="#4a8b6e"/><text x="16" y="21" font-family="Segoe UI,sans-serif" font-size="13" font-weight="800" text-anchor="middle" fill="#ffffff">AD</text></svg>`;
 
 function isMutating(method: string): boolean {
   return method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
@@ -358,9 +358,9 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     });
   }
 
-  // SSE endpoint gracefully signals polling mode on stateless Cloudflare Workers
+  // SSE endpoint gracefully signals polling mode on stateless Cloudflare Workers (HTTP 204 requires null body)
   if (pathname === "/api/v1/events" && method === "GET") {
-    return jsonResponse({ sync_mode: "poll", message: "Use polling sync on Cloudflare Workers" }, 204);
+    return jsonResponse(null, 204, { "X-Agry-Sync-Mode": "poll" });
   }
 
   // Auth, RBAC staff management & security audit (mounted at /api/v1/auth/* and /api/v1/admin/*)
@@ -1170,6 +1170,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
 
   // Daily Z-Report & Comprehensive Philippine-Time Business Report (Phase 4)
   if (pathname === "/api/v1/reports/daily" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
     if (url.search.includes(";")) throw new HttpError(400, "malformed query string");
     const date = parseOptionalDate(url.searchParams.get("date"));
     return jsonResponse(await dailyReport(env.DB, date));
@@ -1415,6 +1416,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     return jsonResponse({ imported: count });
   }
   if (pathname === "/api/v1/interop/orders.csv" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
     if (url.search.includes(";")) throw new HttpError(400, "malformed query string");
     const date = parseOptionalDate(url.searchParams.get("date"));
     const orders = await listOrders(env.DB, { businessDate: date, limit: 500 });
@@ -1430,6 +1432,7 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
     });
   }
   if (pathname === "/api/v1/interop/payments.csv" && method === "GET") {
+    await requireOperationalRole(req, env, "ADMIN", "MANAGER", "CASHIER");
     if (url.search.includes(";")) throw new HttpError(400, "malformed query string");
     const date = parseOptionalDate(url.searchParams.get("date"));
     const rep = await paymentReconciliation(env.DB, date);
@@ -1474,8 +1477,9 @@ async function handleApi(req: Request, url: URL, env: Env): Promise<Response> {
   }
   if (pathname === "/api/v1/interop/wastage.csv" && method === "GET") {
     await requireRoles(req, env, "ADMIN", "MANAGER");
-    const from = url.searchParams.get("from") || "";
-    const to = url.searchParams.get("to") || "";
+    if (url.search.includes(";")) throw new HttpError(400, "malformed query string");
+    const from = parseOptionalDate(url.searchParams.get("from"));
+    const to = parseOptionalDate(url.searchParams.get("to"));
     const type = url.searchParams.get("type") || "";
     const rows = await listInventoryAdjustments(env.DB, from, to, type, 250);
     const label = from || "all";
@@ -1600,8 +1604,8 @@ export default {
       if (err instanceof HttpError) {
         return withSecurityHeaders(errorResponse(err.status, err.message, err.code), isHTTPS);
       }
-      const message = err instanceof Error ? err.message : "internal server error";
-      return withSecurityHeaders(errorResponse(500, message), isHTTPS);
+      console.error("[agry-worker] unhandled error:", err);
+      return withSecurityHeaders(errorResponse(500, "internal server error"), isHTTPS);
     }
   },
 };

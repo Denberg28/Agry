@@ -190,7 +190,7 @@ func (b *Bridge) RunOnce(ctx context.Context) StatusSnapshot {
 
 	var pulledNow int64
 	for _, ro := range remotePreorders {
-		localOrd, created, impErr := b.store.ImportCloudPreorder(ctx, ro)
+		localOrd, created, paymentSynced, impErr := b.store.ImportCloudPreorder(ctx, ro)
 		if impErr != nil {
 			b.logger.Warn("cloud preorder import skipped", "remote_id", ro.ID, "err", impErr)
 			continue
@@ -202,7 +202,7 @@ func (b *Bridge) RunOnce(ctx context.Context) StatusSnapshot {
 			}
 			b.logger.Info("imported remote 4G preorder into local POS",
 				"remote_id", ro.ID, "local_id", localOrd.ID, "queue", localOrd.QueueNumber, "claim", localOrd.ClaimCode)
-		} else if ro.PaymentStatus == domain.PaymentPaid && localOrd.PaymentStatus == domain.PaymentPaid {
+		} else if paymentSynced {
 			if b.broker != nil {
 				b.broker.Publish("order.updated", localOrd.ID)
 			}
@@ -213,6 +213,7 @@ func (b *Bridge) RunOnce(ctx context.Context) StatusSnapshot {
 	var pushedNow int64
 	localCloudOrders, err := b.store.ListCloudImportedOrders(ctx, 50)
 	if err == nil {
+		activeRemoteIDs := make(map[int64]struct{}, len(localCloudOrders))
 		for _, lo := range localCloudOrders {
 			if lo.Status == domain.StatusPreorder && lo.PaymentStatus != domain.PaymentPaid {
 				continue
@@ -221,6 +222,7 @@ func (b *Bridge) RunOnce(ctx context.Context) StatusSnapshot {
 			if !ok {
 				continue
 			}
+			activeRemoteIDs[remoteID] = struct{}{}
 			pushKey := fmt.Sprintf("%s:%s", lo.Status, lo.PaymentStatus)
 			b.mu.RLock()
 			already := b.pushed[remoteID] == domain.OrderStatus(pushKey)
@@ -234,6 +236,13 @@ func (b *Bridge) RunOnce(ctx context.Context) StatusSnapshot {
 				continue
 			}
 			b.mu.Lock()
+			if len(b.pushed) > 512 {
+				for id := range b.pushed {
+					if _, keep := activeRemoteIDs[id]; !keep {
+						delete(b.pushed, id)
+					}
+				}
+			}
 			b.pushed[remoteID] = domain.OrderStatus(pushKey)
 			b.mu.Unlock()
 			if pushed {

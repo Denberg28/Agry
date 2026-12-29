@@ -229,6 +229,13 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
   - Live Cloudflare Worker deployment (`npx wrangler deploy`) to `https://agry-pos.agridrivethru.workers.dev` — **PASS**.
   - `VERSION=1.0.0-rc.19 VERSION_CODE=10019 ./scripts/build-android-apks.sh` — **PASS** (**build & signature verified** via `apksigner verify` for all 4 APKs with `com.globe.gcash.android`, `com.paymaya`, `ph.seabank.seabank` queries, payment-token-preserving `shouldOverrideUrlLoading`, and `openWalletPayment` / `ACTION_SEND` `image/*` handoff).
   - Physical Android phone validation of GCash / Maya / MariBank handoff (and live PayMongo/Maya/Xendit gateway Payment Confirm redirect once merchant API keys are configured via `wrangler secret put`) remains **PENDING FIELD VALIDATION** (`-rc.19` prerelease tier retained until physical sign-off).
+- **2026-12-29 (`v1.0.0-rc.20`, Full System Engineering Audit, Live Worker Webhook Parity, Security & Packaging/Release Pipeline Hardening):**
+  - `bash scripts/verify-version-sync.sh` — **PASS** (`Version sync OK: v1.0.0-rc.20 (android versionCode=10020)`).
+  - `gofmt -l .` (clean), `go vet ./...`, `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...`, and `go test -race -count=1 ./...` — **PASS** across all 9 tested Go packages, including new `internal/api/audit_hardening_test.go` (`TestAuditHardeningLANPinGuards`, `TestAuditHardeningConcurrentPreorderOversellGuard`, `TestAuditHardeningIdempotentConcurrentOrders`, `TestAuditHardeningCloudPreorderPaymentTransitionSignal`).
+  - `node --check` (all 10 JS files), `npm run typecheck`, `npm test` (**17/17 Vitest PASS** in `1.67s`, including new HTTP `204` null-body & PayMongo/Maya HMAC-SHA256 webhook verification/replay/dedup tests), `npm run db:migrate:local`, `npm run build` (`353.25 KiB` / `72.81 KiB` gzipped, 31 static assets), and live dual-runtime `npm run test:contract` — **PASS**.
+  - `./scripts/build-windows.sh` — **PASS** (`agry-v1.0.0-rc.20-windows-amd64.zip` `5.6 MB` / `agry.exe` `14 MB`, `unzip -tq` clean, `sha256sum -c` OK).
+  - `./scripts/build-android-apks.sh` — **PASS** (**build, signature & `aapt2 dump badging` verified** for all 4 APKs at `37 KB` each: `agri-order-online`, `agri-kiosk-tablet`, `agri-packing-tablet`, `agri-pickup-tablet`, `versionCode=10020`, combined 5-asset `sha256sum -c` 5/5 OK).
+  - Physical Windows booth HIL (`HIL-01`..`HIL-09`), persistent GitHub Actions Android signing secret (`AGRY_ANDROID_KEYSTORE_B64`) setup, and live merchant payment gateway settlement remain **PENDING FIELD VALIDATION** (`-rc.20` prerelease tier retained until physical sign-off).
 
 
 

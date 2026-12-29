@@ -267,6 +267,21 @@ func (s *Server) handlePreorderCheckoutSession(w http.ResponseWriter, r *http.Re
 		retURL = ""
 	}
 	idemKey := fmt.Sprintf("pre-chk-%d-%s-%d", ord.ID, wallet, time.Now().Unix()/30)
+	if existingTx, found, fErr := s.store.FindPaymentByIdempotencyKey(r.Context(), idemKey); fErr == nil && found && strings.TrimSpace(existingTx.CheckoutURL) != "" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"mode":         "gateway",
+			"wallet":       wallet,
+			"provider":     existingTx.Provider,
+			"payment_id":   existingTx.ID,
+			"order_id":     ord.ID,
+			"claim_code":   ord.ClaimCode,
+			"amount_cents": ord.TotalCents,
+			"checkout_url": existingTx.CheckoutURL,
+			"qr_payload":   existingTx.QRPayload,
+			"status":       existingTx.Status,
+		})
+		return
+	}
 	sessRes, err := chosen.CreateSession(r.Context(), payments.CreateSessionRequest{
 		IdempotencyKey: idemKey,
 		OrderID:        ord.ID,

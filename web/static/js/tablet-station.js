@@ -1275,7 +1275,9 @@ import { initLaunchSplash, showSplashOverlay } from "./splash.js";
     });
   }
   syncAll().then(() => sendHeartbeat());
-  setInterval(() => sendHeartbeat(), 15000);
+  setInterval(() => {
+    if (document.visibilityState === "visible" && navigator.onLine !== false) sendHeartbeat();
+  }, 15000);
 
   // Live SSE sync on local Windows hub with resilient 4s polling fallback
   connectEvents({
@@ -1303,6 +1305,7 @@ import { initLaunchSplash, showSplashOverlay } from "./splash.js";
 
   if (station === "packing") {
     setInterval(() => {
+      if (document.visibilityState !== "visible") return;
       for (const b of document.querySelectorAll("[data-created]")) {
         const s = elapsedSec(b.dataset.created);
         b.textContent = fmtDur(s);
