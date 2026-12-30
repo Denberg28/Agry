@@ -2,6 +2,15 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.21] — 2026-12-30 (Commercial Release Candidate — Persistent Android Release Signing Certificate, Uniform Cert Verification & Updated Windows HIL Runbook)
+
+### Added
+- **Persistent Android CI Release Signing (`AGRY_ANDROID_KEYSTORE_B64` / `AGRY_ANDROID_KEYSTORE_PASS` / `AGRY_ANDROID_KEY_ALIAS`)**: Configured persistent RSA-2048 signing secrets in GitHub Actions (`SHA-256: A0:4F:49:9A:91:EB:69:41:49:9D:E6:7A:E2:C3:82:B4:34:F6:C6:01:7C:59:76:1D:A9:FE:61:BF:8E:22:7C:06`, valid until May 12, 2054). Starting from `v1.0.0-rc.21`, all future Android APK releases (`Order`, `Kiosk`, `Packing`, `Pickup`) upgrade in place cleanly without uninstalling or wiping app preferences.
+- **Uniform Signing Certificate Verification (`scripts/build-android-apks.sh`)**: Added post-sign `apksigner verify --print-certs` check asserting all 4 built APKs share the exact same SHA-256 signing certificate fingerprint before publishing checksums.
+
+### Changed
+- **Windows HIL Runbook & Release Docs (`docs/WINDOWS_HIL_RUNBOOK.md`, `docs/KNOWN_ISSUES.md`, `README.md`)**: Updated `docs/WINDOWS_HIL_RUNBOOK.md` from `v1.0.0-rc.1` / `schema_version 7` to `v1.0.0-rc.21` / `schema_version 8`, adding 4-APK UDP `:8788` auto-heal and in-place upgrade verification under `HIL-05` and GCash/Maya/MariBank webhook checks under `HIL-09`.
+
 ## [1.0.0-rc.20] — 2026-12-29 (Commercial Release Candidate — Full System Engineering Audit, Payment Webhook Parity, Security & Packaging/Release Pipeline Hardening)
 
 ### Fixed

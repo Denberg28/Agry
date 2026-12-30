@@ -236,6 +236,10 @@ Execute these steps on a real Windows 10/11 PC/laptop before promoting a Test Ca
   - `./scripts/build-windows.sh` — **PASS** (`agry-v1.0.0-rc.20-windows-amd64.zip` `5.6 MB` / `agry.exe` `14 MB`, `unzip -tq` clean, `sha256sum -c` OK).
   - `./scripts/build-android-apks.sh` — **PASS** (**build, signature & `aapt2 dump badging` verified** for all 4 APKs at `37 KB` each: `agri-order-online`, `agri-kiosk-tablet`, `agri-packing-tablet`, `agri-pickup-tablet`, `versionCode=10020`, combined 5-asset `sha256sum -c` 5/5 OK).
   - Physical Windows booth HIL (`HIL-01`..`HIL-09`), persistent GitHub Actions Android signing secret (`AGRY_ANDROID_KEYSTORE_B64`) setup, and live merchant payment gateway settlement remain **PENDING FIELD VALIDATION** (`-rc.20` prerelease tier retained until physical sign-off).
+- **2026-12-30 (`v1.0.0-rc.21`, Persistent Android CI Release Signing & Uniform Cert Verification):**
+  - Configured GitHub Actions repository secrets `AGRY_ANDROID_KEYSTORE_B64`, `AGRY_ANDROID_KEYSTORE_PASS`, and `AGRY_ANDROID_KEY_ALIAS` (`agry-tablet`, RSA-2048 valid until 2054, public SHA-256 `A0:4F:49:9A:91:EB:69:41:49:9D:E6:7A:E2:C3:82:B4:34:F6:C6:01:7C:59:76:1D:A9:FE:61:BF:8E:22:7C:06`).
+  - `bash scripts/verify-version-sync.sh` (`v1.0.0-rc.21`, `versionCode=10021`), `./scripts/build-android-apks.sh` (uniform signing cert SHA-256 assertion + `aapt2 dump badging` + `sha256sum -c`), live Cloudflare Worker deploy, and 6-job GitHub Actions CI + Release verification — **PASS**.
+  - Physical Windows booth HIL (`HIL-01`..`HIL-09`) and live merchant gateway settlement remain **BLOCKED** pending physical booth hardware & merchant API keys.
 
 
 

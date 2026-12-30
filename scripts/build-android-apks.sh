@@ -177,6 +177,27 @@ build_station_apk "kiosk"   "com.agridrivethru.kiosk"   "Agri Order Kiosk" "/kio
 build_station_apk "packing" "com.agridrivethru.packing" "Agri Packing"     "/packing"  "ic_launcher_packing" "agri-packing-tablet-v${VERSION}.apk" "fullUser" ""
 build_station_apk "pickup"  "com.agridrivethru.pickup"  "Agri Pickup"      "/pickup"   "ic_launcher_pickup"  "agri-pickup-tablet-v${VERSION}.apk" "fullUser" ""
 
+# Verify all 4 APKs share the exact same signing certificate fingerprint
+FIRST_CERT_SHA256=""
+for apk in \
+  "${DIST_DIR}/agri-order-online-v${VERSION}.apk" \
+  "${DIST_DIR}/agri-kiosk-tablet-v${VERSION}.apk" \
+  "${DIST_DIR}/agri-packing-tablet-v${VERSION}.apk" \
+  "${DIST_DIR}/agri-pickup-tablet-v${VERSION}.apk"; do
+  cert_sha="$("${APKSIGNER}" verify --print-certs "${apk}" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+  if [[ -z "${cert_sha}" ]]; then
+    echo "ERROR: Could not read signing certificate SHA-256 from ${apk}" >&2
+    exit 1
+  fi
+  if [[ -z "${FIRST_CERT_SHA256}" ]]; then
+    FIRST_CERT_SHA256="${cert_sha}"
+  elif [[ "${cert_sha}" != "${FIRST_CERT_SHA256}" ]]; then
+    echo "ERROR: Signing certificate mismatch on ${apk} (${cert_sha} != ${FIRST_CERT_SHA256})" >&2
+    exit 1
+  fi
+done
+echo "Verified uniform signing cert SHA-256: ${FIRST_CERT_SHA256}"
+
 (
   cd "${DIST_DIR}"
   sha256sum \

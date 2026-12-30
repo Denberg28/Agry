@@ -1,12 +1,12 @@
 # Known Issues & Limitations
 
-## Verification Boundaries (`v1.0.0-rc.20`)
+## Verification Boundaries (`v1.0.0-rc.21`)
 1. **Physical Windows Booth Hardware & Live Payment Terminal Validation Pending (Gate E — BLOCKED)**:
    - Pure-Go (`CGO_ENABLED=0`) ESC/POS thermal receipt printing (`winspool.drv`, TCP `:9100`, spool file, 58mm RP21 32-col & 80mm 42-col, synced Cashier + Packing Watermark slips), RJ11 cash drawer pulse, RS-232/USB-serial weighing scale reader (`kernel32.dll` `\\.\COMx`, TCP, file, simulator) with stability/freshness watchdog, UDP `:8788` LAN discovery beacon, and the runnable PowerShell HIL smoke kit (`scripts/windows-hil-smoke.ps1` + `docs/WINDOWS_HIL_RUNBOOK.md`) are implemented and verified in Linux/Windows CI.
    - Real physical booth execution of all 9 Windows HIL scenarios (`HIL-01`..`HIL-09`: physical thermal printer + RJ11 drawer, USB barcode scanner, physical COM/USB-serial weighing scale, multi-tablet Android Wi-Fi LAN soak, WAN unplug, physical AC power-pull recovery, physical Windows `--restore`, and live PayMongo/Maya/Xendit settlement) has **not yet been physically signed off in full**. Until signed off per `docs/WINDOWS_HIL_RUNBOOK.md`, releases remain **Test Candidates (`-rc.x`)**.
-2. **Android CI Release Signing Secret Configuration Pending**:
-   - `scripts/build-android-apks.sh` and `.github/workflows/ci.yml` support persistent APK signing via GitHub Actions repository secrets (`AGRY_ANDROID_KEYSTORE_B64`, `AGRY_ANDROID_KEYSTORE_PASS`, `AGRY_ANDROID_KEY_ALIAS`).
-   - Until those secrets are configured in GitHub repository settings, CI generates an ephemeral signing keystore per run — meaning installing a newer CI-built RC APK over a previous CI-built RC APK requires uninstalling the older APK first (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). Configure `AGRY_ANDROID_KEYSTORE_B64` once before promoting to stable `v1.0.0` so Android upgrades install in place cleanly.
+2. **One-Time Android Upgrade Transition from Pre-`v1.0.0-rc.21` CI APKs**:
+   - Persistent GitHub Actions Android signing secrets (`AGRY_ANDROID_KEYSTORE_B64`, `AGRY_ANDROID_KEYSTORE_PASS`, `AGRY_ANDROID_KEY_ALIAS`; public cert SHA-256 `A0:4F:49:9A:91:EB:69:41:49:9D:E6:7A:E2:C3:82:B4:34:F6:C6:01:7C:59:76:1D:A9:FE:61:BF:8E:22:7C:06`, valid through 2054) are now **configured and active starting with `v1.0.0-rc.21`**.
+   - Devices running an older CI-built APK (`<= v1.0.0-rc.20`, signed with ephemeral per-run keys) require a **one-time uninstall** before installing `v1.0.0-rc.21`; all subsequent releases (`v1.0.0-rc.21 -> v1.0.0-rc.22 -> v1.0.0`) upgrade in place seamlessly without losing app preferences.
 3. **Live Merchant Payment Gateway Keys (PayMongo / Maya / Xendit)**:
    - Both Go (`internal/payments/*`) and Cloudflare Worker (`worker/src/payments.ts`) implement provider-independent checkout sessions, dynamic QR, constant-time signed webhook verification (`PayMongo`, `Maya`, `Xendit`, `Sandbox`), idempotent webhook deduplication, refunds, and offline cash-only fallback.
    - Live settlement on the deployed Cloudflare Worker (`https://agry-pos.agridrivethru.workers.dev`) currently operates in free **Static Merchant QR Ph** mode until real merchant API keys (`AGRY_PAYMONGO_SECRET_KEY` + `AGRY_PAYMONGO_WEBHOOK_SECRET`, `AGRY_MAYA_*`, or `AGRY_XENDIT_*`) are added via `wrangler secret put`.
