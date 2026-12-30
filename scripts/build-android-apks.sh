@@ -177,16 +177,21 @@ build_station_apk "kiosk"   "com.agridrivethru.kiosk"   "Agri Order Kiosk" "/kio
 build_station_apk "packing" "com.agridrivethru.packing" "Agri Packing"     "/packing"  "ic_launcher_packing" "agri-packing-tablet-v${VERSION}.apk" "fullUser" ""
 build_station_apk "pickup"  "com.agridrivethru.pickup"  "Agri Pickup"      "/pickup"   "ic_launcher_pickup"  "agri-pickup-tablet-v${VERSION}.apk" "fullUser" ""
 
-# Verify all 4 APKs share the exact same signing certificate fingerprint
+# Verify all 4 APKs share the exact same signing certificate fingerprint (compatible with build-tools 28–37+)
 FIRST_CERT_SHA256=""
 for apk in \
   "${DIST_DIR}/agri-order-online-v${VERSION}.apk" \
   "${DIST_DIR}/agri-kiosk-tablet-v${VERSION}.apk" \
   "${DIST_DIR}/agri-packing-tablet-v${VERSION}.apk" \
   "${DIST_DIR}/agri-pickup-tablet-v${VERSION}.apk"; do
-  cert_sha="$("${APKSIGNER}" verify --print-certs "${apk}" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+  cert_out="$("${APKSIGNER}" verify --print-certs "${apk}" 2>&1 || true)"
+  cert_sha="$(printf '%s\n' "${cert_out}" | grep -i 'SHA-256' | grep -Eo '[0-9a-fA-F]{64}' | head -n 1 | tr 'A-F' 'a-f' || true)"
+  if [[ -z "${cert_sha}" ]]; then
+    cert_sha="$(keytool -printcert -jarfile "${apk}" 2>/dev/null | grep -i 'SHA256:' | grep -Eo '([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' | head -n 1 | tr -d ':' | tr 'A-F' 'a-f' || true)"
+  fi
   if [[ -z "${cert_sha}" ]]; then
     echo "ERROR: Could not read signing certificate SHA-256 from ${apk}" >&2
+    printf '%s\n' "${cert_out}" >&2
     exit 1
   fi
   if [[ -z "${FIRST_CERT_SHA256}" ]]; then

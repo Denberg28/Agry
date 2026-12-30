@@ -2,6 +2,11 @@
 
 All notable changes to **Agry** are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [1.0.0-rc.22] — 2026-12-30 (Commercial Release Candidate — Verified Persistent Android Release Signing & Build-Tools 37 Compatibility)
+
+### Fixed
+- **Android Build-Tools 37 Certificate Fingerprint Check (`scripts/build-android-apks.sh`)**: Made uniform APK signing certificate SHA-256 extraction compatible with Android SDK `build-tools/37.0.0` (eliminating `pipefail` / output-format sensitivity and adding `keytool -printcert` fallback) while verifying all 4 CI-built APKs are signed with persistent certificate `A0:4F:49:9A:91:EB:69:41:49:9D:E6:7A:E2:C3:82:B4:34:F6:C6:01:7C:59:76:1D:A9:FE:61:BF:8E:22:7C:06` (`AGRY_ANDROID_KEYSTORE_B64`).
+
 ## [1.0.0-rc.21] — 2026-12-30 (Commercial Release Candidate — Persistent Android Release Signing Certificate, Uniform Cert Verification & Updated Windows HIL Runbook)
 
 ### Added
